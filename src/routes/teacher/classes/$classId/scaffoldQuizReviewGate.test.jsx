@@ -1,10 +1,10 @@
 /**
- * T-248 (andecobs-331): "a teacher may publish an AI quiz without checking it".
+ * T-276: remediation assessments are reviewed in the remediation editor and
+ * published with their plan; an ordinary, unpublished quiz cannot stand in
+ * for an applied remediation assessment.
  *
- * The AI practice quiz is written as a draft and only the quiz editor publishes
- * quizzes, but the remediation PLAN could still be published pointing at that
- * unopened draft. These lock the gate where the teacher meets it: the Publish
- * buttons themselves, in the plan list and in the editor. Mocks and the
+ * These lock the gate where the teacher meets it: the Publish buttons in the
+ * plan list and editor. Mocks and the
  * editingPlan seed are the scaffoldQuizLinks.test.jsx pattern.
  */
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -79,11 +79,16 @@ const plan = {
   title: 'Remediation · Atomic Structure', guidance: '',
   recommended_quiz_id: 'Q9', target_student_ids: ['S1'], status: 'draft', assignments: [],
 }
+const validQuestion = {
+  id: 'q1', text: 'Which model represents the atom?', qtype: 'mcq', points: 1,
+  options: [{ text: 'A', is_correct: true }, { text: 'B', is_correct: false }],
+  answer_key: { answer: 'A' },
+}
 const data = (quizStatus, plans = []) => ({
   rows: [weakTopic], topics: [weakTopic], topicCount: 1, linkedQuizzes: 1,
   clazz: { subject: 'Science 9' }, nameById: { S1: 'Aquino, Beatriz' }, rosterIds: ['S1'],
   remediation: { plans, legacy: [] }, attemptsByQuiz: {},
-  quizzes: quizStatus ? [{ id: 'Q9', topic_id: 't1', status: quizStatus, generated_by: 'ai_generated', questions: [] }] : [],
+  quizzes: quizStatus ? [{ id: 'Q9', title: 'Remediation · Atomic Structure · Practice Quiz', topic_id: 't1', status: quizStatus, generated_by: 'ai_generated', questions: [validQuestion] }] : [],
 })
 
 function render(d, editingPlan = null) {
@@ -107,12 +112,12 @@ beforeEach(() => {
   state.nulls = 0
 })
 
-describe('T-248 — a remediation plan cannot go out until its AI quiz has been reviewed', () => {
-  it('the editor refuses "Save & publish" while the attached AI quiz is an unopened draft, and says why', () => {
+describe('T-276 — a remediation plan publishes only with a valid applied assessment', () => {
+  it('an ordinary quiz draft does not satisfy the remediation assessment requirement', () => {
     const html = render(data('draft'), plan)
     expect(html).toContain('Edit Remediation')
     expect(isDisabled(buttonTag(html, 'Save &amp; publish'))).toBe(true)
-    expect(html).toContain('Review the practice quiz first')
+    expect(html).toContain('Review and apply the practice assessment in this remediation before publishing')
     expect(isDisabled(buttonTag(html, 'Save draft'))).toBe(false)
   })
 
@@ -121,7 +126,7 @@ describe('T-248 — a remediation plan cannot go out until its AI quiz has been 
     expect(isDisabled(buttonTag(html, 'Publish'))).toBe(true)
   })
 
-  it('once the teacher has published the quiz from the editor, both Publish buttons open up', () => {
+  it('a valid legacy practice quiz remains eligible for the supported legacy workflow', () => {
     const edit = render(data('published'), plan)
     expect(isDisabled(buttonTag(edit, 'Save &amp; publish'))).toBe(false)
     expect(edit).not.toContain('Review the practice quiz first')
@@ -147,9 +152,9 @@ describe('T-248 — a remediation plan cannot go out until its AI quiz has been 
       },
     }
     const quizzes = [
-      { id: 'Q9', title: 'Remediation · Atomic Structure · Guided Practice', status: 'published' },
-      { id: 'Q10', title: 'Remediation · Atomic Structure · Independent Practice', status: 'published' },
-      { id: 'Q11', title: 'Remediation · Atomic Structure · Reassessment', status: 'published' },
+      { id: 'Q9', title: 'Remediation · Atomic Structure · Guided Practice', status: 'draft', remediation_status: 'ready', remediation_plan_id: 'P1', remediation_stage: 'guided_practice', questions: [validQuestion] },
+      { id: 'Q10', title: 'Remediation · Atomic Structure · Independent Practice', status: 'draft', remediation_status: 'ready', remediation_plan_id: 'P1', remediation_stage: 'independent_practice', questions: [validQuestion] },
+      { id: 'Q11', title: 'Remediation · Atomic Structure · Reassessment', status: 'draft', remediation_status: 'ready', remediation_plan_id: 'P1', remediation_stage: 'reassessment', questions: [validQuestion] },
     ]
     let html = render({ ...data(null), quizzes }, staged)
     expect(isDisabled(buttonTag(html, 'Save &amp; publish'))).toBe(true)

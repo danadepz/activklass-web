@@ -426,9 +426,11 @@ describe('quizzesToAutoPost', () => {
   const draft = { ...mapped, status: 'draft' }
   const elsewhere = { ...mapped, class_ids: ['c9'] }
   const unmapped = { ...mapped, class_mappings: {} }
+  const remediation = { ...mapped, remediation_stage: 'guided_practice' }
+  const legacyRemediation = { ...mapped, remediation_stage: 'legacy' }
 
   it('keeps only published quizzes assigned to the class with a mapping there', () => {
-    expect(quizzesToAutoPost([mapped, draft, elsewhere, unmapped], 'c1')).toEqual([mapped])
+    expect(quizzesToAutoPost([mapped, draft, elsewhere, unmapped, remediation, legacyRemediation], 'c1')).toEqual([mapped])
   })
 
   it('is empty for a class the quiz is assigned to but not mapped in, and with no class', () => {

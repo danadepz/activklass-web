@@ -16,8 +16,13 @@ async function loadFeedback(attemptId) {
   const aSnap = await getDoc(doc(db, 'quiz_attempts', attemptId))
   if (!aSnap.exists()) throw new Error('not_found')
   const attempt = { id: aSnap.id, ...aSnap.data() }
-  const qSnap = await getDoc(doc(db, 'quizzes', attempt.quiz_id))
-  const quiz = qSnap.exists() ? { id: qSnap.id, ...qSnap.data() } : null
+  // Remediation content is stage-gated; a completed/locked stage must not
+  // trigger a direct protected-document read from this results screen.
+  let quiz = null
+  if (!attempt.remediation_stage && !attempt.remediation_context?.stage) {
+    const qSnap = await getDoc(doc(db, 'quizzes', attempt.quiz_id))
+    quiz = qSnap.exists() ? { id: qSnap.id, ...qSnap.data() } : null
+  }
 
   /* How many attempts this student has *finished*, for the "release after
      their last attempt" rule.
@@ -57,6 +62,7 @@ async function loadFeedback(attemptId) {
   try {
     const review = await api(`/api/quiz_attempts/${attemptId}/review`)
     correctAnswers = review?.correct_answers ?? {}
+    if (!quiz && review?.quiz) quiz = review.quiz
   } catch {
     /* Left empty; the per-question fallback covers legacy quizzes. */
   }

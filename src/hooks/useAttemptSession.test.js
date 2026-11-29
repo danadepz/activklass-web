@@ -14,7 +14,7 @@ const apiMock = vi.fn(async () => ({ total_score: 7, status: 'graded' }))
 vi.mock('@/lib/api', () => ({ api: (...args) => apiMock(...args) }))
 const updateDocMock = vi.fn()
 const addDocMock = vi.fn(async () => ({ id: 'attempt-1' }))
-const getDocMock = vi.fn(async () => ({ data: () => ({ started_at: { toMillis: () => 1_000 } }) }))
+const getDocMock = vi.fn(async () => ({ exists: () => true, data: () => ({ started_at: { toMillis: () => 1_000 } }) }))
 const deleteFieldSentinel = { sentinel: 'deleteField' }
 vi.mock('firebase/firestore', () => ({
   addDoc: (...args) => addDocMock(...args),

@@ -286,6 +286,7 @@ describe('quiz indicators · one value per distinct quiz', () => {
       att('guided', 0, 10, '10', { remediation_stage: 'guided_practice' }),
       att('independent', 0, 10, '11', { remediation_stage: 'independent_practice' }),
       att('reassessment', 0, 10, '12', { remediation_stage: 'reassessment' }),
+      att('legacy', 0, 10, '13', { remediation_stage: 'legacy' }),
     ]
     const dates = {
       q1: '2026-11-02', q2: '2026-11-05', q3: '2026-11-09',

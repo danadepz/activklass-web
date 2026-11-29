@@ -198,6 +198,12 @@ describe('T-83 — Scaffold Topics quiz links keep the teacher signed in', () =>
     expect(html).toContain('View AI-Generated Quiz')
   })
 
+  it('passes the legacy stage and current edits when opening its linked quiz', () => {
+    const source = readFileSync(new URL('./scaffolds.jsx', import.meta.url), 'utf8')
+    expect(source).toContain("onClick={() => onViewQuiz('legacy', patch())}")
+    expect(source).toContain('onViewQuiz={async (stage, patch) => {')
+  })
+
   // T-140 (triplecookiemonster-196): the populated view's subheader paragraph
   // is gone, reworded into the shared ⓘ tooltip.
   it('T-140: carries the reworded explanation in the ⓘ tooltip, not a subheader paragraph', () => {

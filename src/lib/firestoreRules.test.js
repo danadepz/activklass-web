@@ -3788,6 +3788,43 @@ describe('academic policy 2026-11-22 · class dates and grading periods', () => 
 })
 
 describe('progressive remediation assessment content and attempts', () => {
+  it('keeps applied assessment drafts readable and writable only by their class teacher', async () => {
+    await testEnv.withSecurityRulesDisabled(async (admin) => {
+      await setDoc(doc(admin.firestore(), 'users', FOREIGN_TEACHER), { role: 'teacher' })
+    })
+    const draft = {
+      plan_id: 'stage-plan', remediation_plan_id: 'stage-plan', class_id: 'class-1',
+      teacher_id: TEACHER, remediation_stage: 'guided_practice', status: 'ready',
+      questions: [{ id: 'q1', text: 'Draft question' }],
+    }
+    await testEnv.withSecurityRulesDisabled(async (admin) => {
+      await setDoc(doc(admin.firestore(), 'remediation_assessment_drafts', 'private-draft'), draft)
+    })
+    await assertSucceeds(getDoc(doc(ctx(TEACHER), 'remediation_assessment_drafts', 'private-draft')))
+    await assertFails(getDoc(doc(ctx(FOREIGN_TEACHER), 'remediation_assessment_drafts', 'private-draft')))
+    await assertFails(getDoc(doc(ctx(STUDENT), 'remediation_assessment_drafts', 'private-draft')))
+    await assertFails(getDocs(query(
+      collection(ctx(STUDENT), 'remediation_assessment_drafts'), where('class_id', '==', 'class-1'),
+    )))
+    await assertFails(setDoc(doc(ctx(STUDENT), 'remediation_assessment_drafts', 'student-draft'), draft))
+    await assertFails(setDoc(doc(ctx(TEACHER), 'remediation_assessment_drafts', 'forged-draft'), draft))
+    await assertFails(updateDoc(doc(ctx(TEACHER), 'remediation_assessment_drafts', 'private-draft'), { status: 'ready' }))
+  })
+
+  it('requires each new or updated assignment target to remain enrolled in its class', async () => {
+    const base = {
+      kind: 'assignment', plan_id: 'stage-plan', class_id: 'class-1',
+      student_id: STUDENT, status: 'published', progression_version: 1, stage_progress: {},
+    }
+    await assertFails(setDoc(doc(ctx(TEACHER), 'remediations', 'valid-assignment'), base))
+    await assertFails(setDoc(doc(ctx(TEACHER), 'remediations', 'unrostered-assignment'), {
+      ...base, student_id: 'student-not-enrolled',
+    }))
+    await assertFails(updateDoc(doc(ctx(TEACHER), 'remediations', 'valid-assignment'), {
+      student_id: 'student-not-enrolled',
+    }))
+  })
+
   async function seedProgressiveAssessment() {
     await testEnv.withSecurityRulesDisabled(async (admin) => {
       const db = admin.firestore()
@@ -3813,13 +3850,14 @@ describe('progressive remediation assessment content and attempts', () => {
         ['independent-q', 'independent_practice'],
         ['reassessment-q', 'reassessment'],
       ]) {
-        await setDoc(doc(db, 'quizzes', quizId), {
-          teacher_id: TEACHER, status: 'published', class_ids: ['class-1'], questions: [],
-          remediation_plan_id: 'stage-plan', remediation_stage: stage,
+        await setDoc(doc(db, 'remediation_assessments', quizId), {
+          id: quizId, teacher_id: TEACHER, class_id: 'class-1', class_ids: ['class-1'],
+          plan_id: 'stage-plan', remediation_plan_id: 'stage-plan', status: 'published',
+          remediation_stage: stage, questions: [{ id: `${quizId}-question`, text: 'Protected stage question' }],
+          assignment_ids: { [STUDENT]: 'stage-assignment' },
         })
-        await setDoc(doc(db, 'quiz_stage_content', quizId), {
-          quiz_id: quizId, teacher_id: TEACHER, class_ids: ['class-1'],
-          questions: [{ id: `${quizId}-question`, text: 'Private stage question' }],
+        await setDoc(doc(db, 'quiz_keys', quizId), {
+          quiz_id: quizId, teacher_id: TEACHER, keys: { q1: { answer_key: { value: 'secret' } } },
         })
       }
     })
@@ -3832,25 +3870,82 @@ describe('progressive remediation assessment content and attempts', () => {
     },
   )
 
-  it('keeps stage questions private while regular class quiz queries continue to work', async () => {
+  it('keeps protected stage shells private while regular class quiz queries continue to work', async () => {
     await seedProgressiveAssessment()
-    await assertFails(getDoc(doc(ctx(STUDENT), 'quiz_stage_content', 'guided-q')))
-    const shell = await assertSucceeds(getDoc(doc(ctx(STUDENT), 'quizzes', 'guided-q')))
-    expect(shell.data().questions).toEqual([])
+    await testEnv.withSecurityRulesDisabled(async (admin) => {
+      const db = admin.firestore()
+      await setDoc(doc(db, 'users', 'student-cross-class'), { role: 'student' })
+      await setDoc(doc(db, 'classes', 'class-2'), { teacher_id: FOREIGN_TEACHER, student_ids: ['student-cross-class'] })
+    })
+    await assertFails(getDoc(doc(ctx(STUDENT), 'remediation_assessments', 'independent-q')))
+    await assertSucceeds(getDoc(doc(ctx(STUDENT), 'remediation_assessments', 'guided-q')))
+    await assertFails(getDoc(doc(ctx(OTHER_STUDENT), 'remediation_assessments', 'guided-q')))
+    await assertFails(getDoc(doc(ctx('student-cross-class'), 'remediation_assessments', 'guided-q')))
+    await assertFails(getDoc(doc(ctx(STUDENT), 'quiz_keys', 'guided-q')))
     const classQuizzes = await assertSucceeds(getDocs(query(
       collection(ctx(STUDENT), 'quizzes'), where('class_ids', 'array-contains', 'class-1'),
     )))
-    expect(classQuizzes.docs.some((item) => item.id === 'regular-q')).toBe(true)
-    expect(classQuizzes.docs.find((item) => item.id === 'guided-q').data().questions).toEqual([])
-    await assertSucceeds(getDoc(doc(ctx(TEACHER), 'quiz_stage_content', 'guided-q')))
+    expect(classQuizzes.docs.map((item) => item.id)).toEqual(['regular-q'])
+    await assertSucceeds(getDoc(doc(ctx(TEACHER), 'remediation_assessments', 'guided-q')))
+  })
+
+  it('blocks legacy direct remediation writes without changing regular quiz writes', async () => {
+    await seedProgressiveAssessment()
+    const ordinary = doc(ctx(TEACHER), 'quizzes', 'ordinary-new')
+    await assertSucceeds(setDoc(ordinary, {
+      teacher_id: TEACHER, class_ids: ['class-1'], status: 'draft', questions: [],
+    }))
+    await assertSucceeds(updateDoc(ordinary, { title: 'Regular quiz edit' }))
+    await assertFails(setDoc(doc(ctx(TEACHER), 'quizzes', 'legacy-remediation-new'), {
+      teacher_id: TEACHER, class_ids: ['class-1'], status: 'draft', questions: [],
+      remediation_plan_id: 'legacy-plan', remediation_stage: 'legacy',
+    }))
+    await assertFails(updateDoc(doc(ctx(TEACHER), 'quizzes', 'regular-q'), {
+      remediation_plan_id: 'legacy-plan', remediation_stage: 'legacy',
+    }))
+    await testEnv.withSecurityRulesDisabled(async (admin) => {
+      await setDoc(doc(admin.firestore(), 'quizzes', 'historic-remediation'), {
+        teacher_id: TEACHER, class_ids: ['class-1'], status: 'published',
+        remediation_plan_id: 'legacy-plan', remediation_stage: 'legacy', questions: [],
+      })
+    })
+    await assertSucceeds(updateDoc(doc(ctx(TEACHER), 'quizzes', 'historic-remediation'), { status: 'closed' }))
+    await assertFails(updateDoc(doc(ctx(TEACHER), 'quizzes', 'historic-remediation'), {
+      questions: [{ id: 'q1', text: 'Changed question' }],
+    }))
+    await assertFails(deleteDoc(doc(ctx(TEACHER), 'quizzes', 'historic-remediation')))
+    await testEnv.withSecurityRulesDisabled(async (admin) => {
+      await setDoc(doc(admin.firestore(), 'quizzes', 'draft-remediation'), {
+        teacher_id: TEACHER, class_ids: ['class-1'], status: 'draft',
+        remediation_plan_id: 'legacy-plan', remediation_stage: 'legacy', questions: [],
+      })
+    })
+    await assertFails(updateDoc(doc(ctx(TEACHER), 'quizzes', 'draft-remediation'), { status: 'published' }))
+  })
+
+  it('limits direct teacher live settings writes to supported retry and availability controls', async () => {
+    await seedProgressiveAssessment()
+    await assertSucceeds(updateDoc(doc(ctx(TEACHER), 'remediation_assessments', 'guided-q'), {
+      attempts_allowed: 3, closes_at: '2026-12-01T12:00',
+    }))
+    await assertFails(updateDoc(doc(ctx(TEACHER), 'remediation_assessments', 'guided-q'), { attempts_allowed: 11 }))
+    await assertFails(updateDoc(doc(ctx(TEACHER), 'remediation_assessments', 'guided-q'), { status: 'draft' }))
+    await assertFails(updateDoc(doc(ctx(TEACHER), 'remediation_assessments', 'guided-q'), {
+      attempts_allowed: null, closes_at: null,
+    }))
   })
 
   it('allows only the assigned student to start the currently unlocked stage with matching context', async () => {
     await seedProgressiveAssessment()
+    await assertSucceeds(getDoc(doc(ctx(STUDENT), 'remediation_assessments', 'guided-q')))
     await assertSucceeds(stageAttempt('guided-q'))
     await assertFails(stageAttempt('guided-q', OTHER_STUDENT))
     await assertFails(stageAttempt('guided-q', STUDENT, 'reassessment'))
     await assertFails(stageAttempt('independent-q', STUDENT, 'independent_practice'))
+    await testEnv.withSecurityRulesDisabled(async (admin) => {
+      await updateDoc(doc(admin.firestore(), 'remediation_assessments', 'guided-q'), { status: 'closed' })
+    })
+    await assertFails(stageAttempt('guided-q'))
     await assertFails(setDoc(doc(ctx(STUDENT), 'quiz_attempts', 'markerless-stage-attempt'), {
       quiz_id: 'guided-q', class_id: 'class-1', student_id: STUDENT, status: 'in_progress',
     }))

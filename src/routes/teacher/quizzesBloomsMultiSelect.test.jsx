@@ -144,7 +144,10 @@ describe("Generate Quiz dialog -- Bloom's checklist (Feature 2)", () => {
   })
 
   it('shows allocation validation when nothing is selected', () => {
-    expect(render([])).toContain('Select at least one Bloom level.')
+    const html = render([])
+    expect(html).toContain('Select at least one Bloom level.')
+    expect(html).toContain('None selected — select at least one Bloom level to continue.')
+    expect(html).not.toContain('AI picks a mix of levels')
   })
 
   it('keeps the help line the earlier copy tests pin', () => {

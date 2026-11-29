@@ -15,15 +15,17 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const fs = vi.hoisted(() => ({ writes: [], committed: 0, keyDoc: undefined, throwOnGet: false }))
+const fs = vi.hoisted(() => ({ writes: [], committed: 0, keyDoc: undefined, docs: {}, throwOnGet: false }))
+const apiMock = vi.hoisted(() => vi.fn(async () => ({ ok: true })))
 
 vi.mock('@/lib/firebase', () => ({ db: {} }))
+vi.mock('@/lib/api', () => ({ api: (...args) => apiMock(...args) }))
 vi.mock('firebase/firestore', () => ({
   doc: (_db, coll, id) => ({ coll, id }),
   serverTimestamp: () => 'SERVER_TS',
   getDoc: async (ref) => {
     if (fs.throwOnGet) throw new Error('permission-denied')
-    const data = ref.coll === 'quiz_keys' ? fs.keyDoc : undefined
+    const data = ref.coll === 'quiz_keys' ? fs.keyDoc : fs.docs[`${ref.coll}/${ref.id}`]
     return { exists: () => data !== undefined, id: ref.id, data: () => data }
   },
   writeBatch: () => ({
@@ -75,6 +77,8 @@ beforeEach(() => {
   fs.writes = []
   fs.committed = 0
   fs.keyDoc = undefined
+  fs.docs = {}
+  apiMock.mockClear()
   fs.throwOnGet = false
 })
 
@@ -403,6 +407,64 @@ describe('loading and fail-closed key protections (G7-02)', () => {
 
   it('loadQuizWithKey returns null for a quiz that does not exist', async () => {
     expect(await loadQuizWithKey('nope')).toBeNull()
+  })
+
+  it('loads published protected stage questions from protected storage and the teacher key from quiz_keys', async () => {
+    fs.docs['remediation_assessments/protected-stage'] = {
+      id: 'protected-stage', plan_id: 'plan-a', remediation_plan_id: 'plan-a',
+      remediation_stage: 'guided_practice', status: 'published',
+      questions: [{ id: 'q1', qtype: 'mcq', text: 'Question', points: 1, options: [{ id: 'a', text: 'A' }] }],
+    }
+    fs.keyDoc = { keys: { q1: { correct_option_ids: ['a'] } } }
+    const loaded = await loadQuizWithKey('protected-stage')
+    expect(loaded._protectedRemediationAssessment).toBe(true)
+    expect(loaded.questions[0].options[0].is_correct).toBe(true)
+  })
+
+  it('keeps legacy progressive shells loading their protected stage-content document', async () => {
+    fs.docs['quizzes/legacy-stage'] = {
+      id: 'legacy-stage', remediation_plan_id: 'plan-a', remediation_stage: 'guided_practice',
+      questions: [],
+    }
+    fs.docs['quiz_stage_content/legacy-stage'] = { questions: questions() }
+    const loaded = await loadQuizWithKey('legacy-stage')
+    expect(loaded.questions).toEqual(questions())
+    expect(loaded._protectedRemediationAssessment).toBe(true)
+  })
+
+  it('routes legacy remediation edits through private Apply storage', async () => {
+    await writeQuizWithKey('legacy-quiz', { title: 'Edited' }, questions(), {
+      merge: true, keyLoaded: true,
+      quiz: {
+        id: 'legacy-quiz', remediation_plan_id: 'legacy-plan', remediation_stage: 'legacy',
+        _protectedRemediationAssessment: true,
+      },
+    })
+    expect(apiMock).toHaveBeenCalledWith('/api/remediations/legacy-plan/assessments/legacy-quiz/apply', expect.objectContaining({
+      method: 'POST',
+      body: expect.objectContaining({ stage: 'legacy', title: 'Edited', questions: expect.any(Array) }),
+    }))
+    expect(fs.writes).toHaveLength(0)
+  })
+
+  it('sends supported settings through Apply for a protected assessment', async () => {
+    const settings = {
+      title: 'Reviewed', instructions: 'Read carefully.', time_limit_minutes: 20,
+      attempts_allowed: 2, shuffle_questions: true, shuffle_options: true,
+      prevent_backtracking: true, opens_at: null, closes_at: null,
+      feedback_release: 'never', feedback_detail: 'score', scoring_attempt: 'last',
+      pool_enabled: false, pool_draw_count: null,
+    }
+    await writeQuizWithKey('protected-stage', settings, questions(), {
+      merge: true, keyLoaded: true,
+      quiz: { id: 'protected-stage', plan_id: 'plan-a', remediation_stage: 'guided_practice', _protectedRemediationAssessment: true },
+    })
+    const body = apiMock.mock.calls[0][1].body
+    expect(body.settings).toMatchObject({
+      instructions: 'Read carefully.', time_limit_minutes: 20, attempts_allowed: 2,
+      feedback_release: 'never', feedback_detail: 'score', scoring_attempt: 'last',
+    })
+    expect(body.settings).toHaveProperty('pool_draw_count', null)
   })
 
   it('refuses writeQuizWithKey on existing quiz update without proven key-load (V-06)', () => {

@@ -17,10 +17,26 @@ import { useAuth } from '@/context/useAuth'
 export const quizzesKey = (teacherId) => ['fs-quizzes', teacherId]
 
 export async function fetchQuizzes(teacherId) {
-  const snap = await getDocs(
-    query(collection(db, 'quizzes'), where('teacher_id', '==', teacherId)),
-  )
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+  const snap = await getDocs(query(collection(db, 'quizzes'), where('teacher_id', '==', teacherId)))
+  const classSnap = await getDocs(query(collection(db, 'classes'), where('teacher_id', '==', teacherId)))
+  const protectedReads = await Promise.all(classSnap.docs.flatMap((classDoc) => [
+    getDocs(query(collection(db, 'remediation_assessment_drafts'),
+      where('teacher_id', '==', teacherId), where('class_id', '==', classDoc.id))),
+    getDocs(query(collection(db, 'remediation_assessments'),
+      where('teacher_id', '==', teacherId), where('class_id', '==', classDoc.id))),
+  ]))
+  const draftDocs = protectedReads.filter((_snap, index) => index % 2 === 0).flatMap((item) => item.docs)
+  const protectedDocs = protectedReads.filter((_snap, index) => index % 2 === 1).flatMap((item) => item.docs)
+  return [
+    ...snap.docs.map((d) => {
+      const data = d.data()
+      const remediation = typeof data.remediation_plan_id === 'string'
+        || typeof data.remediation_stage === 'string'
+      return { id: d.id, ...data, ...(remediation ? { _protectedRemediationAssessment: true } : {}) }
+    }),
+    ...draftDocs.map((d) => ({ id: d.id, ...d.data(), status: 'draft', remediation_status: 'ready' })),
+    ...protectedDocs.map((d) => ({ id: d.id, ...d.data(), _protectedRemediationAssessment: true })),
+  ]
 }
 
 export function useQuizzes(options = {}) {

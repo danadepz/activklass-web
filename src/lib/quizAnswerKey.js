@@ -23,6 +23,7 @@
  */
 import { doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
+import { api } from '@/lib/api'
 import { BLOOMS_ORDER } from './bloomsAllocation'
 
 /**
@@ -193,10 +194,25 @@ export async function loadAnswerKey(quizId) {
  * identical to every caller.
  */
 export async function loadQuizWithKey(quizId) {
-  const snap = await getDoc(doc(db, 'quizzes', quizId))
+  let snap = await getDoc(doc(db, 'quizzes', quizId))
+  let protectedAssessment = false
+  if (!snap.exists()) {
+    snap = await getDoc(doc(db, 'remediation_assessments', quizId))
+    protectedAssessment = snap.exists()
+  }
   if (!snap.exists()) return null
-  const quiz = { id: snap.id, ...snap.data() }
-  if (isProgressiveStageQuiz(quiz)) {
+  const quizData = snap.data()
+  const legacyRemediation = !protectedAssessment && (
+    typeof quizData?.remediation_plan_id === 'string' || typeof quizData?.remediation_stage === 'string'
+  )
+  const quiz = {
+    id: snap.id,
+    ...quizData,
+    ...((protectedAssessment || legacyRemediation) ? { _protectedRemediationAssessment: true } : {}),
+  }
+  // Protected progressive assessments already carry their reviewed question
+  // content. Only legacy shared-collection shells use quiz_stage_content.
+  if (!protectedAssessment && isProgressiveStageQuiz(quiz)) {
     let content
     try {
       content = await getDoc(doc(db, 'quiz_stage_content', quizId))
@@ -209,6 +225,14 @@ export async function loadQuizWithKey(quizId) {
     quiz.questions = content.data().questions
   }
   return attachKeyIfNeeded(quiz)
+}
+
+export async function quizCollectionForId(quizId) {
+  const regular = await getDoc(doc(db, 'quizzes', quizId))
+  if (regular.exists()) return 'quizzes'
+  const protectedAssessment = await getDoc(doc(db, 'remediation_assessments', quizId))
+  if (protectedAssessment.exists()) return 'remediation_assessments'
+  throw new Error('This quiz is no longer available.')
 }
 
 function isProgressiveStageQuiz(quiz) {
@@ -271,6 +295,26 @@ export function writeQuizWithKey(
   if (keyLoaded === false) {
     throw new QuizKeyReadError(`Refusing to write quiz "${quizId}": prior answer key read failed.`)
   }
+  if (quiz?._protectedRemediationAssessment) {
+    const planId = quiz.plan_id ?? quiz.remediation_plan_id
+    if (!planId) throw new Error('This remediation assessment is missing its plan link and must be reviewed before saving.')
+    return api(`/api/remediations/${encodeURIComponent(planId)}/assessments/${encodeURIComponent(quizId)}/apply`, {
+      method: 'POST',
+      body: {
+        stage: quiz.remediation_stage ?? 'legacy',
+        title: fields.title ?? quiz.title,
+        questions,
+        settings: Object.fromEntries([
+          'instructions', 'time_limit_minutes', 'attempts_allowed', 'shuffle_questions',
+          'shuffle_options', 'prevent_backtracking', 'opens_at', 'closes_at',
+          'feedback_release', 'feedback_detail', 'scoring_attempt',
+          'pool_enabled', 'pool_draw_count',
+        ].map((key) => [key, fields[key] ?? quiz[key] ?? null])),
+        blooms_levels: fields.blooms_levels ?? quiz.blooms_levels ?? null,
+        bloom_allocation: fields.bloom_allocation ?? quiz.bloom_allocation ?? null,
+      },
+    })
+  }
   const split = splitQuestions(questions)
   const batch = writeBatch(db)
   const quizRef = doc(db, 'quizzes', quizId)
@@ -309,7 +353,11 @@ export function writeQuizWithKey(
  * document left behind by a deleted quiz is an orphan nobody will ever look
  * for, holding the answers to a paper that no longer exists.
  */
-export function deleteQuizWithKey(quizId) {
+export async function deleteQuizWithKey(quizId) {
+  const protectedAssessment = await getDoc(doc(db, 'remediation_assessments', quizId))
+  if (protectedAssessment.exists()) {
+    throw new QuizKeyReadError('This remediation assessment is linked to published learning plans and cannot be deleted from Quiz Manager. Unpublish or edit the plan first.')
+  }
   const batch = writeBatch(db)
   batch.delete(doc(db, 'quizzes', quizId))
   batch.delete(doc(db, 'quiz_keys', quizId))

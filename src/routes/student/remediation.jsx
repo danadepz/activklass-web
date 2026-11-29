@@ -98,10 +98,38 @@ async function loadScaffolding(studentId) {
   const stageProgressByAssignment = {}
   await Promise.all(remediations.filter((row) => row.progression_version === 1).map(async (row) => {
     try {
-      stageProgressByAssignment[row.id] = await api(`/api/remediations/${encodeURIComponent(row.id)}/progress`, { method: 'POST', body: {} })
+      const progress = await api(`/api/remediations/${encodeURIComponent(row.id)}/progress`, { method: 'POST', body: {} })
+      stageProgressByAssignment[row.id] = progress
+      const stageQuizIds = {
+        guided_practice: row.guided_practice_quiz_id,
+        independent_practice: row.independent_practice_quiz_id,
+        reassessment: row.recommended_quiz_id,
+      }
+      const quizId = stageQuizIds[progress.current_stage]
+      if (quizId && ['guided_practice', 'independent_practice', 'reassessment'].includes(progress.current_stage)) {
+        const response = await api('/api/remediations/assessment-content', {
+          method: 'POST', body: { assignment_id: row.id, stage: progress.current_stage, quiz_id: quizId, class_id: row.class_id },
+        })
+        quizzesByClass[row.class_id] = [...(quizzesByClass[row.class_id] ?? []).filter((quiz) => quiz.id !== quizId), {
+          ...response.quiz, _protectedRemediationAssessment: true, assigned_to: [studentId],
+        }]
+      }
     } catch {
       stageProgressByAssignment[row.id] = { error: true }
     }
+  }))
+
+  // Legacy single-quiz assignments use the same protected storage but do not
+  // participate in five-stage progression. Retrieval remains assignment-bound.
+  await Promise.all(remediations.filter((row) => !row.progression_version && row.recommended_quiz_id).map(async (row) => {
+    try {
+      const response = await api('/api/remediations/assessment-content', {
+        method: 'POST', body: { assignment_id: row.id, stage: 'legacy', quiz_id: row.recommended_quiz_id, class_id: row.class_id },
+      })
+      quizzesByClass[row.class_id] = [...(quizzesByClass[row.class_id] ?? []).filter((quiz) => quiz.id !== row.recommended_quiz_id), {
+        ...response.quiz, _protectedRemediationAssessment: true, assigned_to: [studentId],
+      }]
+    } catch { /* Unpublished/legacy historical rows remain handled by their existing page state. */ }
   }))
 
   return {
