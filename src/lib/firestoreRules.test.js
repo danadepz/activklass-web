@@ -3889,6 +3889,30 @@ describe('progressive remediation assessment content and attempts', () => {
     await assertSucceeds(getDoc(doc(ctx(TEACHER), 'remediation_assessments', 'guided-q')))
   })
 
+  it('keeps migrated drafts private and still requires a published plan and assignment map', async () => {
+    await seedProgressiveAssessment()
+    await testEnv.withSecurityRulesDisabled(async (admin) => {
+      const db = admin.firestore()
+      await updateDoc(doc(db, 'remediation_assessments', 'guided-q'), { status: 'draft' })
+    })
+    await assertFails(getDoc(doc(ctx(STUDENT), 'remediation_assessments', 'guided-q')))
+
+    await testEnv.withSecurityRulesDisabled(async (admin) => {
+      const db = admin.firestore()
+      await updateDoc(doc(db, 'remediation_assessments', 'guided-q'), { status: 'published' })
+      await updateDoc(doc(db, 'remediations', 'stage-plan'), { status: 'draft' })
+    })
+    await assertFails(getDoc(doc(ctx(STUDENT), 'remediation_assessments', 'guided-q')))
+
+    await testEnv.withSecurityRulesDisabled(async (admin) => {
+      const db = admin.firestore()
+      await updateDoc(doc(db, 'remediations', 'stage-plan'), { status: 'published' })
+      await updateDoc(doc(db, 'remediation_assessments', 'guided-q'), { assignment_ids: {} })
+    })
+    await assertFails(getDoc(doc(ctx(STUDENT), 'remediation_assessments', 'guided-q')))
+    await assertSucceeds(getDoc(doc(ctx(TEACHER), 'remediation_assessments', 'guided-q')))
+  })
+
   it('blocks legacy direct remediation writes without changing regular quiz writes', async () => {
     await seedProgressiveAssessment()
     const ordinary = doc(ctx(TEACHER), 'quizzes', 'ordinary-new')
