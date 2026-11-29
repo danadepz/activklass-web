@@ -33,7 +33,7 @@ import {
 import { db } from '@/lib/firebase'
 import { api } from '@/lib/api'
 import { FOCUS_EVENT_CAP, expiryFrom } from '@/lib/quizAttempts'
-import { questionMetadataSnapshot } from '@/lib/quizAnswerKey'
+import { questionMetadataSnapshot, quizCollectionForId } from '@/lib/quizAnswerKey'
 
 /**
  * Open an attempt and return it.
@@ -145,8 +145,9 @@ export function finishAttempt(attemptId, { answers, expired = false }) {
  * other, and additive so that changing the class-wide allowance later does not
  * revoke the grant.
  */
-export function grantExtraAttempt(quizId, studentId, by = 1) {
-  return updateDoc(doc(db, 'quizzes', quizId), {
+export async function grantExtraAttempt(quizId, studentId, by = 1) {
+  const collectionName = await quizCollectionForId(quizId)
+  return updateDoc(doc(db, collectionName, quizId), {
     [`extra_attempts.${studentId}`]: increment(by),
     updated_at: serverTimestamp(),
   })
@@ -185,9 +186,10 @@ export function discardAttempt(attemptId, { teacherId, reason = null } = {}) {
  * Stored on the quiz document under student_access.{studentId} so that
  * general quiz settings remain undisturbed for everyone else.
  */
-export function setStudentQuizAccess(quizId, studentId, access) {
+export async function setStudentQuizAccess(quizId, studentId, access) {
   const value = access === 'open' || access === 'closed' ? access : deleteField()
-  return updateDoc(doc(db, 'quizzes', quizId), {
+  const collectionName = await quizCollectionForId(quizId)
+  return updateDoc(doc(db, collectionName, quizId), {
     [`student_access.${studentId}`]: value,
     updated_at: serverTimestamp(),
   })

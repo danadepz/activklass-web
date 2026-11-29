@@ -291,6 +291,7 @@ export function quizzesToAutoPost(quizzes = [], classId) {
   if (!classId) return []
   return quizzes.filter(
     (q) =>
+      !q?.remediation_stage && !q?._protectedRemediationAssessment &&
       q?.status === 'published' &&
       (q.class_ids ?? []).includes(classId) &&
       !!q.class_mappings?.[classId],

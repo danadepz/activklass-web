@@ -28,6 +28,7 @@ import {
   collection,
   doc,
   getDocs,
+  getDoc,
   query,
   serverTimestamp,
   updateDoc,
@@ -35,9 +36,42 @@ import {
   writeBatch,
 } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
+import { api } from '@/lib/api'
 
 export const REMEDIATION_DRAFT = 'draft'
 export const REMEDIATION_PUBLISHED = 'published'
+export const REMEDIATION_ASSESSMENT_DRAFTS = 'remediation_assessment_drafts'
+
+export function remediationAssignmentDocumentId(planId, studentId) {
+  return `${planId}__${studentId}`
+}
+
+export function remediationPublicationBlocker(plan) {
+  if (!plan?.id || !plan.class_id || !plan.created_by) return 'This remediation is missing its class or teacher link. Reopen it before publishing.'
+  if (!Array.isArray(plan.target_student_ids) || plan.target_student_ids.some((id) => typeof id !== 'string' || !id.trim())) {
+    return 'The selected student list is invalid. Review the student selection before publishing.'
+  }
+  if (!plan.target_student_ids.length) return 'Pick at least one student before publishing.'
+  if (plan.progression_version === 1) {
+    const content = plan.stage_content ?? {}
+    for (const field of ['concept_review', 'worked_example', 'guided_practice', 'independent_practice']) {
+      if (typeof content[field] !== 'string' || !content[field].trim()) {
+        return `Add teacher-reviewed content for ${stageLabel(field)} before publishing.`
+      }
+    }
+    if (!/\bhint\s*:/i.test(content.guided_practice) || !/\bfeedback\s*:/i.test(content.guided_practice)) {
+      return 'Guided Practice needs both a Hint and Feedback before publishing.'
+    }
+    if (/\b(hint|feedback)\s*:/i.test(content.independent_practice)) {
+      return 'Remove hints and instructional feedback from Independent Practice before publishing.'
+    }
+    const ids = [plan.guided_practice_quiz_id, plan.independent_practice_quiz_id, plan.recommended_quiz_id]
+    if (ids.some((id) => typeof id !== 'string' || !id) || new Set(ids).size !== ids.length) {
+      return 'Each scored stage needs its own distinct reviewed assessment.'
+    }
+  }
+  return null
+}
 
 /** Marks the parent record. Absence of `student_id` is what hides it. */
 const PARENT_KIND = 'plan'
@@ -124,13 +158,48 @@ const EDITABLE = [
 ]
 
 export async function updateRemediationPlan(planId, patch) {
+  const ref = doc(db, 'remediations', planId)
+  const current = await getDoc(ref)
+  if (!current.exists()) throw new Error('This remediation is no longer available. Refresh the page and try again.')
   const clean = {}
   for (const key of EDITABLE) {
     if (patch[key] !== undefined) clean[key] = patch[key]
   }
   if (!Object.keys(clean).length) return
+  const existing = current.data()
+  // Older published plans lack a distinct live snapshot. Preserve their
+  // current student-visible content before the first teacher edit.
+  if (existing.status === REMEDIATION_PUBLISHED && !existing.published_stage_content) {
+    clean.published_stage_content = existing.stage_content ?? {}
+  }
   clean.updated_at = serverTimestamp()
-  await updateDoc(doc(db, 'remediations', planId), clean)
+  await updateDoc(ref, clean)
+}
+
+/** Save an applied, reviewed assessment in a teacher-only collection. */
+export async function saveRemediationAssessmentDraft({ id, plan, stage, title, questions, allocation = null, settings }) {
+  const assessmentId = id || doc(collection(db, REMEDIATION_ASSESSMENT_DRAFTS)).id
+  const data = await api(`/api/remediations/${encodeURIComponent(plan.id)}/assessments/${encodeURIComponent(assessmentId)}/apply`, {
+    method: 'POST',
+    body: {
+      stage,
+      title,
+      questions,
+      settings,
+      blooms_levels: allocation?.levels ?? null,
+      bloom_allocation: allocation?.counts ?? null,
+    },
+  })
+  return { id: assessmentId, ...data }
+}
+
+export async function loadRemediationAssessmentDrafts(classId, teacherId) {
+  const snap = await getDocs(query(
+    collection(db, REMEDIATION_ASSESSMENT_DRAFTS),
+    where('class_id', '==', classId),
+    where('teacher_id', '==', teacherId),
+  ))
+  return snap.docs.map((d) => ({ id: d.id, ...d.data(), status: 'draft', remediation_status: 'ready' }))
 }
 
 /**
@@ -178,57 +247,20 @@ function assignmentFrom(plan, studentId, { fresh = true } = {}) {
  * twice must not give a student the same remediation twice.
  */
 export async function publishRemediation(plan) {
-  const targets = [...new Set(plan.target_student_ids ?? [])].filter(Boolean)
-  if (!targets.length) {
-    throw new Error('Pick at least one student before publishing.')
-  }
-
-  const existing = await getDocs(
-    query(collection(db, 'remediations'), where('plan_id', '==', plan.id), where('class_id', '==', plan.class_id)),
-  )
-  const byStudent = {}
-  existing.forEach((d) => {
-    const data = d.data()
-    if (data.student_id) byStudent[data.student_id] = d.id
+  const blocker = remediationPublicationBlocker(plan)
+  if (blocker) throw new Error(blocker)
+  const result = await api(`/api/remediations/${encodeURIComponent(plan.id)}/publish`, {
+    method: 'POST',
+    body: { target_student_ids: plan.target_student_ids },
   })
-
-  const batch = writeBatch(db)
-  if (plan.progression_version === 1) {
-    for (const [stage, quizId] of [
-      ['guided_practice', plan.guided_practice_quiz_id],
-      ['independent_practice', plan.independent_practice_quiz_id],
-      ['reassessment', plan.recommended_quiz_id],
-    ]) {
-      if (quizId) batch.update(doc(db, 'quizzes', quizId), {
-        remediation_plan_id: plan.id,
-        remediation_stage: stage,
-      })
-    }
-  }
-  for (const studentId of targets) {
-    const existingId = byStudent[studentId]
-    if (existingId) {
-      batch.update(
-        doc(db, 'remediations', existingId),
-        assignmentFrom(plan, studentId, { fresh: false }),
-      )
-      delete byStudent[studentId]
-    } else {
-      batch.set(doc(collection(db, 'remediations')), assignmentFrom(plan, studentId))
-    }
-  }
-  // Whatever is left was targeted before and is not now.
-  for (const staleId of Object.values(byStudent)) {
-    batch.delete(doc(db, 'remediations', staleId))
-  }
-
-  batch.update(doc(db, 'remediations', plan.id), {
-    status: REMEDIATION_PUBLISHED,
-    published_at: serverTimestamp(),
-    updated_at: serverTimestamp(),
-  })
-  await batch.commit()
-  return targets.length
+  return result.assignment_count
+}
+function stageLabel(stage) {
+  return stage === 'concept_review' ? 'Concept Review'
+    : stage === 'worked_example' ? 'Worked Example'
+      : stage === 'guided_practice' ? 'Guided Practice'
+        : stage === 'independent_practice' ? 'Independent Practice'
+          : stage === 'reassessment' ? 'Reassessment' : 'Practice Quiz'
 }
 
 /**
@@ -239,17 +271,7 @@ export async function publishRemediation(plan) {
  * says, and the student pages do not filter on status.
  */
 export async function unpublishRemediation(plan) {
-  const existing = await getDocs(
-    query(collection(db, 'remediations'), where('plan_id', '==', plan.id), where('class_id', '==', plan.class_id)),
-  )
-  const batch = writeBatch(db)
-  existing.forEach((d) => batch.delete(doc(db, 'remediations', d.id)))
-  batch.update(doc(db, 'remediations', plan.id), {
-    status: REMEDIATION_DRAFT,
-    published_at: null,
-    updated_at: serverTimestamp(),
-  })
-  await batch.commit()
+  return api(`/api/remediations/${encodeURIComponent(plan.id)}/unpublish`, { method: 'POST', body: {} })
 }
 
 /** Remove a plan and everything it published. */

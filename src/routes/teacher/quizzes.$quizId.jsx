@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { collection, doc, getDoc, getDocs, query, serverTimestamp, updateDoc, where } from 'firebase/firestore'
-import { deleteQuizWithKey, loadQuizWithKey, writeQuizWithKey } from '@/lib/quizAnswerKey'
+import { deleteQuizWithKey, loadQuizWithKey, quizCollectionForId, writeQuizWithKey } from '@/lib/quizAnswerKey'
 import { db } from '@/lib/firebase'
 import { useAuth } from '@/context/useAuth'
 import { remediationReturnPath } from '@/lib/remediationNavigation'
@@ -211,7 +211,7 @@ function sumPoints(questions) {
   return (questions ?? []).reduce((sum, q) => sum + (Number(q.points) || 0), 0)
 }
 
-function toEditable(question) {
+export function toEditable(question) {
   return {
     _key: newKey(),
     id: question.id ?? null,
@@ -248,7 +248,7 @@ function blankQuestion(metadata = {}) {
   })
 }
 
-function toPayload(q) {
+export function toPayload(q) {
   const base = { id: q.id || newId(), qtype: q.qtype, text: q.text, points: Number(q.points), ai_generated: q.ai_generated }
   // Missing is meaningful for legacy/manual questions; never infer a tag.
   if (q.blooms_level) base.blooms_level = q.blooms_level
@@ -272,7 +272,7 @@ function toPayload(q) {
   return base
 }
 
-function QuestionCard({ q, index, update, remove, moveUp, moveDown, saveToBank }) {
+export function QuestionCard({ q, index, update, remove, moveUp, moveDown, saveToBank, showBankAction = true, showStructureActions = true }) {
   const [bankIt, banking] = useAsyncAction(saveToBank)
   const setOptions = (options) => update({ options })
   return (
@@ -288,12 +288,14 @@ function QuestionCard({ q, index, update, remove, moveUp, moveDown, saveToBank }
           <input type="number" min="0.5" step="0.5" value={q.points} onChange={(e) => update({ points: e.target.value })} className="ak-input" style={{ ...fieldStyle, width: 80, paddingRight: 30, textAlign: 'right' }} />
           <span style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', fontSize: 11, color: faint }}>pts</span>
         </div>
-        <button type="button" onClick={bankIt} disabled={banking} title="Save to Quiz Bank" style={{ ...iconBtn, fontSize: 14 }} className="transition hover:text-indigo-600 flex items-center gap-0.5 disabled:opacity-40">
+        {showBankAction && <button type="button" onClick={bankIt} disabled={banking} title="Save to Quiz Bank" style={{ ...iconBtn, fontSize: 14 }} className="transition hover:text-indigo-600 flex items-center gap-0.5 disabled:opacity-40">
           💾 <span className="text-[10px] font-bold">{banking ? 'Saving…' : 'Save'}</span>
-        </button>
-        <button onClick={moveUp} title="Move up" style={iconBtn} className="transition hover:text-[#0A1733]">↑</button>
-        <button onClick={moveDown} title="Move down" style={iconBtn} className="transition hover:text-[#0A1733]">↓</button>
-        <button onClick={remove} title="Remove question" style={{ ...iconBtn, fontSize: 18 }} className="transition hover:text-[#C0392B]">×</button>
+        </button>}
+        {showStructureActions && <>
+          <button onClick={moveUp} title="Move up" style={iconBtn} className="transition hover:text-[#0A1733]">↑</button>
+          <button onClick={moveDown} title="Move down" style={iconBtn} className="transition hover:text-[#0A1733]">↓</button>
+          <button onClick={remove} title="Remove question" style={{ ...iconBtn, fontSize: 18 }} className="transition hover:text-[#C0392B]">×</button>
+        </>}
       </div>
 
       {/* Which objective an AI draft says this assesses. A question that names
@@ -327,6 +329,16 @@ function QuestionCard({ q, index, update, remove, moveUp, moveDown, saveToBank }
           <option value="evaluate">Evaluating</option><option value="create">Creating</option>
         </select>
       </label>
+      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+        <label style={{ fontSize: 11.5, color: muted }}>
+          Topic label
+          <input value={q.topic_label ?? ''} onChange={(e) => update({ topic_label: e.target.value })} className="ak-input" style={{ ...fieldStyle, display: 'block', marginTop: 4 }} />
+        </label>
+        <label style={{ fontSize: 11.5, color: muted }}>
+          Learning objective
+          <input value={q.objective ?? ''} onChange={(e) => update({ objective: e.target.value })} className="ak-input" style={{ ...fieldStyle, display: 'block', marginTop: 4 }} />
+        </label>
+      </div>
 
       <textarea rows={2} placeholder="Question text" value={q.text} onChange={(e) => update({ text: e.target.value })} className="ak-input" style={{ ...fieldStyle, marginTop: 10, resize: 'vertical' }} />
 
@@ -430,7 +442,8 @@ function LiveSettings({ quiz, refetch }) {
     }
     setError(null)
     try {
-      await updateDoc(doc(db, 'quizzes', quiz.id), {
+      const quizCollection = await quizCollectionForId(quiz.id)
+      await updateDoc(doc(db, quizCollection, quiz.id), {
         attempts_allowed: unlimited ? null : parsed,
         closes_at: closesAt || null,
         updated_at: serverTimestamp(),
@@ -2029,6 +2042,12 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
       // First save draft state changes to both db
       await persist()
 
+      if (quiz._protectedRemediationAssessment) {
+        setSavedSnapshot(builderSnapshot(settings, assignedClassIds, questions))
+        toast.success('Assessment saved as a private reviewed draft. Publish the complete plan from Scaffolded Learning.')
+        return
+      }
+
       await updateDoc(doc(db, 'quizzes', quiz.id), {
         status: 'published',
         published_at: serverTimestamp(),
@@ -3197,6 +3216,10 @@ export default function QuizBuilderPage() {
    * (`removeQuizFromAllRecords`, T-73's helper) and flip the status back.
    */
   async function backToDraft() {
+    if (quiz._protectedRemediationAssessment) {
+      toast.error('Unpublish the complete remediation plan from Scaffolded Learning before changing this assessment’s publication.')
+      return
+    }
     try {
       const classIds = quiz.class_ids ?? []
       const counts = await Promise.all(
@@ -3226,7 +3249,8 @@ export default function QuizBuilderPage() {
         return
       }
 
-      await updateDoc(doc(db, 'quizzes', quiz.id), { status: 'draft', published_at: null, updated_at: serverTimestamp() })
+      const quizCollection = await quizCollectionForId(quiz.id)
+      await updateDoc(doc(db, quizCollection, quiz.id), { status: 'draft', published_at: null, updated_at: serverTimestamp() })
       refetch()
       toast.success('Back to draft. It comes off the class record until you publish again.')
     } catch {
@@ -3247,7 +3271,8 @@ export default function QuizBuilderPage() {
   async function reopenQuiz(previousStatus) {
     try {
       const stale = quiz.closes_at && Date.now() > new Date(quiz.closes_at).getTime()
-      await updateDoc(doc(db, 'quizzes', quizId), {
+      const quizCollection = await quizCollectionForId(quizId)
+      await updateDoc(doc(db, quizCollection, quizId), {
         status: previousStatus,
         ...(stale ? { closes_at: null } : null),
         updated_at: serverTimestamp(),
@@ -3268,7 +3293,8 @@ export default function QuizBuilderPage() {
     }))) return
     try {
       const previous = quiz.status
-      await updateDoc(doc(db, 'quizzes', quizId), { status: 'closed', updated_at: serverTimestamp() })
+      const quizCollection = await quizCollectionForId(quizId)
+      await updateDoc(doc(db, quizCollection, quizId), { status: 'closed', updated_at: serverTimestamp() })
       refetch()
       toast.success('Quiz closed. Students can no longer take it.', {
         action: { label: 'Reopen', onClick: () => reopenQuiz(previous) },

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { collection, doc, getDoc, getDocs, query, serverTimestamp, where } from 'firebase/firestore'
-import { loadQuizWithKey, writeQuizWithKey } from '@/lib/quizAnswerKey'
+import { loadQuizWithKey } from '@/lib/quizAnswerKey'
 import { db } from '@/lib/firebase'
 import { draftToQuestions, generateQuiz, generateScaffoldMaterials } from '@/lib/ai'
 import { fetchUsersByIds } from '@/lib/roster'
@@ -10,6 +10,8 @@ import { finishedAttempts } from '@/lib/quizAttempts'
 import {
   REMEDIATION_PUBLISHED,
   createRemediationPlan,
+  loadRemediationAssessmentDrafts,
+  saveRemediationAssessmentDraft,
   deleteRemediationPlan,
   loadClassRemediations,
   publishRemediation,
@@ -45,6 +47,10 @@ import { MetricCard } from '@/components/ui/Card'
 import BloomsBreakdown from '@/components/BloomsBreakdown'
 import { aggregateBloomPerformance } from '@/lib/bloomsPerformance'
 import { useDialogBehavior } from '@/components/ui/useDialogBehavior'
+import Modal from '@/components/ui/Modal'
+import { QuestionCard, toEditable, toPayload } from '@/routes/teacher/quizzes.$quizId'
+import { BLOOMS_ORDER, BLOOM_TYPE_GUIDANCE } from '@/lib/bloomsAllocation'
+import { quizPublishError } from '@/lib/validation'
 import { resolveSyllabus } from './classSyllabus'
 import InfoTooltip from './InfoTooltip'
 
@@ -176,6 +182,8 @@ async function loadScaffolds(classId) {
 
   const linkedQuizzes = quizzes.filter((q) => q.topic_id).length
   const remediation = await loadClassRemediations(classId).catch(() => ({ plans: [], legacy: [] }))
+  const remediationDrafts = await loadRemediationAssessmentDrafts(classId, clazz?.teacher_id).catch(() => [])
+  quizzes.push(...remediationDrafts)
   const stageQuizIds = [...new Set(remediation.plans
     .filter((plan) => plan.progression_version === 1)
     .flatMap((plan) => [plan.guided_practice_quiz_id, plan.independent_practice_quiz_id, plan.recommended_quiz_id])
@@ -286,20 +294,74 @@ function practiceQuizBlocker(plan, quizzes, attemptsByQuiz = {}, targetStudentId
     for (const [field, label] of required) {
       const id = plan[field]
       const quiz = (quizzes ?? []).find((q) => q.id === id)
-      if (!id || quiz?.status !== 'published') return `Review and publish the ${label} assessment in the quiz editor before publishing this remediation plan.`
+      if (!id || !quiz) return `Create and apply the ${label} assessment in its review window before publishing this remediation plan.`
+      if (quiz.status === 'draft' && quiz.remediation_status !== 'ready') return `Review and apply the ${label} assessment in this remediation before publishing.`
+      if (quiz.remediation_plan_id && quiz.remediation_plan_id !== plan.id) return `The ${label} assessment is linked to another remediation. Generate or apply one for this plan.`
+      if (quiz.remediation_stage && quiz.remediation_stage !== fieldStage(field)) return `The selected assessment is not configured for ${label}. Reapply it from this remediation.`
+      const problem = remediationAssessmentProblem(quiz.questions ?? [], quiz.bloom_allocation)
+      if (problem) return `${label} needs attention: ${problem}`
     }
     return null
   }
   if (!plan.recommended_quiz_id) return null
   const quiz = (quizzes ?? []).find((q) => q.id === plan.recommended_quiz_id)
-  if (quiz?.status === 'published') return null
-  return 'Review the practice quiz first: open it in the quiz editor, check every question, and publish it there. Then publish this plan.'
+  if (!quiz) return 'Create and apply the practice assessment in its review window before publishing this remediation.'
+  if (quiz.status === 'draft' && quiz.remediation_status !== 'ready') return 'Review and apply the practice assessment in this remediation before publishing.'
+  const problem = remediationAssessmentProblem(quiz.questions ?? [], quiz.bloom_allocation)
+  return problem ? `Practice assessment needs attention: ${problem}` : null
+}
+
+function fieldStage(field) {
+  return field === 'guided_practice_quiz_id' ? 'guided_practice'
+    : field === 'independent_practice_quiz_id' ? 'independent_practice' : 'reassessment'
+}
+
+export function remediationAssessmentProblem(questions, allocation = null) {
+  const publishError = quizPublishError({ title: 'Remediation assessment', questions, classIds: ['class'] })
+  if (publishError) return publishError
+  const malformed = questions.findIndex((q) => {
+    if (!String(q.text ?? '').trim()) return true
+    if (!['mcq', 'true_false', 'matching', 'short_answer', 'essay'].includes(q.qtype)) return true
+    if (q.qtype === 'mcq' && ((q.options ?? []).length < 2 || q.options.filter((option) => option.is_correct).length !== 1)) return true
+    if (q.qtype === 'short_answer' && !(q.answer_key?.answers ?? []).some((answer) => String(answer).trim())) return true
+    if (q.qtype === 'matching' && (q.answer_key?.pairs ?? []).filter((pair) => pair.left?.trim() && pair.right?.trim()).length < 2) return true
+    if (q.qtype === 'true_false' && typeof q.answer_key?.value !== 'boolean') return true
+    if (q.blooms_level && !BLOOMS_ORDER.includes(q.blooms_level)) return true
+    if (q.blooms_level && !BLOOM_TYPE_GUIDANCE[q.blooms_level].compatible.includes(q.qtype)) return true
+    return !(Number(q.points) > 0)
+  })
+  if (malformed !== -1) return `Question ${malformed + 1} needs valid text, type-compatible answers, a supported Bloom level and points above 0.`
+  if (allocation) {
+    const total = Object.values(allocation).reduce((sum, count) => sum + Number(count || 0), 0)
+    if (total !== questions.length || BLOOMS_ORDER.some((level) => questions.filter((q) => q.blooms_level === level).length !== Number(allocation[level] || 0))) {
+      return 'The Bloom level tags must match the approved question allocation exactly.'
+    }
+  }
+  return null
 }
 
 function stageQuizField(stage) {
   if (stage === 'guided_practice') return 'guided_practice_quiz_id'
   if (stage === 'independent_practice') return 'independent_practice_quiz_id'
   return 'recommended_quiz_id'
+}
+
+function remediationAssessmentSettings(quiz = {}) {
+  return {
+    instructions: quiz.instructions ?? '',
+    time_limit_minutes: quiz.time_limit_minutes ?? null,
+    attempts_allowed: quiz.attempts_allowed === undefined ? 1 : quiz.attempts_allowed,
+    shuffle_questions: quiz.shuffle_questions ?? false,
+    shuffle_options: quiz.shuffle_options ?? false,
+    prevent_backtracking: quiz.prevent_backtracking ?? false,
+    opens_at: quiz.opens_at ?? null,
+    closes_at: quiz.closes_at ?? null,
+    feedback_release: quiz.feedback_release ?? 'immediate',
+    feedback_detail: quiz.feedback_detail ?? 'rationale',
+    scoring_attempt: quiz.scoring_attempt ?? 'best',
+    pool_enabled: quiz.pool_enabled ?? false,
+    pool_draw_count: quiz.pool_draw_count ?? null,
+  }
 }
 
 function duplicateQuestionStem(candidate, existingStems) {
@@ -658,8 +720,9 @@ function RecoverMarksModal({ plan, classId, nameById, teacherId, onClose, onAppl
 }
 
 /** Edit a plan: its text, its linked practice quiz, and who receives it. */
-function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds, busy, onClose, onSave, onSaveAndPublish, onGenerateQuiz, onGenerateMaterials, onViewQuiz }) {
-  const { overlayProps, panelProps } = useDialogBehavior(onClose, { label: 'Edit a remediation plan', closeOnBackdrop: false })
+function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds, busy, onClose, onSave, onSaveAndPublish, onGenerateQuiz, onApplyAssessment, onGenerateMaterials, onViewQuiz }) {
+  const [assessmentReview, setAssessmentReview] = useState(null)
+  const { overlayProps, panelProps } = useDialogBehavior(onClose, { label: 'Edit a remediation plan', closeOnBackdrop: false, open: !assessmentReview })
   const [title, setTitle] = useState(plan.title ?? '')
   const [guidance, setGuidance] = useState(plan.guidance ?? '')
   const [targets, setTargets] = useState(plan.target_student_ids ?? [])
@@ -668,6 +731,8 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
     concept_review: plan.guidance ?? '', worked_example: '', guided_practice: '', independent_practice: '',
   })
   const [materialsError, setMaterialsError] = useState(null)
+  const [assessmentReviewError, setAssessmentReviewError] = useState(null)
+  const [regenerating, setRegenerating] = useState(false)
 
   const working = !!busy
   const generatingMaterials = busy === `materials:${plan.id}`
@@ -694,6 +759,68 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
       independent_practice_quiz_id: plan.independent_practice_quiz_id ?? null,
     } : {}),
   })
+
+  function openAssessment(stage) {
+    const id = activePlan[stageQuizField(stage)]
+    const existing = (quizzes ?? []).find((item) => item.id === id)
+    if (!existing) return
+    setAssessmentReviewError(null)
+    setAssessmentReview({
+      id: existing.id,
+      stage,
+      title: existing.title,
+      questions: (existing.questions ?? []).map(toEditable),
+      allocation: existing.bloom_allocation ?? null,
+      settings: remediationAssessmentSettings(existing),
+      readOnly: existing.status === 'published',
+    })
+  }
+
+  async function regenerateAssessment(stage) {
+    setRegenerating(true)
+    setAssessmentReviewError(null)
+    try {
+      const generated = await onGenerateQuiz(stage, targetedEvidence)
+      if (!generated?.questions?.length) throw new Error('No assessment questions were returned. The current applied assessment is unchanged.')
+      const existingId = activePlan[stageQuizField(stage)]
+      const existing = (quizzes ?? []).find((item) => item.id === existingId)
+      setAssessmentReview({
+        stage,
+        title: generated.title,
+        questions: generated.questions.map(toEditable),
+        allocation: generated.allocation,
+        settings: remediationAssessmentSettings(assessmentReview?.settings ? { ...generated, ...assessmentReview.settings } : existing ?? generated),
+        readOnly: false,
+      })
+    } catch (err) {
+      setAssessmentReviewError(err.message || 'The assessment could not be generated. Try again when ready.')
+    } finally {
+      setRegenerating(false)
+    }
+  }
+
+  async function applyAssessment() {
+    const questions = assessmentReview.questions.map(toPayload)
+    const problem = remediationAssessmentProblem(questions, assessmentReview.allocation?.counts ?? null)
+    if (problem) {
+      setAssessmentReviewError(problem)
+      return
+    }
+    try {
+      await onApplyAssessment({
+        id: assessmentReview.id,
+        stage: assessmentReview.stage,
+        title: assessmentReview.title,
+        questions,
+        allocation: assessmentReview.allocation,
+        settings: assessmentReview.settings ?? remediationAssessmentSettings(),
+        patch: patch(),
+      })
+      setAssessmentReview(null)
+    } catch (err) {
+      setAssessmentReviewError(err.message || 'The reviewed assessment could not be saved. Your remediation edits are still here; try again.')
+    }
+  }
 
   const toggle = (id) =>
     setTargets((t) => (t.includes(id) ? t.filter((x) => x !== id) : [...t, id]))
@@ -723,8 +850,9 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
   }
 
   return (
+    <>
     <div {...overlayProps} className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto" style={{ background: 'rgba(10,20,40,0.55)', padding: 24 }}>
-      <div {...panelProps} style={{ background: '#FFFFFF', border: `1px solid ${line}`, borderRadius: 18, padding: 26, width: '100%', maxWidth: 620 }}>
+      <div {...panelProps} aria-modal={assessmentReview ? 'false' : 'true'} style={{ background: '#FFFFFF', border: `1px solid ${line}`, borderRadius: 18, padding: 26, width: '100%', maxWidth: 620 }}>
         <div className="flex items-start justify-between gap-4">
           <div>
             <h3 style={{ ...serif, fontSize: 21, color: ink, margin: 0 }}>Edit Remediation</h3>
@@ -810,11 +938,11 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
                 const currentBusy = busy === `quiz:${plan.id}:${stage}`
                 return (
                   <div key={stage} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2" style={{ borderColor: 'rgba(14,42,92,0.12)' }}>
-                    <div style={{ fontSize: 12, color: ink }}><strong>{label}</strong><span style={{ color: muted }}> · {stageQuiz?.status ?? (quizId ? 'unavailable' : 'not generated')}</span></div>
+                    <div style={{ fontSize: 12, color: ink }}><strong>{label}</strong><span style={{ color: muted }}> · {stageQuiz?.remediation_status === 'ready' ? 'Ready — awaiting remediation publication' : stageQuiz?.status === 'published' ? 'Published remediation' : (quizId ? 'unavailable' : 'not generated')}</span></div>
                     <div className="flex gap-3">
-                      {quizId && <button type="button" onClick={() => onViewQuiz(stage, patch())} disabled={working} className="underline" style={{ color: blueText, fontSize: 12, fontWeight: 700, background: 'none', border: 0 }}>Open in editor</button>}
-                      <button type="button" onClick={() => onGenerateQuiz(stage, targetedEvidence)} disabled={!!busy} className="underline disabled:opacity-50" style={{ color: blueText, fontSize: 12, fontWeight: 700, background: 'none', border: 0 }}>
-                        {currentBusy ? 'Generating…' : quizId ? 'Regenerate' : 'Generate with AI'}
+                      {quizId && <button type="button" onClick={() => openAssessment(stage)} disabled={working} className="underline" style={{ color: blueText, fontSize: 12, fontWeight: 700, background: 'none', border: 0 }}>{stageQuiz?.status === 'published' ? 'View Assessment' : 'Review/Edit'}</button>}
+                      <button type="button" onClick={() => regenerateAssessment(stage)} disabled={!!busy || regenerating} className="underline disabled:opacity-50" style={{ color: blueText, fontSize: 12, fontWeight: 700, background: 'none', border: 0 }}>
+                        {currentBusy || regenerating ? 'Generating…' : quizId ? 'Regenerate' : 'Generate with AI'}
                       </button>
                     </div>
                   </div>
@@ -829,10 +957,14 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div style={{ fontSize: 13, color: ink }}>
               <strong>Practice quiz:</strong>{' '}
-              {plan.recommended_quiz_id ? (
+              {plan.recommended_quiz_id && quiz?.remediation_status === 'ready' ? (
+                <button type="button" onClick={() => openAssessment('legacy')} className="underline" style={{ color: blueText, fontWeight: 700, background: 'none', border: 0, padding: 0, cursor: 'pointer' }}>
+                  Review/Edit Practice Assessment
+                </button>
+              ) : plan.recommended_quiz_id ? (
                 <button
                   type="button"
-                  onClick={() => onViewQuiz(patch())}
+                  onClick={() => onViewQuiz('legacy', patch())}
                   disabled={working}
                   className="underline disabled:opacity-50"
                   style={{ color: blueText, fontWeight: 700, background: 'none', border: 0, padding: 0, cursor: 'pointer' }}
@@ -844,7 +976,7 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
               )}
             </div>
             <button
-              onClick={() => onGenerateQuiz('legacy', targetedEvidence)}
+              onClick={() => regenerateAssessment('legacy')}
               disabled={!!busy}
               className="transition hover:brightness-110 disabled:opacity-50"
               style={{ padding: '7px 13px', fontSize: 12, fontWeight: 700, fontFamily: sans, color: blueText, background: '#FFFFFF', border: `1.5px solid rgba(63,169,245,0.45)`, borderRadius: 8, cursor: 'pointer' }}
@@ -853,9 +985,8 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
             </button>
           </div>
           <p style={{ fontSize: 11.5, color: muted, margin: '8px 0 0', lineHeight: 1.45 }}>
-            Steps: 1. Generate with AI. 2. Open it in the quiz editor, review and edit every
-            question, then publish the quiz there. 3. Come back here and publish this plan.
-            Saving a draft is always allowed.
+            Generate and review the practice assessment here, then choose Apply. It stays private
+            until you publish the complete remediation plan. Saving a draft is always allowed.
           </p>
           {quizBlock && (
             <p role="status" data-testid="quiz-review-block" style={{ fontSize: 12, color: goldDeep, fontWeight: 600, margin: '8px 0 0', lineHeight: 1.45 }}>
@@ -944,6 +1075,40 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
         </div>
       </div>
     </div>
+    {assessmentReview && <Modal
+      size="xl"
+      title={`${assessmentReview.readOnly ? 'Published' : 'Review'} · ${assessmentReview.title}`}
+      subtitle={`${assessmentReview.stage === 'guided_practice' ? 'Guided Practice' : assessmentReview.stage === 'independent_practice' ? 'Independent Practice' : assessmentReview.stage === 'reassessment' ? 'Reassessment' : 'Practice Quiz'} · changes are not applied until you choose Apply.`}
+      onClose={() => { setAssessmentReview(null); setAssessmentReviewError(null) }}
+      closeOnBackdrop={false}
+      footer={<div className="flex justify-end gap-3">
+        <button type="button" onClick={() => { setAssessmentReview(null); setAssessmentReviewError(null) }} className="rounded-lg border px-4 py-2.5 text-sm font-semibold">Close without applying</button>
+        {!assessmentReview.readOnly && <button type="button" onClick={() => regenerateAssessment(assessmentReview.stage)} disabled={regenerating || working} className="rounded-lg border px-4 py-2.5 text-sm font-bold disabled:opacity-50">{regenerating ? 'Generating…' : 'Regenerate'}</button>}
+        {!assessmentReview.readOnly && <button type="button" onClick={applyAssessment} disabled={working || regenerating} className="rounded-lg px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50" style={{ background: navy }}>Apply as private draft</button>}
+      </div>}
+    >
+      {assessmentReviewError && <p role="alert" className="mx-7 mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{assessmentReviewError}</p>}
+      {assessmentReview.readOnly && <p className="mx-7 mt-4 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">This assessment is published for the assigned students and is read-only.</p>}
+      <div className="px-7 py-5">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <p className="m-0 text-sm text-slate-600">{assessmentReview.questions.length} questions · {assessmentReview.questions.reduce((sum, q) => sum + (Number(q.points) || 0), 0)} points · answers are visible only to you in this review.</p>
+          {assessmentReview.allocation?.counts && <p className="m-0 text-xs font-semibold text-slate-600">Balanced allocation is checked when you apply.</p>}
+        </div>
+        {assessmentReview.questions.map((question, index) => <QuestionCard
+          key={question._key}
+          q={question}
+          index={index}
+          update={(change) => setAssessmentReview((current) => ({ ...current, questions: current.questions.map((item, itemIndex) => itemIndex === index ? { ...item, ...change } : item) }))}
+          remove={() => {}}
+          moveUp={() => {}}
+          moveDown={() => {}}
+          saveToBank={async () => {}}
+          showBankAction={false}
+          showStructureActions={false}
+        />)}
+      </div>
+    </Modal>}
+    </>
   )
 }
 
@@ -1072,6 +1237,14 @@ export default function ScaffoldTopicsPage() {
           throw new Error('The generated assessment repeated a question from another stage. The draft was not saved; try generation again after reviewing the existing questions.')
         }
       }
+      const stageTitle = `Remediation · ${topic.title}${stageLabel ? ` · ${stageLabel}` : ''}`
+      if (plan) {
+        return {
+          title: stageTitle,
+          questions,
+          allocation: { levels: practiceConfig.bloomsLevels, counts: practiceConfig.bloomAllocation },
+        }
+      }
       // The id is minted here rather than by addDoc: the answer key lands in
       // `quiz_keys/{id}` (Group 7), so the quiz id has to be known before the
       // write, not handed back by it.
@@ -1081,7 +1254,7 @@ export default function ScaffoldTopicsPage() {
         // stored separately and server-released after assignment checks.
         class_ids: [classId],
         teacher_id: profile.id,
-        title: `Remediation · ${topic.title}${stageLabel ? ` · ${stageLabel}` : ''}`,
+        title: stageTitle,
         status: 'draft',
         instructions: '',
         time_limit_minutes: null,
@@ -1103,14 +1276,6 @@ export default function ScaffoldTopicsPage() {
         schoolId: profile.school_id ?? null,
       })
 
-      if (plan) {
-        const field = stageQuizField(stage)
-        const stagedUpdate = stage === 'legacy' ? { [field]: ref.id } : { [field]: ref.id, progression_version: 1 }
-        await updateRemediationPlan(plan.id, stagedUpdate)
-        setEditingPlan((p) => (p && p.id === plan.id ? { ...p, ...stagedUpdate } : p))
-        await refresh()
-        return ref.id
-      }
       // No plan in hand (topic has no remediation yet) — the quiz is still
       // useful on its own, so behave as before and open the builder.
       navigate(`/teacher/quizzes/${ref.id}`)
@@ -1470,6 +1635,24 @@ export default function ScaffoldTopicsPage() {
           onGenerateQuiz={(stage, targetedEvidence) =>
             buildPack({ id: activeEditingPlan.topic_id, title: activeEditingPlan.topic }, activeEditingPlan, targetedEvidence, stage)
           }
+          onApplyAssessment={async ({ id, stage, title, questions, allocation, settings }) => {
+            const draft = await saveRemediationAssessmentDraft({
+              id,
+              plan: activeEditingPlan,
+              stage,
+              title,
+              questions,
+              allocation,
+              settings,
+            })
+            const field = stageQuizField(stage)
+            const stagedUpdate = stage === 'legacy'
+              ? { [field]: draft.id }
+              : { [field]: draft.id, progression_version: 1 }
+            await updateRemediationPlan(activeEditingPlan.id, stagedUpdate)
+            setEditingPlan((current) => current?.id === activeEditingPlan.id ? { ...current, ...stagedUpdate } : current)
+            await refresh()
+          }}
           onGenerateMaterials={(targetedEvidence) => buildMaterials(activeEditingPlan, targetedEvidence)}
           onViewQuiz={async (stage, patch) => {
             const quizId = activeEditingPlan[stageQuizField(stage)]

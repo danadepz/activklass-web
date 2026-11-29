@@ -524,7 +524,7 @@ export function GenerateQuizModal({ classes, onClose, initialClassId = '', initi
             </div>
             <p role="status" style={{ fontSize: 12, fontWeight: 600, color: bloomsSelected.length ? navy : goldDeep, margin: '8px 0 0' }}>
               {bloomsSelected.length === 0 ? (
-                'None selected — the AI picks a mix of levels.'
+                'None selected — select at least one Bloom level to continue.'
               ) : (
                 <>
                   <Check className="mr-1 inline h-3.5 w-3.5" style={{ verticalAlign: '-2px' }} />
@@ -765,6 +765,13 @@ function QuizCard({ quiz, classes, onDelete }) {
   const points = quiz.total_points ?? totalPoints(quiz.questions)
   const s = STATUS_PILL[statusPillKey(quiz)] ?? STATUS_PILL.draft
   const isAi = quiz.generated_by === 'ai_generated'
+  const isRemediation = typeof quiz.remediation_plan_id === 'string'
+  const remediationLabel = quiz.remediation_stage === 'guided_practice' ? 'Remediation · Guided Practice'
+    : quiz.remediation_stage === 'independent_practice' ? 'Remediation · Independent Practice'
+      : quiz.remediation_stage === 'reassessment' ? 'Remediation · Reassessment' : 'Remediation · Practice Quiz'
+  const remediationStatus = quiz.remediation_status === 'ready' ? 'Ready — awaiting remediation publication'
+    : quiz.status === 'published' || quiz.status === 'closed' ? 'Published remediation' : 'Draft'
+  const remediationClassId = quiz.class_ids?.[0] ?? quiz.class_id
   // The same sentence the student's dashboard and class page print for this
   // window (lib/deliverables.js), so "Due Fri 19 Sep, 11:59 PM" here is
   // exactly what they read. The pill beside it is the teacher's status; this
@@ -780,7 +787,7 @@ function QuizCard({ quiz, classes, onDelete }) {
       <div className="flex items-center justify-between gap-2" style={{ marginBottom: 10 }}>
         <div className="flex items-center gap-1.5 flex-wrap">
           <span style={{ display: 'inline-flex', alignItems: 'center', padding: '3px 10px', fontSize: 11, fontWeight: 700, color: s.color, background: s.bg, border: `1px solid ${s.border}`, borderRadius: 999 }}>
-            {s.label}
+            {isRemediation ? remediationStatus : s.label}
           </span>
           <span title="What students read for this quiz's window" style={{ display: 'inline-flex', alignItems: 'center', padding: '3px 10px', fontSize: 11, fontWeight: 600, color: muted, background: 'rgba(14,42,92,0.04)', border: '1px solid rgba(14,42,92,0.12)', borderRadius: 999 }}>
             {window}
@@ -792,7 +799,7 @@ function QuizCard({ quiz, classes, onDelete }) {
               <Sparkles className="h-3 w-3" /> AI
             </span>
           )}
-          <button
+          {!isRemediation && <button
             onClick={removeQuiz}
             disabled={removing}
             title="Delete quiz"
@@ -800,9 +807,10 @@ function QuizCard({ quiz, classes, onDelete }) {
             className="text-red-500 hover:text-red-700 hover:bg-red-50 p-1 rounded transition disabled:opacity-40"
           >
             <Trash className="h-4 w-4" />
-          </button>
+          </button>}
         </div>
       </div>
+      {isRemediation && <span className="mb-1 inline-flex rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[10px] font-bold text-amber-900">{remediationLabel}</span>}
       <div style={{ fontSize: 16, fontWeight: 700, color: ink, lineHeight: 1.3 }}>{quiz.title}</div>
 
       <div className="mt-3 flex flex-wrap gap-1.5">
@@ -828,9 +836,12 @@ function QuizCard({ quiz, classes, onDelete }) {
           <div style={{ fontSize: 10.5, fontWeight: 700, color: faint, letterSpacing: '0.06em', textTransform: 'uppercase' }}>Points</div>
           <div style={{ ...mono, fontSize: 14, fontWeight: 700, color: ink, marginTop: 2 }}>{points}</div>
         </div>
-        <Link to={`/teacher/quizzes/${quiz.id}`} style={{ ...mono, marginLeft: 'auto', fontSize: 12, fontWeight: 700, color: navy, textDecoration: 'none' }} className="hover:underline">
-          Open
-        </Link>
+        {isRemediation
+          ? <Link to={quiz.status === 'published' || quiz.status === 'closed'
+            ? `/teacher/quizzes/${quiz.id}`
+            : `/teacher/classes/${remediationClassId}/scaffolds?editPlan=${encodeURIComponent(quiz.remediation_plan_id)}`}
+          style={{ ...mono, marginLeft: 'auto', fontSize: 12, fontWeight: 700, color: navy, textDecoration: 'none' }} className="hover:underline">{quiz.status === 'published' || quiz.status === 'closed' ? 'View Results' : 'Open Remediation'}</Link>
+          : <Link to={`/teacher/quizzes/${quiz.id}`} style={{ ...mono, marginLeft: 'auto', fontSize: 12, fontWeight: 700, color: navy, textDecoration: 'none' }} className="hover:underline">Open</Link>}
       </div>
     </div>
   )
