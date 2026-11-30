@@ -3991,3 +3991,193 @@ describe('progressive remediation assessment content and attempts', () => {
     }))
   })
 })
+
+describe('published remediation snapshot protection', () => {
+  const previousContent = {
+    concept_review: 'Previously published review',
+    worked_example: 'Previously published example',
+  }
+  const privateDraft = {
+    concept_review: 'Teacher draft review',
+    worked_example: 'Teacher draft example',
+  }
+
+  async function seedPlan(id, {
+    status = 'published',
+    includeStageContent = true,
+    stageContent = previousContent,
+    includeSnapshot = false,
+    snapshot = undefined,
+  } = {}) {
+    await testEnv.withSecurityRulesDisabled(async (admin) => {
+      const db = admin.firestore()
+      await setDoc(doc(db, 'users', 'other-plan-teacher'), { role: 'teacher' })
+      const plan = {
+        kind: 'plan', class_id: 'class-1', created_by: TEACHER,
+        title: 'Test remediation', status, progression_version: 1,
+      }
+      if (includeStageContent) plan.stage_content = stageContent
+      if (includeSnapshot) plan.published_stage_content = snapshot
+      await setDoc(doc(db, 'remediations', id), plan)
+    })
+  }
+
+  it('denies changing legacy published content without initializing a snapshot', async () => {
+    await seedPlan('legacy-no-snapshot')
+    await assertFails(updateDoc(doc(ctx(TEACHER), 'remediations', 'legacy-no-snapshot'), {
+      stage_content: privateDraft,
+    }))
+  })
+
+  it('allows atomic initialization from previous stored content while saving a private draft', async () => {
+    await seedPlan('legacy-init')
+    await assertSucceeds(updateDoc(doc(ctx(TEACHER), 'remediations', 'legacy-init'), {
+      published_stage_content: previousContent,
+      stage_content: privateDraft,
+    }))
+    await testEnv.withSecurityRulesDisabled(async (admin) => {
+      const saved = await getDoc(doc(admin.firestore(), 'remediations', 'legacy-init'))
+      expect(saved.data().published_stage_content).toEqual(previousContent)
+      expect(saved.data().stage_content).toEqual(privateDraft)
+    })
+  })
+
+  it('denies initializing the snapshot from newly edited content', async () => {
+    await seedPlan('legacy-wrong-init')
+    await assertFails(updateDoc(doc(ctx(TEACHER), 'remediations', 'legacy-wrong-init'), {
+      published_stage_content: privateDraft,
+      stage_content: privateDraft,
+    }))
+  })
+
+  it('denies modification or removal of an existing populated snapshot', async () => {
+    await seedPlan('snapshot-immutable', {
+      includeSnapshot: true,
+      snapshot: previousContent,
+    })
+    const planRef = doc(ctx(TEACHER), 'remediations', 'snapshot-immutable')
+    await assertFails(updateDoc(planRef, { published_stage_content: privateDraft }))
+    await assertFails(updateDoc(planRef, { published_stage_content: deleteField() }))
+  })
+
+  it.each([
+    ['null', null],
+    ['empty map', {}],
+    ['malformed scalar', 'not-a-stage-map'],
+  ])('preserves an existing %s snapshot and refuses to replace or remove it', async (label, snapshot) => {
+    const id = `snapshot-${label.replaceAll(' ', '-')}`
+    await seedPlan(id, { includeSnapshot: true, snapshot })
+    const planRef = doc(ctx(TEACHER), 'remediations', id)
+    // The snapshot remains present and unchanged while mutable teacher draft
+    // content can still be edited. The serving reader fails closed for these
+    // non-map snapshots instead of falling back to stage_content.
+    await assertSucceeds(updateDoc(planRef, { stage_content: privateDraft }))
+    await assertFails(updateDoc(planRef, { published_stage_content: deleteField() }))
+    await assertFails(updateDoc(planRef, { published_stage_content: previousContent }))
+  })
+
+  it.each([
+    ['null', null, true, {}],
+    ['empty map', {}, true, {}],
+    ['malformed scalar', 'legacy-malformed', true, 'legacy-malformed'],
+  ])('safely initializes legacy published plans with %s stage content', async (label, stageContent, includeStageContent, snapshot) => {
+    const id = `legacy-content-${label.replaceAll(' ', '-')}`
+    await seedPlan(id, { includeStageContent, stageContent })
+    await assertSucceeds(updateDoc(doc(ctx(TEACHER), 'remediations', id), {
+      published_stage_content: snapshot,
+      stage_content: privateDraft,
+    }))
+  })
+
+  it('allows only an empty snapshot when legacy stage_content is absent, then freezes it', async () => {
+    await seedPlan('legacy-missing-stage-content', { includeStageContent: false })
+    const planRef = doc(ctx(TEACHER), 'remediations', 'legacy-missing-stage-content')
+    await assertSucceeds(updateDoc(planRef, {
+      published_stage_content: {},
+      stage_content: privateDraft,
+    }))
+    await assertFails(updateDoc(planRef, { published_stage_content: previousContent }))
+    await assertFails(updateDoc(planRef, { published_stage_content: deleteField() }))
+  })
+
+  it('denies non-empty snapshot initialization when legacy stage_content is absent', async () => {
+    await seedPlan('legacy-missing-stage-content-nonempty', { includeStageContent: false })
+    await assertFails(updateDoc(doc(ctx(TEACHER), 'remediations', 'legacy-missing-stage-content-nonempty'), {
+      published_stage_content: previousContent,
+      stage_content: privateDraft,
+    }))
+  })
+
+  it('allows ordinary authorized private draft editing without a published snapshot', async () => {
+    await seedPlan('private-plan', { status: 'draft' })
+    await assertSucceeds(updateDoc(doc(ctx(TEACHER), 'remediations', 'private-plan'), {
+      stage_content: privateDraft,
+      guidance: 'Private teacher notes',
+    }))
+  })
+
+  it('allows the compatible Phase 2 autosave payload and retains the prior published content', async () => {
+    await seedPlan('phase2-autosave')
+    // Mirrors updateRemediationPlan in reviewed web commit
+    // d9fa764423f65ad2279793074433adbea149f271: copy the persisted content
+    // into the snapshot in the same update, then save the edited draft fields.
+    await assertSucceeds(updateDoc(doc(ctx(TEACHER), 'remediations', 'phase2-autosave'), {
+      guidance: 'Private teacher guidance',
+      stage_content: privateDraft,
+      progression_version: 1,
+      published_stage_content: previousContent,
+      updated_at: serverTimestamp(),
+    }))
+    await testEnv.withSecurityRulesDisabled(async (admin) => {
+      const saved = await getDoc(doc(admin.firestore(), 'remediations', 'phase2-autosave'))
+      expect(saved.data().published_stage_content).toEqual(previousContent)
+      expect(saved.data().stage_content).toEqual(privateDraft)
+      expect(saved.data().guidance).toBe('Private teacher guidance')
+    })
+  })
+
+  it('allows the Phase 2 autosave payload for a legacy plan with no stage_content field', async () => {
+    await seedPlan('phase2-autosave-empty-legacy', { includeStageContent: false })
+    const planRef = doc(ctx(TEACHER), 'remediations', 'phase2-autosave-empty-legacy')
+    await assertSucceeds(updateDoc(planRef, {
+      guidance: 'Private teacher guidance',
+      stage_content: privateDraft,
+      progression_version: 1,
+      published_stage_content: {},
+      updated_at: serverTimestamp(),
+    }))
+    await testEnv.withSecurityRulesDisabled(async (admin) => {
+      const saved = await getDoc(doc(admin.firestore(), 'remediations', 'phase2-autosave-empty-legacy'))
+      expect(saved.data().published_stage_content).toEqual({})
+      expect(saved.data().stage_content).toEqual(privateDraft)
+    })
+  })
+
+  it('denies converting a private plan or exposing it through an assignment student_id', async () => {
+    await seedPlan('private-plan-kind-change', { status: 'draft' })
+    const planRef = doc(ctx(TEACHER), 'remediations', 'private-plan-kind-change')
+    await assertFails(updateDoc(planRef, {
+      kind: 'assignment',
+      student_id: STUDENT,
+      plan_id: 'private-plan-kind-change',
+      status: 'draft',
+    }))
+    await assertFails(updateDoc(planRef, {
+      kind: 'plan',
+      student_id: STUDENT,
+    }))
+  })
+
+  it('denies updates by a student and a teacher who does not own the class', async () => {
+    await seedPlan('unauthorized-plan')
+    const path = 'remediations/unauthorized-plan'
+    await assertFails(updateDoc(doc(ctx(STUDENT), path), {
+      published_stage_content: previousContent,
+      stage_content: privateDraft,
+    }))
+    await assertFails(updateDoc(doc(ctx('other-plan-teacher'), path), {
+      published_stage_content: previousContent,
+      stage_content: privateDraft,
+    }))
+  })
+})
