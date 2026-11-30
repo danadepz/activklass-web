@@ -123,7 +123,23 @@ export function createRemediationPlan({
   targetStudentIds = [],
   mastery = null,
 }) {
-  return addDoc(collection(db, 'remediations'), {
+  return addDoc(collection(db, 'remediations'), newRemediationPlanData({
+    classId, teacherId, topicId, topicTitle, guidance, quizId, targetStudentIds, mastery,
+  }))
+}
+
+/** Keep the editor's first render aligned with the persisted plan's workflow mode. */
+export function newRemediationPlanData({
+  classId,
+  teacherId,
+  topicId,
+  topicTitle,
+  guidance = '',
+  quizId = null,
+  targetStudentIds = [],
+  mastery = null,
+}) {
+  return {
     kind: PARENT_KIND,
     // Deliberately absent: student_id. Setting it here would publish the draft
     // the moment it was created.
@@ -148,7 +164,11 @@ export function createRemediationPlan({
     status: REMEDIATION_DRAFT,
     created_at: serverTimestamp(),
     updated_at: serverTimestamp(),
-  })
+  }
+}
+
+export function newRemediationPlanEditorState(id, input) {
+  return { id, ...newRemediationPlanData(input), assignments: [] }
 }
 
 /** Editable fields. Anything not listed here is not the teacher's to change. */

@@ -10,7 +10,7 @@
  * the students never studied -- the frustration this exists to prevent -- and
  * it is flagged, never dropped, because the teacher decides.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { draftToQuestions, tagObjectives } from './ai.js'
 
 const OBJECTIVES = ['Apply the rule of thirds', 'Use leading lines to direct attention.']
@@ -96,5 +96,26 @@ describe('draftToQuestions carries the fence onto the saved question', () => {
     const [q] = draftToQuestions({ questions: [{ type: 'true_false', text: 'x', points: 1, answer: true }] })
     expect(q.objective).toBe('')
     expect(q.off_objective).toBe(false)
+  })
+
+  it('keeps the correct answer attached when generated MCQ options are reordered', () => {
+    let sequence = 0
+    vi.spyOn(Math, 'random').mockImplementation(() => ((sequence++ % 9) + 1) / 10)
+    try {
+      const [question] = draftToQuestions({ questions: [{
+        type: 'mcq',
+        text: 'Which is the correct statement?',
+        options: [
+          { text: 'Correct choice', correct: true },
+          { text: 'Distractor one', correct: false },
+          { text: 'Distractor two', correct: false },
+          { text: 'Distractor three', correct: false },
+        ],
+      }] })
+      expect(question.options.filter((option) => option.is_correct).map((option) => option.text)).toEqual(['Correct choice'])
+      expect(new Set(question.options.map((option) => option.id)).size).toBe(4)
+    } finally {
+      vi.restoreAllMocks()
+    }
   })
 })

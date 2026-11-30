@@ -14,6 +14,7 @@
  */
 import { api, ApiError } from './api'
 import { validateModuleStructure, validateSyllabusStructure } from './aiDrafts'
+import { shuffleGeneratedOptions } from './generatedOptionOrder'
 import { BLOOMS_ORDER, BLOOM_TYPE_GUIDANCE, validateBloomAllocation } from './bloomsAllocation'
 
 /**
@@ -431,7 +432,7 @@ export function draftToQuestions(draft) {
       case 'mcq':
         return {
           ...base,
-          options: (q.options ?? []).map((o) => ({
+          options: shuffleGeneratedOptions(q.text, q.options).map((o) => ({
             id: newQuestionId(),
             text: o.text ?? '',
             is_correct: !!o.correct,
