@@ -10,12 +10,16 @@ import DialogHost from './components/ui/DialogHost'
 import Toaster from './components/ui/Toaster'
 import ServerStatus from './components/ServerStatus'
 import App from './App.jsx'
+import FreismLanding from './freism/FreismLanding'
+const showFreism = ['/', '/freism'].includes(window.location.pathname)
 
 const queryClient = new QueryClient()
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
-    {firebaseConfigured ? (
+    {showFreism ? (
+      <FreismLanding />
+    ) : firebaseConfigured ? (  
       <QueryClientProvider client={queryClient}>
         <AuthProvider>
           <BrowserRouter>
