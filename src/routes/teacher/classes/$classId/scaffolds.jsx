@@ -6,6 +6,8 @@ import { loadQuizWithKey } from '@/lib/quizAnswerKey'
 import { db } from '@/lib/firebase'
 import { draftToQuestions, generateQuiz, generateScaffoldMaterials } from '@/lib/ai'
 import { classEducationalContext } from '@/lib/classForm'
+import { scaffoldRecipients } from '@/features/classes/scaffoldInitiation'
+import { scaffoldMaterialRequest } from '@/features/classes/scaffoldMaterialRequest'
 import { fetchUsersByIds } from '@/lib/roster'
 import { finishedAttempts } from '@/lib/quizAttempts'
 import {
@@ -728,12 +730,13 @@ function RecoverMarksModal({ plan, classId, nameById, teacherId, onClose, onAppl
 }
 
 /** Edit a plan: its text, its linked practice quiz, and who receives it. */
-function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds, busy, onClose, onSave, onSaveAndPublish, onGenerateQuiz, onApplyAssessment, onGenerateMaterials, onAutoSaveMaterials, onViewQuiz }) {
+function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds, syllabusTopics = [], busy, onClose, onSave, onSaveAndPublish, onGenerateQuiz, onApplyAssessment, onGenerateMaterials, onAutoSaveMaterials, onViewQuiz }) {
   const navigate = useNavigate()
   const [assessmentReview, setAssessmentReview] = useState(null)
   const [title, setTitle] = useState(plan.title ?? '')
   const [guidance, setGuidance] = useState(plan.guidance ?? '')
   const [targets, setTargets] = useState(plan.target_student_ids ?? [])
+  const [selectedObjectives, setSelectedObjectives] = useState([])
   const [progressive, setProgressive] = useState(plan.progression_version === 1)
   const [stageContent, setStageContent] = useState(plan.stage_content ?? {
     concept_review: plan.guidance ?? '', worked_example: '', guided_practice: '', independent_practice: '',
@@ -949,7 +952,7 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
   async function draftMaterials() {
     setMaterialsError(null)
     try {
-      const materials = await onGenerateMaterials(targetedEvidence)
+      const materials = await onGenerateMaterials(targetedEvidence, selectedObjectives)
       const markdown = scaffoldMaterialsToGuidance(materials)
       if (!markdown) throw new Error('The generated study guide was empty. Please try again or write the guidance yourself.')
       setGuidance((current) => [current.trim(), markdown].filter(Boolean).join('\n\n'))
@@ -1015,15 +1018,15 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
           <button
             type="button"
             onClick={draftMaterials}
-            disabled={!!busy || !targetedEvidence.hasScoredEvidence}
-            title={!targetedEvidence.hasScoredEvidence ? 'No finalized scored evidence is available for the selected students.' : undefined}
+            disabled={!!busy}
             className="transition hover:brightness-95 disabled:opacity-50 disabled:cursor-not-allowed"
             style={{ padding: '8px 13px', fontSize: 12.5, fontWeight: 700, fontFamily: sans, color: navy, background: '#FFFFFF', border: `1.5px solid rgba(14,42,92,0.25)`, borderRadius: 8, cursor: 'pointer' }}
           >
             {generatingMaterials ? 'Drafting materials…' : 'Draft targeted learning materials'}
           </button>
-          <span style={{ fontSize: 11.5, color: muted }}>Generated content is appended here for your review and editing. Pending work is excluded.</span>
+          <span style={{ fontSize: 11.5, color: muted }}>{plan.mastery_at_creation == null ? 'Teacher-selected support; no assessment evidence is used.' : targetedEvidence.hasScoredEvidence ? 'Recorded results guide this draft; pending work is excluded.' : 'No finalized scored evidence is available; this draft will use the selected topic and objectives.'} Generated content is for your review and editing.</span>
         </div>
+        {(syllabusTopics.find((item) => item.id === plan.topic_id)?.objectives ?? []).length > 0 && <fieldset className="mt-3 rounded-lg border p-3" style={{ borderColor: 'rgba(14,42,92,0.14)' }}><legend style={{ fontSize: 12, fontWeight: 700, color: muted }}>Learning objectives (optional)</legend>{syllabusTopics.find((item) => item.id === plan.topic_id).objectives.map((objective) => <label key={objective} className="flex items-start gap-2 py-1" style={{ fontSize: 12, color: ink }}><input type="checkbox" checked={selectedObjectives.includes(objective)} onChange={() => setSelectedObjectives((old) => old.includes(objective) ? old.filter((x) => x !== objective) : [...old, objective])} />{objective}</label>)}</fieldset>}
         {materialsSaved && <p role="status" aria-live="polite" style={{ fontSize: 11.5, color: green, margin: '6px 0 0' }}>Private draft saved automatically.</p>}
         {materialsError && <p role="alert" style={{ fontSize: 12, color: red, margin: '6px 0 0' }}>{materialsError}</p>}
 
@@ -1276,20 +1279,24 @@ export default function ScaffoldTopicsPage() {
    * guidance and the target list, and it stays invisible to students until
    * published.
    */
-  async function startRemediation(topic) {
+  async function startRemediation(topic, mode = 'evidence') {
     setBusy(topic.id)
     setError(null)
     try {
-      const targets = focusId && !(topic.affectedIds ?? []).includes(focusId)
-        ? [...(topic.affectedIds ?? []), focusId]
-        : (topic.affectedIds ?? [])
+      const targets = scaffoldRecipients({
+        mode, focusId, focusIsEligible: !!focusId && !!data.rosterIds?.includes(focusId) && !!data.nameById?.[focusId],
+        topicAffectedIds: topic.affectedIds ?? [], rosterIds: data.rosterIds ?? [],
+      })
+      if (targets == null) throw new Error('The selected student is no longer in this class roster. Clear the student filter and try again.')
+      const targetScores = targets.map((id) => topic.evidenceByStudent?.[id]).filter((score) => typeof score === 'number' && Number.isFinite(score))
+      const recordedMastery = targetScores.length ? Math.round(targetScores.reduce((sum, score) => sum + score, 0) / targetScores.length) : null
       const ref = await createRemediationPlan({
         classId,
         teacherId: profile.id,
         topicId: topic.id,
         topicTitle: topic.title,
         targetStudentIds: targets,
-        mastery: topic.mastery ?? 0,
+        mastery: mode === 'teacher' ? null : recordedMastery,
       })
       await refresh()
       setEditingPlan(newRemediationPlanEditorState(ref.id, {
@@ -1298,7 +1305,7 @@ export default function ScaffoldTopicsPage() {
         topicId: topic.id,
         topicTitle: topic.title,
         targetStudentIds: targets,
-        mastery: topic.mastery ?? 0,
+        mastery: mode === 'teacher' ? null : recordedMastery,
       }))
     } catch (err) {
       setError(err.message)
@@ -1427,20 +1434,11 @@ export default function ScaffoldTopicsPage() {
     }
   }
 
-  async function buildMaterials(plan, evidence) {
-    if (!evidence?.hasScoredEvidence) {
-      throw new Error('No finalized scored evidence is available for these students.')
-    }
+  async function buildMaterials(plan, evidence, objectives = []) {
     setBusy(`materials:${plan.id}`)
     setError(null)
     try {
-      const educationalContext = classEducationalContext(data?.clazz)
-      return await generateScaffoldMaterials({
-        topic: plan.topic,
-        difficultyLevel: 'Targeted from recorded results',
-        learningEvidence: evidence.aiEvidence,
-        ...educationalContext,
-      })
+      return await generateScaffoldMaterials(scaffoldMaterialRequest({ plan, evidence, objectives, clazz: data?.clazz }))
     } catch (err) {
       setError(err.message)
       throw err
@@ -1470,8 +1468,8 @@ export default function ScaffoldTopicsPage() {
         <h1 className="text-[clamp(26px,3.5vw,32px)]" style={{ ...serif, lineHeight: 1.1, letterSpacing: '-0.01em', margin: '0 0 4px', color: ink, display: 'flex', alignItems: 'center' }}>
           Scaffold Topics
           <InfoTooltip label="What this tab is for">
-            Per-topic mastery across the class, computed from quiz attempts on syllabus-linked
-            quizzes. Weak topics get a one-click remediation quiz.
+            Recorded topic performance from syllabus-linked assessments. Create evidence-based
+            support from recorded gaps, or start teacher-selected support without claiming a score.
           </InfoTooltip>
         </h1>
       </div>
@@ -1481,37 +1479,39 @@ export default function ScaffoldTopicsPage() {
   if (isLoading) return <SkeletonList count={5} height={72} label="Loading scaffold topics" />
   if (isError || !data) return <p style={{ color: red }}>Class not found.</p>
 
-  /* Arriving from the Performance page's below-85 list carries the student
-     in the URL; the page then opens on the topics that student is weak in.
-     Every plan started from here still targets topic.affectedIds, so the
-     student is one of the targets, never the only one. */
+  /* Arriving from Performance carries the selected student in the URL. */
   const focusId = searchParams.get('student')
-  const focusName = focusId ? data.nameById?.[focusId] : null
+  const focusName = focusId && data.rosterIds?.includes(focusId) ? data.nameById?.[focusId] : null
+  const invalidFocus = !!focusId && !focusName
   const allRows = data.rows ?? []
   const matchingRows = focusName ? allRows.filter((r) => (r.affectedIds ?? []).includes(focusId)) : allRows
   const hasMatching = focusName ? matchingRows.length > 0 : true
   const rows = hasMatching ? matchingRows : allRows
   const { linkedQuizzes } = data
-  const focusBanner = focusName && (
+  const focusBanner = (focusName || invalidFocus) && (
     <div className="mb-4 flex flex-wrap items-center justify-between gap-3" style={{ background: 'rgba(245,197,24,0.1)', border: '1px solid rgba(245,197,24,0.4)', borderRadius: 12, padding: '10px 14px' }}>
-      <span style={{ fontSize: 13.5, color: ink }}>
+      <span role={invalidFocus ? 'alert' : undefined} style={{ fontSize: 13.5, color: ink }}>
+        {invalidFocus ? 'This student link is invalid or no longer belongs to this class. Clear the filter before creating scaffolding.' : <>
         {hasMatching ? (
           <>
             Showing the {rows.length} topic{rows.length === 1 ? '' : 's'} where <strong>{focusName}</strong> is below mastery (score under 75%).
           </>
         ) : (
           <>
-            <strong>{focusName}</strong> has a grade under 75% in the class record, with no recorded quiz failures on tracked topics yet. Showing all {allRows.length} topic{allRows.length === 1 ? '' : 's'} so you can create a remediation for them.
+            <strong>{focusName}</strong> has no recorded quiz failure on the tracked topics yet. Showing all {allRows.length} topics so you can choose teacher-selected learning support.
           </>
-        )}
+        )}</>}
       </span>
       <button onClick={() => setSearchParams({})} style={{ fontSize: 12.5, fontWeight: 700, color: navy, background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
-        {hasMatching ? 'Show all topics' : 'Clear filter'}
+          {invalidFocus ? 'Clear student filter' : hasMatching ? 'Show all topics' : 'Clear filter'}
       </button>
     </div>
   )
+  if (invalidFocus) return <div>{header}{focusBanner}</div>
   // When a student is focused, any topic where they are affected belongs in "needs" for that student!
-  const needs = rows.filter((r) => (focusName && (r.affectedIds ?? []).includes(focusId)) || bucketOf(r.mastery) === 'needs').sort((a, b) => a.mastery - b.mastery)
+  const needs = rows.filter((r) => focusName
+    ? (r.affectedIds ?? []).includes(focusId)
+    : bucketOf(r.mastery) === 'needs').sort((a, b) => a.mastery - b.mastery)
   const developing = rows.filter((r) => !(focusName && (r.affectedIds ?? []).includes(focusId)) && bucketOf(r.mastery) === 'developing').sort((a, b) => a.mastery - b.mastery)
   const mastered = rows.filter((r) => !(focusName && (r.affectedIds ?? []).includes(focusId)) && bucketOf(r.mastery) === 'mastered').sort((a, b) => b.mastery - a.mastery)
 
@@ -1543,8 +1543,8 @@ export default function ScaffoldTopicsPage() {
           <h1 className="text-[clamp(26px,3.5vw,32px)]" style={{ ...serif, lineHeight: 1.1, letterSpacing: '-0.01em', margin: '0 0 4px', color: ink, display: 'flex', alignItems: 'center' }}>
             Scaffold Topics
             <InfoTooltip label="What this tab is for">
-              Per-topic mastery across the class, computed from quiz attempts on syllabus-linked
-              quizzes. Weak topics get a one-click remediation quiz.
+              Recorded topic performance from syllabus-linked assessments. Create evidence-based
+              support from recorded gaps, or start teacher-selected support without claiming a score.
             </InfoTooltip>
           </h1>
         </div>
@@ -1559,6 +1559,17 @@ export default function ScaffoldTopicsPage() {
       )}
 
       {focusBanner}
+
+      {(data.topics ?? []).length > 0 && (
+        <section className="mb-[22px] rounded-xl border p-4" style={{ borderColor: 'rgba(63,169,245,0.3)', background: 'rgba(63,169,245,0.04)' }}>
+          <SectionHead dot={blueText} title="Teacher-selected support" note="Choose a syllabus topic; no assessment evidence is claimed" />
+          <p style={{ fontSize: 12.5, color: muted, margin: '0 0 12px' }}>{focusName ? `Support will initially target ${focusName}; clear the student filter to choose recipients.` : 'This starts a private learning-support draft. Choose eligible recipients in the editor before publishing.'}</p>
+          <div className="flex flex-wrap gap-2">{data.topics.map((topic) => {
+            const existing = (data.remediation?.plans ?? []).find((plan) => plan.topic_id === topic.id)
+            return <button key={topic.id} type="button" disabled={busy === topic.id || invalidFocus} onClick={() => existing ? setEditingPlan(existing) : startRemediation(topic, 'teacher')} className="rounded-lg border px-3 py-2 text-xs font-bold disabled:opacity-50" style={{ color: navy, borderColor: 'rgba(14,42,92,0.2)', background: '#FFFFFF' }}>Teacher-selected: {topic.title}</button>
+          })}</div>
+        </section>
+      )}
 
       {/* count strip */}
       <div className="mb-[22px] grid grid-cols-2 gap-3.5 lg:grid-cols-4">
@@ -1581,7 +1592,7 @@ export default function ScaffoldTopicsPage() {
                     <div className="mt-1 flex items-center gap-2.5" style={{ fontSize: 12, color: muted }}>
                       <span style={{ ...mono, color: blueText, fontWeight: 600 }}>{t.moduleTitle}</span>
                       <span>·</span>
-                      <span>{t.studentsAffected} student{t.studentsAffected === 1 ? '' : 's'} need help</span>
+                      <span>{focusName ? 'Selected learner has recorded quiz-gap evidence' : `${t.studentsAffected} student${t.studentsAffected === 1 ? '' : 's'} need help`}</span>
                     </div>
                   </div>
                   <div style={{ textAlign: 'right', flexShrink: 0 }}>
@@ -1603,8 +1614,8 @@ export default function ScaffoldTopicsPage() {
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div style={{ fontSize: 12, color: muted }}>
-                      <span style={{ fontWeight: 700, color: ink }}>Affected:</span> {t.affectedNames.slice(0, 4).join(' · ') || '—'}
-                      {t.affectedNames.length > 4 ? ` +${t.affectedNames.length - 4}` : ''}
+                      <span style={{ fontWeight: 700, color: ink }}>{focusName ? 'Selected learner:' : 'Affected:'}</span> {focusName || t.affectedNames.slice(0, 4).join(' · ') || '—'}
+                      {!focusName && t.affectedNames.length > 4 ? ` +${t.affectedNames.length - 4}` : ''}
                     </div>
                     {(() => {
                       // One remediation plan per topic. If one exists, this
@@ -1627,8 +1638,8 @@ export default function ScaffoldTopicsPage() {
                       }
                       return (
                         <button
-                          onClick={() => startRemediation(t)}
-                          disabled={busy === t.id}
+                          onClick={() => startRemediation(t, 'evidence')}
+                          disabled={busy === t.id || invalidFocus}
                           className="transition hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed"
                           style={{ padding: '9px 16px', fontSize: 12.5, fontWeight: 700, fontFamily: sans, color: '#FAFAF6', background: navy, border: 'none', borderRadius: 9, cursor: 'pointer', boxShadow: `0 2px 0 ${navyDeep}` }}
                         >
@@ -1643,6 +1654,7 @@ export default function ScaffoldTopicsPage() {
           </div>
         </div>
       )}
+
 
       {/* developing */}
       {developing.length > 0 && (
@@ -1683,8 +1695,8 @@ export default function ScaffoldTopicsPage() {
                   <div>
                     <button
                       type="button"
-                      onClick={() => startRemediation(t)}
-                      disabled={busy === t.id}
+                      onClick={() => startRemediation(t, 'teacher')}
+                      disabled={busy === t.id || invalidFocus}
                       className="transition hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed"
                       style={{ padding: '9px 16px', fontSize: 12.5, fontWeight: 700, fontFamily: sans, color: '#FAFAF6', background: navy, border: 'none', borderRadius: 9, cursor: 'pointer', boxShadow: `0 2px 0 ${navyDeep}` }}
                     >
@@ -1805,7 +1817,8 @@ export default function ScaffoldTopicsPage() {
               }
             })
           }}
-          onGenerateMaterials={(targetedEvidence) => buildMaterials(activeEditingPlan, targetedEvidence)}
+          syllabusTopics={data.topics ?? []}
+          onGenerateMaterials={(targetedEvidence, objectives) => buildMaterials(activeEditingPlan, targetedEvidence, objectives)}
             onAutoSaveMaterials={async (materials) => {
               await updateRemediationPlan(activeEditingPlan.id, materials)
               setEditingPlan((current) => current?.id === activeEditingPlan.id ? { ...current, ...materials } : current)
@@ -1846,12 +1859,12 @@ export default function ScaffoldTopicsPage() {
                 <div style={{ textAlign: 'right' }}>
                   <button
                     type="button"
-                    onClick={() => startRemediation(t)}
-                    disabled={busy === t.id}
+                    onClick={() => startRemediation(t, 'teacher')}
+                    disabled={busy === t.id || invalidFocus}
                     className="transition hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed"
                     style={{ padding: '6px 12px', fontSize: 11.5, fontWeight: 700, fontFamily: sans, color: navy, background: '#FFFFFF', border: `1px solid ${navy}`, borderRadius: 8, cursor: 'pointer' }}
                   >
-                    Scaffold
+                    Teacher-selected support
                   </button>
                 </div>
               </div>

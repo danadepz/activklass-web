@@ -276,8 +276,8 @@ describe('T-83 — Scaffold Topics quiz links keep the teacher signed in', () =>
   it('T-140: carries the reworded explanation in the ⓘ tooltip, not a subheader paragraph', () => {
     const html = render({ ...base, rows: [weakTopic], topics: [weakTopic], topicCount: 1, linkedQuizzes: 1 })
     expect(html).not.toMatch(/<p[^>]*>\s*Per-topic mastery across the class/)
-    expect(html).toContain('Per-topic mastery across the class, computed from quiz attempts on syllabus-linked')
-    expect(html).toContain('quizzes. Weak topics get a one-click remediation quiz.')
+    expect(html).toContain('Recorded topic performance from syllabus-linked assessments. Create evidence-based')
+    expect(html).toContain('support from recorded gaps, or start teacher-selected support without claiming a score.')
     expect(html).toMatch(/role="tooltip"/)
   })
 
