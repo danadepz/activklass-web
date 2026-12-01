@@ -6,6 +6,7 @@ import { db } from '@/lib/firebase'
 import { useAuth } from '@/context/useAuth'
 import { api } from '@/lib/api'
 import { correctAnswerText, studentAnswerText } from '@/lib/quizGrading'
+import { attemptQuestionStatus, filterAttemptReviewQuestions, matchingAnswerRows } from '@/lib/attemptReviewDisplay'
 import { feedbackVisibility } from '@/lib/quizFeedback'
 import { questionsOfAttempt } from '@/lib/quizPool'
 import { finishedAttempts } from '@/lib/quizAttempts'
@@ -101,6 +102,7 @@ function ExplainAnswer({ attemptId, questionId, studentText }) {
 export function ExplanationView({ ex, studentText }) {
   return (
     <div style={{ display: 'grid', gap: 8, marginTop: 10, fontSize: 13, color: muted, lineHeight: 1.55 }}>
+      <strong style={{ color: ink }}>AI explanation</strong>
       <p style={{ margin: 0 }}><strong style={{ color: ink }}>Why “{studentText}” is wrong:</strong> {ex.why_yours_is_wrong}</p>
       <p style={{ margin: 0 }}><strong style={{ color: ink }}>Why the answer is right:</strong> {ex.why_correct_is_right}</p>
       <p style={{ margin: 0 }}><strong style={{ color: ink }}>The idea:</strong> {ex.concept}</p>
@@ -112,12 +114,15 @@ export function ExplanationView({ ex, studentText }) {
 function ResultIcon({ state }) {
   if (state === 'correct') return <span style={{ width: 26, height: 26, borderRadius: '50%', background: 'rgba(31,138,91,0.12)', color: green, display: 'grid', placeItems: 'center', flexShrink: 0 }}><Check className="h-4 w-4" /></span>
   if (state === 'pending') return <span style={{ width: 26, height: 26, borderRadius: '50%', background: 'rgba(63,169,245,0.12)', color: blueText, display: 'grid', placeItems: 'center', flexShrink: 0 }}><Clock className="h-4 w-4" /></span>
+  if (state === 'partial') return <span aria-label="Partially correct" style={{ width: 26, height: 26, borderRadius: '50%', background: 'rgba(245,197,24,0.16)', display: 'grid', placeItems: 'center', flexShrink: 0 }}><span style={{ width: 11, height: 2, background: goldDeep, boxShadow: '0 3px 0 rgba(159,106,0,0.45)' }} /></span>
+  if (state === 'no-answer') return <span aria-label="No answer" style={{ width: 26, height: 26, borderRadius: '50%', background: 'rgba(14,42,92,0.08)', display: 'grid', placeItems: 'center', flexShrink: 0 }}><span style={{ width: 8, height: 8, border: `1.5px solid ${muted}`, borderRadius: '50%' }} /></span>
   return <span style={{ width: 26, height: 26, borderRadius: '50%', background: 'rgba(192,57,43,0.10)', color: red, display: 'grid', placeItems: 'center', flexShrink: 0 }}><X className="h-4 w-4" /></span>
 }
 
 export default function QuizFeedback() {
   const { attemptId } = useParams()
   const { profile } = useAuth()
+  const [questionFilter, setQuestionFilter] = useState('All questions')
   const { data, isLoading, isError } = useQuery({
     queryKey: ['quiz-feedback', attemptId],
     queryFn: () => loadFeedback(attemptId),
@@ -152,6 +157,12 @@ export default function QuizFeedback() {
   const descriptor = pending ? 'Awaiting essay review' : passed ? 'Passed' : 'Need Remediation'
   const accent = pending ? blueText : passed ? green : red
   const byId = Object.fromEntries((attempt.per_question ?? []).map((p) => [p.id, p]))
+  const reviewQuestions = questionsOfAttempt(quiz, attempt).map((question, index) => ({
+    question,
+    index,
+    status: attemptQuestionStatus(question, byId[question.id], attempt.answers?.[question.id]),
+  }))
+  const visibleQuestions = filterAttemptReviewQuestions(reviewQuestions, questionFilter)
 
   return (
     <div style={{ maxWidth: 760, margin: '0 auto' }}>
@@ -216,25 +227,37 @@ export default function QuizFeedback() {
       {visible.showItems && (
       <>
       <h2 style={{ ...serif, fontSize: 22, color: ink, margin: '26px 0 14px' }}>Question Breakdown</h2>
+      <nav aria-label="Question navigation" className="flex flex-wrap gap-1.5" style={{ marginBottom: 10 }}>
+        {reviewQuestions.map(({ question, index }) => <a key={question.id} href={`#student-review-question-${question.id}`} style={{ color: blueText, fontSize: 12, padding: '4px 7px', textDecoration: 'underline' }}>Q{index + 1}</a>)}
+      </nav>
+      <label style={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, color: ink, fontSize: 13, fontWeight: 600, marginBottom: 12 }}>
+        Filter questions{' '}
+        <select aria-label="Filter review questions by status" value={questionFilter} onChange={(event) => setQuestionFilter(event.target.value)} style={{ minHeight: 40, padding: '7px 10px', border: `1px solid ${line}`, borderRadius: 8, background: '#FFFFFF', color: ink }}>
+          <option>All questions</option>
+          {[...new Set(reviewQuestions.map((entry) => entry.status))].map((status) => <option key={status}>{status}</option>)}
+        </select>
+      </label>
       <div className="flex flex-col gap-3">
-        {questionsOfAttempt(quiz, attempt).map((q, i) => {
+        {visibleQuestions.map(({ question: q, index: i, status: displayStatus }) => {
           const pq = byId[q.id] ?? {}
           // The server's answer wins; correctAnswerText(q) only answers for a
           // legacy quiz whose keys are still in the document it came from.
           const correctText = data.correctAnswers?.[q.id] ?? correctAnswerText(q)
-          const state = pq.pending ? 'pending' : pq.correct ? 'correct' : 'incorrect'
+          const state = displayStatus === 'Pending Manual Grading' ? 'pending' : displayStatus === 'Correct' ? 'correct' : 'incorrect'
+          const iconState = displayStatus === 'Pending Manual Grading' ? 'pending' : displayStatus === 'Correct' ? 'correct' : displayStatus === 'Partially Correct' ? 'partial' : displayStatus === 'No Answer' ? 'no-answer' : 'incorrect'
           const studentText = studentAnswerText(q, attempt.answers?.[q.id])
           // The AI rationale restates the correct answer in prose, so it is
           // gated on its own switch rather than riding on showCorrectAnswers.
-          const showExplanation = visible.showRationale && (state === 'incorrect' || state === 'pending')
+          const showExplanation = visible.showRationale && (state === 'pending' || (state === 'incorrect' && displayStatus !== 'No Answer'))
+          const responseColor = displayStatus === 'Correct' ? green : displayStatus === 'Pending Manual Grading' ? ink : displayStatus === 'Partially Correct' ? goldDeep : displayStatus === 'No Answer' ? muted : red
           return (
-            <div key={q.id} style={{ background: '#FFFFFF', border: `1px solid ${line}`, borderRadius: 16, padding: 20 }}>
+            <div id={`student-review-question-${q.id}`} key={q.id} style={{ background: '#FFFFFF', border: `1px solid ${line}`, borderRadius: 14, padding: 'clamp(14px, 3vw, 20px)', minWidth: 0, scrollMarginTop: 16 }}>
               <div className="flex items-start gap-3">
-                <ResultIcon state={state} />
+                <ResultIcon state={iconState} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div className="flex items-start justify-between gap-3">
                     <p style={{ fontSize: 15, fontWeight: 600, color: ink, margin: 0, lineHeight: 1.5 }}>
-                      <span style={{ ...mono, color: faint, fontWeight: 700, marginRight: 6 }}>Q{i + 1}</span>{q.text}
+                      <span style={{ ...mono, color: faint, fontWeight: 700, marginRight: 6 }}>Q{i + 1}</span><span style={{ overflowWrap: 'anywhere' }}>{q.text}</span>
                     </p>
                     <span style={{ ...mono, fontSize: 12.5, fontWeight: 700, color: state === 'correct' ? green : muted, flexShrink: 0, whiteSpace: 'nowrap' }}>
                       {pq.earned ?? 0}/{pq.possible ?? q.points} pts
@@ -242,10 +265,14 @@ export default function QuizFeedback() {
                   </div>
 
                   <div style={{ marginTop: 10, fontSize: 13.5 }}>
+                    <p style={{ margin: '0 0 6px', fontSize: 12, fontWeight: 700, color: displayStatus === 'Pending Manual Grading' ? blueText : responseColor }}>{displayStatus}</p>
                     <div style={{ color: muted }}>
                       <span style={{ fontWeight: 700, color: ink }}>Your answer:</span>{' '}
-                      <span style={{ color: state === 'correct' ? green : state === 'pending' ? ink : red }}>{studentText}</span>
+                      <span style={{ color: responseColor }}>{q.qtype === 'matching' ? 'Pair responses are listed below.' : studentText}</span>
                     </div>
+                    {q.qtype === 'matching' && <div aria-label="Your matching answers" style={{ display: 'grid', gap: 6, marginTop: 8 }}>
+                      {matchingAnswerRows(q, attempt.answers?.[q.id]).map((pair, pairIndex) => <div key={`${q.id}-pair-${pairIndex}`} style={{ display: 'grid', gridTemplateColumns: 'minmax(75px, .7fr) minmax(0, 1fr)', gap: 8, padding: '7px 9px', borderRadius: 7, background: 'rgba(14,42,92,0.035)', overflowWrap: 'anywhere' }}><strong style={{ color: ink }}>{pair.left}</strong><span>{pair.given || 'No answer'}</span></div>)}
+                    </div>}
                     {visible.showCorrectAnswers && state !== 'correct' && q.qtype !== 'essay' && (
                       <div style={{ color: muted, marginTop: 4 }}>
                         <span style={{ fontWeight: 700, color: ink }}>Correct answer:</span>{' '}
@@ -262,8 +289,8 @@ export default function QuizFeedback() {
                         {q.qtype === 'essay'
                           ? (q.rubric ? <><strong style={{ color: ink }}>What we look for:</strong> {q.rubric}</> : 'Your teacher will review and score this response.')
                           : q.explanation
-                            ? <><strong style={{ color: ink }}>Explanation:</strong> {q.explanation}</>
-                            : <><strong style={{ color: ink }}>Review:</strong> The correct answer is “{correctText}”. Revisit this topic in your class materials.</>}
+                            ? <><strong style={{ color: ink }}>Quiz explanation:</strong> {q.explanation}</>
+                            : <><strong style={{ color: ink }}>Review suggestion:</strong> The correct answer is “{correctText}”. Revisit this topic in your class materials.</>}
                       </p>
                       {state === 'incorrect' && q.qtype !== 'essay' && !q.explanation && (
                         <ExplainAnswer attemptId={attemptId} questionId={q.id} studentText={studentText} />
@@ -277,6 +304,7 @@ export default function QuizFeedback() {
           )
         })}
       </div>
+      {visibleQuestions.length === 0 && <p role="status" style={{ color: muted, fontSize: 13 }}>No questions match this status.</p>}
       </>
       )}
 

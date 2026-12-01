@@ -40,6 +40,7 @@ import {
   targetedEvidenceSummary,
   targetedRemediationEvidence,
 } from '@/features/classes/remediationEvidence'
+import { groupRemediationEvidence } from '@/lib/attemptReviewDisplay'
 import {
   PASSING,
   RECOVERY_POLICIES,
@@ -975,8 +976,8 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
 
   return (
     <>
-    <div {...overlayProps} className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto" style={{ background: 'rgba(10,20,40,0.55)', padding: 24 }}>
-      <div {...panelProps} aria-modal={assessmentReview ? 'false' : 'true'} style={{ background: '#FFFFFF', border: `1px solid ${line}`, borderRadius: 18, padding: 26, width: '100%', maxWidth: 620 }}>
+    <div {...overlayProps} className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto" style={{ background: 'rgba(10,20,40,0.55)', padding: 12 }}>
+      <div {...panelProps} aria-modal={assessmentReview ? 'false' : 'true'} data-testid="remediation-editor" style={{ background: '#FFFFFF', border: `1px solid ${line}`, borderRadius: 16, padding: 'clamp(16px, 4vw, 26px)', width: '100%', maxWidth: 620, boxSizing: 'border-box' }}>
         <div className="flex items-start justify-between gap-4">
           <div>
             <h3 style={{ ...serif, fontSize: 21, color: ink, margin: 0 }}>Edit Remediation</h3>
@@ -1134,10 +1135,31 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
                 <strong style={{ color: ink }}>{student.displayName}</strong>
                 <span style={{ color: muted }}> · {student.topicScore ? `${student.topicScore.percentage}% topic evidence (${student.topicScore.earnedPoints}/${student.topicScore.maximumPoints} pts)` : 'no eligible scored item results'}</span>
                 {student.items.length > 0 ? (
-                  <ul style={{ listStyle: 'disc', margin: '5px 0 0 18px', padding: 0, color: muted }}>
-                    {student.items.map((item, index) => (
-                      <li key={`${item.quizTitle}-${item.questionLabel}-${index}`}>
-                        {item.quizTitle}, {item.questionLabel}: {item.outcome === 'incorrect' ? 'incorrect' : 'partial credit'} ({item.earnedPoints}/{item.maximumPoints} pts); Bloom: {item.bloomsLevel ?? 'Unknown'}; topic: {item.topicLabel ?? plan.topic}; objective: {item.objective ?? 'not recorded'}.
+                  <ul style={{ listStyle: 'none', margin: '8px 0 0', padding: 0, color: muted, display: 'grid', gap: 7 }}>
+                    {groupRemediationEvidence(student.items).map((quiz, quizIndex) => (
+                      <li key={`${student.studentId}-${quiz.label}-${quizIndex}`}>
+                        <strong style={{ color: ink }}>Quiz: {quiz.label}</strong>
+                        <ul style={{ listStyle: 'disc', margin: '4px 0 0 18px', padding: 0 }}>
+                          {quiz.topics.map((topic, topicIndex) => (
+                            <li key={`${quiz.label}-${topic.label}-${topicIndex}`}>
+                              Topic: {topic.label}
+                              <ul style={{ listStyle: 'circle', margin: '3px 0 0 18px', padding: 0 }}>
+                                {topic.objectives.map((objective, objectiveIndex) => (
+                                  <li key={`${topic.label}-${objective.label}-${objectiveIndex}`}>
+                                    Learning objective: {objective.label}
+                                    <ul style={{ listStyle: 'disc', margin: '3px 0 0 18px', padding: 0 }}>
+                                      {objective.items.map((item, index) => (
+                                        <li key={`${item.questionLabel}-${index}`}>
+                                          {item.questionLabel}: {item.outcome === 'incorrect' ? 'Incorrect' : 'Partially correct'} ({item.earnedPoints}/{item.maximumPoints} pts); Bloom: {item.bloomsLevel ?? 'Unknown'}.
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  </li>
+                                ))}
+                              </ul>
+                            </li>
+                          ))}
+                        </ul>
                       </li>
                     ))}
                   </ul>
@@ -1175,13 +1197,13 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
           </div>
         </div>
 
-        <div className="mt-5 flex flex-wrap gap-3">
+        <div className="mt-5 flex flex-wrap gap-2.5" data-testid="remediation-editor-actions">
           <button
             onClick={() => onSaveAndPublish(patch())}
             disabled={working || targets.length === 0 || !!quizBlock}
             title={quizBlock ?? undefined}
             className="transition hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed"
-            style={{ flex: 1, minWidth: 170, padding: '11px 18px', fontSize: 13.5, fontWeight: 700, fontFamily: sans, color: '#FAFAF6', background: navy, border: 'none', borderRadius: 10, cursor: 'pointer', boxShadow: `0 3px 0 ${navyDeep}` }}
+          style={{ flex: '1 1 180px', minWidth: 0, minHeight: 42, padding: '10px 16px', fontSize: 13, fontWeight: 700, fontFamily: sans, color: '#FAFAF6', background: navy, border: 'none', borderRadius: 9, cursor: 'pointer', boxShadow: `0 3px 0 ${navyDeep}` }}
           >
             {busy === `publish:${plan.id}`
               ? 'Publishing…'
@@ -1193,7 +1215,7 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
             onClick={() => onSave(patch())}
             disabled={working}
             className="transition hover:brightness-95 disabled:opacity-50"
-            style={{ flex: 1, minWidth: 140, padding: '11px 18px', fontSize: 13.5, fontWeight: 700, fontFamily: sans, color: navy, background: '#FFFFFF', border: `1.5px solid rgba(14,42,92,0.25)`, borderRadius: 10, cursor: 'pointer' }}
+          style={{ flex: '1 1 150px', minWidth: 0, minHeight: 42, padding: '10px 16px', fontSize: 13, fontWeight: 700, fontFamily: sans, color: navy, background: '#FFFFFF', border: `1px solid rgba(14,42,92,0.25)`, borderRadius: 9, cursor: 'pointer' }}
           >
             {busy === `save:${plan.id}` ? 'Saving…' : 'Save draft'}
           </button>
@@ -1586,7 +1608,7 @@ export default function ScaffoldTopicsPage() {
           <div className="flex flex-col gap-3">
             {needs.map((t) => (
               <div key={t.id} style={{ background: '#FFFFFF', border: '1px solid rgba(192,57,43,0.25)', borderRadius: 16, padding: '20px 22px' }}>
-                <div className="mb-3.5 flex items-start justify-between gap-4">
+                <div className="mb-3.5 flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <div style={{ fontSize: 16, fontWeight: 700, color: ink }}>{t.title}</div>
                     <div className="mt-1 flex items-center gap-2.5" style={{ fontSize: 12, color: muted }}>
@@ -1626,9 +1648,10 @@ export default function ScaffoldTopicsPage() {
                       if (existing) {
                         return (
                           <button
+                            type="button"
                             onClick={() => setEditingPlan(existing)}
-                            className="transition hover:brightness-110"
-                            style={{ padding: '9px 16px', fontSize: 12.5, fontWeight: 700, fontFamily: sans, color: navy, background: '#FFFFFF', border: `1.5px solid ${navy}`, borderRadius: 9, cursor: 'pointer' }}
+                            className="min-h-10 transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E6FB0]"
+                            style={{ padding: '9px 14px', fontSize: 12.5, fontWeight: 700, fontFamily: sans, color: navy, background: '#FFFFFF', border: `1.5px solid ${navy}`, borderRadius: 9, cursor: 'pointer' }}
                           >
                             {existing.status === REMEDIATION_PUBLISHED
                               ? 'Edit remediation (published)'
@@ -1640,8 +1663,8 @@ export default function ScaffoldTopicsPage() {
                         <button
                           onClick={() => startRemediation(t, 'evidence')}
                           disabled={busy === t.id || invalidFocus}
-                          className="transition hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed"
-                          style={{ padding: '9px 16px', fontSize: 12.5, fontWeight: 700, fontFamily: sans, color: '#FAFAF6', background: navy, border: 'none', borderRadius: 9, cursor: 'pointer', boxShadow: `0 2px 0 ${navyDeep}` }}
+                          className="min-h-10 transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E6FB0] disabled:opacity-50 disabled:cursor-not-allowed"
+                          style={{ padding: '9px 14px', fontSize: 12.5, fontWeight: 700, fontFamily: sans, color: '#FAFAF6', background: navy, border: 'none', borderRadius: 9, cursor: 'pointer', boxShadow: `0 2px 0 ${navyDeep}` }}
                         >
                           {busy === t.id ? 'Creating…' : 'Create remediation'}
                         </button>
@@ -1697,8 +1720,8 @@ export default function ScaffoldTopicsPage() {
                       type="button"
                       onClick={() => startRemediation(t, 'teacher')}
                       disabled={busy === t.id || invalidFocus}
-                      className="transition hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed"
-                      style={{ padding: '9px 16px', fontSize: 12.5, fontWeight: 700, fontFamily: sans, color: '#FAFAF6', background: navy, border: 'none', borderRadius: 9, cursor: 'pointer', boxShadow: `0 2px 0 ${navyDeep}` }}
+                      className="min-h-10 transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E6FB0] disabled:opacity-50 disabled:cursor-not-allowed"
+                      style={{ padding: '9px 14px', fontSize: 12.5, fontWeight: 700, fontFamily: sans, color: '#FAFAF6', background: navy, border: 'none', borderRadius: 9, cursor: 'pointer', boxShadow: `0 2px 0 ${navyDeep}` }}
                     >
                       {busy === t.id ? 'Creating…' : 'Create remediation'}
                     </button>
