@@ -5,6 +5,7 @@ import { collection, doc, getDoc, getDocs, query, serverTimestamp, where } from 
 import { loadQuizWithKey } from '@/lib/quizAnswerKey'
 import { db } from '@/lib/firebase'
 import { draftToQuestions, generateQuiz, generateScaffoldMaterials } from '@/lib/ai'
+import { classEducationalContext } from '@/lib/classForm'
 import { fetchUsersByIds } from '@/lib/roster'
 import { finishedAttempts } from '@/lib/quizAttempts'
 import {
@@ -1317,6 +1318,7 @@ export default function ScaffoldTopicsPage() {
     setBusy(plan ? `quiz:${plan.id}:${stage}` : topic.id)
     setError(null)
     try {
+      const educationalContext = classEducationalContext(data?.clazz)
       // A plan carries only the topic's id and title; the objectives live on
       // the syllabus topic this page already loaded.
       const fallbackObjectives = topic.objectives ?? data?.topics?.find((t) => t.id === topic.id)?.objectives ?? []
@@ -1358,6 +1360,7 @@ export default function ScaffoldTopicsPage() {
         topic: generationInputs.topic,
         topicId: topic.id ?? null,
         objectives: generationInputs.objectives,
+        ...educationalContext,
         numQuestions: 10,
         types: practiceConfig.types,
         bloomsLevels: practiceConfig.bloomsLevels,
@@ -1431,10 +1434,12 @@ export default function ScaffoldTopicsPage() {
     setBusy(`materials:${plan.id}`)
     setError(null)
     try {
+      const educationalContext = classEducationalContext(data?.clazz)
       return await generateScaffoldMaterials({
         topic: plan.topic,
         difficultyLevel: 'Targeted from recorded results',
         learningEvidence: evidence.aiEvidence,
+        ...educationalContext,
       })
     } catch (err) {
       setError(err.message)

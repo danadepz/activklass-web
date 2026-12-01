@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { doc, getDoc, serverTimestamp } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
 import { draftToQuestions, generateQuiz, QUIZ_TYPES } from '@/lib/ai'
+import { classEducationalContext } from '@/lib/classForm'
 import GenerationProgress from '@/components/ui/GenerationProgress'
 import { deleteQuizWithKey, writeQuizWithKey } from '@/lib/quizAnswerKey'
 import {
@@ -297,6 +298,7 @@ export function GenerateQuizModal({ classes, onClose, initialClassId = '', initi
       return
     }
     const picked = pickedTopic
+    const educationalContext = classEducationalContext(selectedClassMeta)
     const topicText = (picked?.title || form.topic).trim()
     if (!topicText) {
       setError('Pick a syllabus topic or describe one')
@@ -309,6 +311,7 @@ export function GenerateQuizModal({ classes, onClose, initialClassId = '', initi
         topic: topicText,
         topicId: picked?.id ?? null,
         objectives: picked?.objectives ?? [],
+        ...educationalContext,
         numQuestions: form.count,
         types: form.types,
         instructions: form.extra_context,

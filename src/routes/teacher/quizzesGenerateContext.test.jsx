@@ -63,7 +63,12 @@ vi.mock('@/lib/ai', () => ({
   QUIZ_TYPES: [],
 }))
 vi.mock('@tanstack/react-query', () => ({
-  useQuery: () => ({ data: undefined, isLoading: false, isError: false }),
+  useQuery: ({ queryKey } = {}) => ({
+    data: queryKey?.[0] === 'fs-class-meta-gen'
+      ? { education_level: 'Elementary', grade_level: 'Grade 3', subject: 'Mathematics' }
+      : undefined,
+    isLoading: false, isError: false,
+  }),
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }))
 vi.mock('react-router-dom', () => ({
@@ -113,6 +118,7 @@ describe('Generate Quiz with AI -- extra context reaches the generator (T-96)', 
     await submitWith('Focus on plant cells, skip mitosis.')
     expect(generateQuiz).toHaveBeenCalledTimes(1)
     expect(generateQuiz.mock.calls[0][0].instructions).toBe('Focus on plant cells, skip mitosis.')
+    expect(generateQuiz.mock.calls[0][0]).toMatchObject({ educationLevel: 'Elementary', gradeLevel: 'Grade 3' })
   })
 
   it('sends nothing extra when the field is left blank -- generates exactly as before', async () => {
@@ -120,5 +126,6 @@ describe('Generate Quiz with AI -- extra context reaches the generator (T-96)', 
     await submitWith('')
     expect(generateQuiz).toHaveBeenCalledTimes(1)
     expect(generateQuiz.mock.calls[0][0].instructions || '').toBe('')
+    expect(generateQuiz.mock.calls[0][0]).toMatchObject({ educationLevel: 'Elementary', gradeLevel: 'Grade 3' })
   })
 })
