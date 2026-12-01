@@ -216,7 +216,10 @@ describe('T-83 — Scaffold Topics quiz links keep the teacher signed in', () =>
       }] },
     }, plan)
     expect(html).toContain('data-testid="targeted-remediation-evidence"')
-    expect(html).toContain('Atomic check, Question 1: incorrect (0/2 pts)')
+    expect(html).toContain('Quiz: Atomic check')
+    expect(html).toContain('Topic: Atomic Structure')
+    expect(html).toContain('Learning objective: Compare particle models')
+    expect(html).toContain('Question 1: Incorrect (0/2 pts)')
     expect(html).toContain('Bloom: analyze')
     expect(html).toContain('Compare particle models')
     expect(html).toContain('Draft targeted learning materials')

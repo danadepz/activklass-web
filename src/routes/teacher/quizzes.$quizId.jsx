@@ -28,6 +28,7 @@ import {
 } from '@/lib/quizFeedback'
 import { drawTotalPoints, poolProblem } from '@/lib/quizPool'
 import { applyEssayMarks, correctAnswerText, studentAnswerText } from '@/lib/quizGrading'
+import { attemptQuestionStatus, filterAttemptReviewQuestions, matchingAnswerRows } from '@/lib/attemptReviewDisplay'
 import {
   attemptsAllowedFor,
   attemptsLabel,
@@ -1228,11 +1229,18 @@ async function saveEssayMarks(attempt, marks) {
 export function AttemptAnswers({ attempt, quiz, onMarked }) {
   const [drafts, setDrafts] = useState({})
   const [error, setError] = useState(null)
+  const [statusFilter, setStatusFilter] = useState('All questions')
   const questions = quiz?.questions ?? []
   const perQById = Object.fromEntries((attempt.per_question ?? []).map((pq) => [pq.id, pq]))
   const answers = attempt.answers ?? {}
   const dirty = Object.values(drafts).some((d) => d?.touched)
   const anyPending = questions.some((q) => perQById[q.id]?.pending)
+  const questionStatuses = questions.map((question, index) => ({
+    question,
+    index,
+    status: attemptQuestionStatus(question, perQById[question.id], answers[question.id]),
+  }))
+  const visibleQuestions = filterAttemptReviewQuestions(questionStatuses, statusFilter)
 
   const [save, savingAction] = useAsyncAction(async () => {
     const marks = {}
@@ -1276,18 +1284,30 @@ export function AttemptAnswers({ attempt, quiz, onMarked }) {
 
   return (
     <div className="mt-2 flex flex-col gap-2.5" style={{ background: 'rgba(14,42,92,0.025)', border: `1px solid ${line}`, borderRadius: 10, padding: 12 }}>
-      {questions.map((q, i) => {
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <label style={{ fontSize: 12, fontWeight: 700, color: ink }}>
+          Filter questions{' '}
+          <select aria-label="Filter questions by status" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} style={{ ...fieldStyle, width: 'auto', minWidth: 180, padding: '6px 9px', marginLeft: 5 }}>
+            <option>All questions</option>
+            {[...new Set(questionStatuses.map((entry) => entry.status))].map((status) => <option key={status}>{status}</option>)}
+          </select>
+        </label>
+        <nav aria-label="Question navigation" className="flex flex-wrap gap-1.5">
+          {questionStatuses.map(({ question, index }) => <a key={question.id} href={`#attempt-question-${question.id}`} className="underline" style={{ fontSize: 11.5, color: blueText, padding: '4px 6px' }}>Q{index + 1}</a>)}
+        </nav>
+      </div>
+      {visibleQuestions.map(({ question: q, index: i, status }) => {
         const pq = perQById[q.id]
         const given = answers[q.id]
         return (
-          <div key={q.id} style={i > 0 ? { borderTop: '1px solid rgba(14,42,92,0.07)', paddingTop: 8 } : undefined}>
+          <div id={`attempt-question-${q.id}`} key={q.id} data-question-status={status} style={{ scrollMarginTop: 16, ...(i > 0 ? { borderTop: '1px solid rgba(14,42,92,0.07)', paddingTop: 8 } : {}) }}>
             <p style={{ fontSize: 12.5, fontWeight: 700, color: ink, margin: 0 }}>
-              Q{i + 1}. <span style={{ fontWeight: 400, color: '#3A4A6B' }}>{q.text}</span>
+              Q{i + 1}. <span style={{ fontWeight: 400, color: '#3A4A6B', overflowWrap: 'anywhere' }}>{q.text}</span>
               <span style={{ color: faint, fontWeight: 400 }}> · {TYPE_LABELS[q.qtype] || q.qtype} · {q.points} pts</span>
             </p>
             <div style={{ fontSize: 12.5, color: '#3A4A6B', margin: '4px 0 0' }}>
               <strong>Answer: </strong>
-              {q.qtype === 'essay' ? (
+              {q.qtype === 'matching' ? <span>Pair responses are listed below.</span> : q.qtype === 'essay' ? (
                 <div style={{ marginTop: 4, padding: '8px 10px', background: '#FFFFFF', border: `1px solid ${line}`, borderRadius: 6, whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>
                   {studentAnswerText(q, given)}
                 </div>
@@ -1295,12 +1315,13 @@ export function AttemptAnswers({ attempt, quiz, onMarked }) {
                 <span>{studentAnswerText(q, given)}</span>
               )}
             </div>
-            {q.qtype !== 'essay' && (
-              <p style={{ fontSize: 11.5, margin: '2px 0 0', color: pq?.correct ? green : red }}>
-                {pq?.correct ? 'Correct' : 'Incorrect'}
-                <span style={{ color: faint }}> · Key: {correctAnswerText(q)}</span>
-              </p>
-            )}
+            <p style={{ fontSize: 11.5, margin: '3px 0 0', color: status === 'Correct' ? green : status === 'Pending Manual Grading' ? goldDeep : status === 'No Answer' ? muted : status === 'Partially Correct' ? goldDeep : red }}>
+              {status}
+              {q.qtype !== 'essay' && q.qtype !== 'matching' && <span style={{ color: faint }}> · Key: {correctAnswerText(q)}</span>}
+            </p>
+            {q.qtype === 'matching' && <div style={{ display: 'grid', gap: 4, marginTop: 6, fontSize: 12 }}>
+              {matchingAnswerRows(q, given, q.answer_key?.pairs ?? []).map((pair, pairIndex) => <div key={`${q.id}-pair-${pairIndex}`} style={{ display: 'grid', gridTemplateColumns: 'minmax(90px, .7fr) minmax(0, 1fr)', gap: 8 }}><strong>{pair.left}</strong><span>{pair.given || 'No answer'} <span style={{ color: muted }}>· key: {pair.correct || 'Not recorded'}</span></span></div>)}
+            </div>}
             {q.qtype === 'essay' && pq && !pq.pending && (
               <p style={{ fontSize: 11.5, color: muted, margin: '2px 0 0' }}>
                 Marked {pq.earned} / {pq.possible}
@@ -1335,6 +1356,7 @@ export function AttemptAnswers({ attempt, quiz, onMarked }) {
           </div>
         )
       })}
+      {visibleQuestions.length === 0 && <p role="status" style={{ color: muted, fontSize: 12.5, margin: 0 }}>No questions match this status.</p>}
       {error && <AlertBox>{error}</AlertBox>}
       {anyPending && (
         <button

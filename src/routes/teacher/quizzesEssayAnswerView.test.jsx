@@ -302,6 +302,28 @@ describe('T-199 teacher-facing essay review workflow & affordances', () => {
     expect(html).toMatch(/white-space:\s*pre-wrap/i)
   })
 
+  it('renders question status filters, jump links, partial credit and matching pairs in the actual teacher review', () => {
+    const quiz = { questions: [
+      { id: 'q-match', qtype: 'matching', text: 'Match the blocks.', points: 2, matching: [{ left: 'Hundreds' }, { left: 'Tens' }], answer_key: { pairs: [{ left: 'Hundreds', right: '4 flats' }, { left: 'Tens', right: '2 rods' }] } },
+      { id: 'q-empty', qtype: 'short_answer', text: 'Name the unit.', points: 2, answer_key: { answers: ['ones'] } },
+    ] }
+    const attempt = { ...pendingAttempt, answers: { 'q-match': { 0: '4 flats' } }, per_question: [
+      { id: 'q-match', earned: 1, possible: 2, correct: false, pending: false },
+      { id: 'q-empty', earned: 0, possible: 2, correct: false, pending: false },
+    ] }
+    const html = renderToStaticMarkup(<AttemptAnswers attempt={attempt} quiz={quiz} onMarked={vi.fn()} />)
+    expect(html).toContain('Filter questions by status')
+    expect(html).toContain('Question navigation')
+    expect(html).toContain('Partially Correct')
+    expect(html).toContain('No Answer')
+    expect(html).toContain('data-question-status="Partially Correct"')
+    expect(html).toContain('data-question-status="No Answer"')
+    expect(html).toContain('Hundreds')
+    expect(html).toContain('4 flats')
+    expect(html).toContain('2 rods')
+    expect(html).toContain('href="#attempt-question-q-empty"')
+  })
+
   it('wires refetchResults and invalidation to ResultsView so marks update the table', () => {
     expect(src).toMatch(/refetchResults\?\.?\(\)[\s\S]*queryClient\.invalidateQueries\(\{\s*queryKey:\s*\['fs-quiz-results'/)
   })

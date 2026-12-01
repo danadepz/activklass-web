@@ -289,6 +289,28 @@ describe('Scaffold Topics — Student Focus Hand-off from Performance', () => {
     expect(generateScaffoldMaterials.mock.calls[0][0]).not.toHaveProperty('learningEvidence')
   })
 
+  it('shows recorded evidence grouped by its quiz, topic and objective in the opened remediation workflow', async () => {
+    const topic = { ...topicA, objectives: ['Read hundreds'] }
+    const quiz = { id: 'Q1', title: 'Place value check', topic_id: 't1', questions: [{ id: 'q1', text: 'Which block shows 400?', qtype: 'mcq' }] }
+    const attempt = {
+      student_id: 'S1', attempt_number: 1, status: 'graded', total_score: 0, total_possible: 4,
+      question_ids: ['q1'], per_question: [{ id: 'q1', earned: 0, possible: 4, pending: false }],
+      question_metadata: [{ question_id: 'q1', topic_id: 't1', topic_label: 'Cell Structure', objective: 'Read hundreds', blooms_level: 'apply' }],
+    }
+    const data = { ...base, rows: [topic], topics: [topic], quizzes: [quiz], attemptsByQuiz: { Q1: [attempt] } }
+    await clickPageButton(data, 'student=S1', 'Create remediation')
+    const page = renderPageDirect(data, 'student=S1')
+    const editorElement = walkElements(page).find((element) => typeof element.type === 'function' && element.type.name === 'RemediationEditor')
+    expect(editorElement).toBeTruthy()
+    const editor = renderEditorDirect(editorElement)
+    const html = renderToStaticMarkup(editor)
+    expect(html).toContain('targeted-remediation-evidence')
+    expect(html).toContain('Quiz: Place value check')
+    expect(html).toContain('Topic: Cell Structure')
+    expect(html).toContain('Learning objective: Read hundreds')
+    expect(html).toContain('Question 1: Incorrect')
+  })
+
   it('does NOT render an empty tab when rows is empty but syllabus topics exist', () => {
     const noRowsData = {
       ...base,

@@ -87,7 +87,8 @@ export function targetedRemediationEvidence({
         const questionIndex = index
         const bloom = BLOOM_KEYS.has(metadata?.blooms_level) ? metadata.blooms_level : null
         items.push({
-          quizTitle: quiz.title ?? 'Assessment',
+          quizId: quiz.id,
+          quizTitle: typeof quiz.title === 'string' && quiz.title.trim() ? quiz.title.trim() : null,
           questionLabel: `Question ${questionIds.indexOf(questionId) >= 0 ? questionIds.indexOf(questionId) + 1 : questionIndex + 1}`,
           topicId: metadata?.topic_id ?? null,
           topicLabel: typeof metadata?.topic_label === 'string' && metadata.topic_label.trim() ? metadata.topic_label.trim() : topicLabel,
