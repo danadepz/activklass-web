@@ -26,7 +26,34 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const state = vi.hoisted(() => ({ editingPlan: null, nulls: 0 }))
+const state = vi.hoisted(() => ({ editingPlan: null, nulls: 0, editorProps: null }))
+const aiMocks = vi.hoisted(() => ({
+  draftToQuestions: vi.fn(() => []),
+  generateQuiz: vi.fn(),
+  generateScaffoldMaterials: vi.fn(),
+}))
+
+vi.mock('react/jsx-runtime', async (importOriginal) => {
+  const real = await importOriginal()
+  const capture = (type, props) => {
+    if (type?.name === 'RemediationEditor') state.editorProps = props
+  }
+  return {
+    ...real,
+    jsx: (type, props, ...rest) => { capture(type, props); return real.jsx(type, props, ...rest) },
+    jsxs: (type, props, ...rest) => { capture(type, props); return real.jsxs(type, props, ...rest) },
+  }
+})
+vi.mock('react/jsx-dev-runtime', async (importOriginal) => {
+  const real = await importOriginal()
+  return {
+    ...real,
+    jsxDEV: (type, props, ...rest) => {
+      if (type?.name === 'RemediationEditor') state.editorProps = props
+      return real.jsxDEV(type, props, ...rest)
+    },
+  }
+})
 
 /* Seed the FOURTH null-initialised useState of the render — ScaffoldTopicsPage
    calls useState(null) for busy, recoveringPlan, error, then editingPlan. */
@@ -49,7 +76,7 @@ vi.mock('firebase/firestore', () => ({
   addDoc: vi.fn(), collection: vi.fn(), doc: vi.fn(), getDoc: vi.fn(), getDocs: vi.fn(),
   query: vi.fn(), serverTimestamp: vi.fn(), where: vi.fn(),
 }))
-vi.mock('@/lib/ai', () => ({ draftToQuestions: vi.fn(), generateQuiz: vi.fn() }))
+vi.mock('@/lib/ai', () => aiMocks)
 vi.mock('@/lib/roster', () => ({ fetchUsersByIds: vi.fn() }))
 vi.mock('@/features/classes/remediation', () => ({
   REMEDIATION_PUBLISHED: 'published',
@@ -80,6 +107,7 @@ vi.mock('react-router-dom', async (importOriginal) => ({
 }))
 
 import ScaffoldTopicsPage from './scaffolds.jsx'
+import { runReviewedAssessmentRegeneration } from '@/features/classes/remediationAssessmentWorkflow'
 
 /* ---------------------------------------------------------------- routes -- */
 
@@ -150,6 +178,10 @@ beforeEach(() => {
   scaffoldData.current = null
   state.editingPlan = null
   state.nulls = 0
+  state.editorProps = null
+  aiMocks.generateQuiz.mockReset().mockResolvedValue({ title: 'Draft', questions: [] })
+  aiMocks.generateScaffoldMaterials.mockReset().mockResolvedValue({ concept_summary: 'A place tells a digit’s value.' })
+  aiMocks.draftToQuestions.mockReset().mockReturnValue([])
 })
 
 /* ----------------------------------------------------------------- tests -- */
@@ -188,6 +220,41 @@ describe('T-83 — Scaffold Topics quiz links keep the teacher signed in', () =>
     expect(html).toContain('Bloom: analyze')
     expect(html).toContain('Compare particle models')
     expect(html).toContain('Draft targeted learning materials')
+  })
+
+  it('forwards the loaded class education and year to remediation generation and scaffold generation', async () => {
+    render({
+      ...base,
+      clazz: { education_level: 'Elementary', grade_level: 'Grade 3', subject: 'Mathematics' },
+      rows: [weakTopic], topics: [weakTopic], topicCount: 1, linkedQuizzes: 1,
+      remediation: { plans: [plan], legacy: [] },
+    }, plan)
+    expect(state.editorProps).toBeTruthy()
+
+    await state.editorProps.onGenerateQuiz('reassessment', null, null)
+    expect(aiMocks.generateQuiz).toHaveBeenCalledTimes(1)
+    expect(aiMocks.generateQuiz.mock.calls[0][0]).toMatchObject({
+      educationLevel: 'Elementary', gradeLevel: 'Grade 3', topic: 'Atomic Structure',
+    })
+
+    aiMocks.draftToQuestions.mockReturnValue([{ id: 'new-q', text: 'Count the blocks.' }])
+    const onSuccess = vi.fn()
+    await runReviewedAssessmentRegeneration({
+      stage: 'reassessment', review: null, targetedEvidence: null,
+      generate: state.editorProps.onGenerateQuiz,
+      onSuccess, onError: vi.fn(), onFinally: vi.fn(),
+    })
+    expect(aiMocks.generateQuiz).toHaveBeenCalledTimes(2)
+    expect(aiMocks.generateQuiz.mock.calls[1][0]).toMatchObject({
+      educationLevel: 'Elementary', gradeLevel: 'Grade 3', topic: 'Atomic Structure',
+    })
+    expect(onSuccess).toHaveBeenCalledTimes(1)
+
+    await state.editorProps.onGenerateMaterials({ hasScoredEvidence: true, aiEvidence: [{ student_label: 'Learner 1' }] })
+    expect(aiMocks.generateScaffoldMaterials).toHaveBeenCalledTimes(1)
+    expect(aiMocks.generateScaffoldMaterials.mock.calls[0][0]).toMatchObject({
+      educationLevel: 'Elementary', gradeLevel: 'Grade 3', topic: 'Atomic Structure',
+    })
   })
 
   it('clearly labels an existing AI-generated quiz', () => {

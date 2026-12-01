@@ -59,6 +59,21 @@ export function classEducationLevel(c) {
   return 'High School'
 }
 
+/** AI context only when stored class metadata identifies a level without guessing. */
+export function classEducationalContext(c) {
+  let educationLevel = c?.education_level || null
+  if (!educationLevel && (c?.semester || c?.units != null ||
+      (c?.grade_level && !yearLevelError(c.grade_level, { level: 'college' })))) {
+    educationLevel = 'College'
+  }
+  if (!educationLevel) return { educationLevel: undefined, gradeLevel: undefined }
+  let gradeLevel = typeof c?.grade_level === 'string' ? c.grade_level.trim() : ''
+  if (educationLevel === 'College' && /^(1st|2nd|3rd|4th|5th)$/i.test(gradeLevel)) {
+    gradeLevel = `${gradeLevel} Year`
+  }
+  return { educationLevel, gradeLevel: gradeLevel || undefined }
+}
+
 /** Map a stored class doc into editable form strings. */
 export function classToForm(c) {
   return {

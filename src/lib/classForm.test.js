@@ -8,7 +8,7 @@
  * existed carries nothing, so it edited as K-12 and the field was never drawn.
  */
 import { describe, expect, it } from 'vitest'
-import { classEducationLevel, classToForm, academicTerm, isCalendarDate } from './classForm'
+import { classEducationLevel, classToForm, academicTerm, isCalendarDate, classEducationalContext } from './classForm'
 
 describe('isCalendarDate', () => {
   it('accepts real calendar dates, including leap day', () => {
@@ -44,6 +44,21 @@ describe('classEducationLevel', () => {
     expect(classEducationLevel({ grade_level: 'Grade 10' })).toBe('High School')
     expect(classEducationLevel({ grade_level: '', semester: '' })).toBe('High School')
     expect(classEducationLevel({})).toBe('High School')
+  })
+})
+
+describe('classEducationalContext for AI requests', () => {
+  it('uses explicit Elementary and grade values as stored', () => {
+    expect(classEducationalContext({ education_level: 'Elementary', grade_level: 'Grade 3' }))
+      .toEqual({ educationLevel: 'Elementary', gradeLevel: 'Grade 3' })
+  })
+  it('normalizes legacy College shorthand when existing class conventions identify College', () => {
+    expect(classEducationalContext({ grade_level: '2nd', semester: '1st' }))
+      .toEqual({ educationLevel: 'College', gradeLevel: '2nd Year' })
+  })
+  it('does not infer an education level for a grade-only legacy class', () => {
+    expect(classEducationalContext({ grade_level: 'Grade 3' }))
+      .toEqual({ educationLevel: undefined, gradeLevel: undefined })
   })
 })
 

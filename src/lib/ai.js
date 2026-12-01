@@ -328,6 +328,8 @@ export async function generateQuiz({
   difficulty = 'mixed',
   instructions,
   objectives = [],
+  educationLevel,
+  gradeLevel,
   hints,
   bloomAllocation,
   bloomsLevels,
@@ -364,6 +366,8 @@ export async function generateQuiz({
       method: 'POST',
       body: {
         topic,
+        ...(educationLevel ? { education_level: educationLevel } : {}),
+        ...(gradeLevel ? { grade_level: gradeLevel } : {}),
         topic_id: topicId,
         objectives: cleanObjectives,
         num_questions: count,
@@ -381,13 +385,15 @@ export async function generateQuiz({
 }
 
 /** Draft teacher-reviewable targeted learning materials; never saves them. */
-export async function generateScaffoldMaterials({ topic, difficultyLevel = 'Targeted', learningEvidence }) {
+export async function generateScaffoldMaterials({ topic, difficultyLevel = 'Targeted', learningEvidence, educationLevel, gradeLevel }) {
   return withAIErrors('generating targeted learning materials', () =>
     api('/api/generate_scaffold', {
       method: 'POST',
       body: {
         topic,
         difficulty_level: difficultyLevel,
+        ...(educationLevel ? { education_level: educationLevel } : {}),
+        ...(gradeLevel ? { grade_level: gradeLevel } : {}),
         learning_evidence: learningEvidence,
       },
     }),
