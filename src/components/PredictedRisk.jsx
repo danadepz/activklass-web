@@ -1,5 +1,7 @@
 import { RISK_CAVEAT, useClassRisk } from '@/hooks/useClassRisk'
 import { riskReasons } from '@/lib/ai'
+import { formatRiskScore } from '@/lib/riskScoreDisplay'
+import { formatRiskIndicator } from '@/lib/riskIndicatorDisplay'
 import { ink, muted, faint, green, red, goldDeep, line, serif, mono } from '@/theme'
 
 /**
@@ -87,6 +89,9 @@ export default function PredictedRisk({ classId, periodId, rows }) {
       <p style={{ fontSize: 12.5, color: muted, margin: '6px 0 10px', maxWidth: '70ch' }}>
         {RISK_CAVEAT}
       </p>
+      <p style={{ fontSize: 12, color: muted, margin: '0 0 12px' }}>
+        Review cues summarize recorded indicator bands; they are not causal explanations or per-student model contributions. The model inputs below are the recorded values supplied for each student.
+      </p>
 
       {/* Only shown while the model is fitted on generated data. The backend
           flips training.real_data when real exports replace it, and this
@@ -139,13 +144,14 @@ export default function PredictedRisk({ classId, periodId, rows }) {
                     list of names and no idea what to raise with any of them. */}
                 {riskReasons(risk.signals, 'teacher').length > 0 && (
                   <div style={{ ...mono, fontSize: 11, color: red, marginTop: 5, lineHeight: 1.5 }}>
+                    Recorded-indicator review cues: {' '}
                     {riskReasons(risk.signals, 'teacher').join(' · ')}
                   </div>
                 )}
               </div>
               <div style={{ textAlign: 'right' }}>
                 <div style={{ ...serif, fontSize: 22, lineHeight: 1, color: red }}>
-                  {risk.score == null ? '—' : Math.round(risk.score * 100)}
+                  {formatRiskScore(risk.score) ?? '—'}
                 </div>
                 <div style={{ ...mono, fontSize: 10.5, color: faint }}>uncalibrated score</div>
               </div>
@@ -153,6 +159,27 @@ export default function PredictedRisk({ classId, periodId, rows }) {
           ))}
         </div>
       )}
+
+      <div className="mt-3 grid gap-2" aria-label="Recorded prediction inputs by student">
+        {results.map(({ row, risk }) => (
+          <details key={`inputs-${row.student_id}`} className="rounded-lg border px-3 py-2" style={{ borderColor: 'rgba(14,42,92,0.12)' }}>
+            <summary style={{ cursor: 'pointer', fontSize: 12.5, color: ink, fontWeight: 700 }}>
+              {row.last_name}, {row.first_name} · {risk.status === 'scored' ? 'recorded model inputs' : 'Insufficient Data — not scored'}
+            </summary>
+            <p style={{ fontSize: 11.5, color: muted, margin: '7px 0' }}>Recorded academic indicators supplied to the prediction model; these values are indicators, not causal explanations.</p>
+            <dl className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2" style={{ margin: 0, fontSize: 12 }}>
+                {[
+                ['period grade', 'prior_average_grade'], ['weighted attendance', 'attendance_rate'],
+                ['best-attempt quiz average', 'quiz_average'], ['attendance trend', 'attendance_trend'],
+                ['quiz trend', 'quiz_trend'], ['missing work rate', 'missing_work_rate'],
+              ].map(([label, key]) => <div key={key} className="flex justify-between gap-2"><dt style={{ color: muted }}>{label}</dt><dd style={{ margin: 0, color: ink }}>{formatRiskIndicator(key, risk.inputs?.[key])}</dd></div>)}
+            </dl>
+            {risk.status === 'insufficient_data' && <p style={{ fontSize: 12, color: goldDeep, margin: '7px 0 0' }}>This student has not been assigned a risk score because required recorded inputs are missing.</p>}
+            {risk.status === 'model_unavailable' && <p style={{ fontSize: 12, color: goldDeep, margin: '7px 0 0' }}>A risk score is unavailable because the model could not return one.</p>}
+            {risk.globalFactors?.length > 0 && <p style={{ fontSize: 11, color: faint, margin: '7px 0 0' }}>Global model feature importance (same model-wide values for all students; not this student’s contribution): {risk.globalFactors.map((factor) => factor.feature ? `${factor.feature} (${factor.importance})` : '').filter(Boolean).join(', ')}</p>}
+          </details>
+        ))}
+      </div>
 
       {scored.length > 0 && flagged.length > 0 && (
         <p style={{ fontSize: 12, color: faint, margin: '12px 0 0' }}>

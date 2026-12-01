@@ -24,7 +24,7 @@ vi.mock('./api', () => ({
 }))
 
 const { api } = await import('./api')
-const { predictRisk, predictRiskBatch, riskReasons } = await import('./ai')
+const { predictRisk, predictRiskBatch, predictClassRisk, riskReasons } = await import('./ai')
 
 /** Training metadata shipped by the development artifact. */
 const TRAINING = {
@@ -205,6 +205,30 @@ describe('the no-data trap stays visible', () => {
     await predictRisk({ missingWorkRate: 0, attendanceTrend: 0 })
     const sent = vi.mocked(api).mock.calls[0][1].body.indicators
     expect(sent).toEqual({ attendance_trend: 0, missing_work_rate: 0 })
+  })
+})
+
+describe('class prediction inputs are propagated without filling or rounding', () => {
+  it('shapes the exact backend indicators and keeps absent features absent', async () => {
+    const indicators = {
+      prior_average_grade: 0,
+      attendance_rate: 0.935,
+      quiz_average: 81.375,
+      attendance_trend: -0.125,
+      quiz_trend: 7.75,
+      // missing_work_rate is intentionally not returned by this class record.
+    }
+    vi.mocked(api).mockResolvedValue({ results: [{
+      student_id: 's1', ...reply(), indicators,
+    }] })
+
+    const [result] = await predictClassRisk('class-1', 'period-1')
+
+    expect(result.inputs).toEqual(indicators)
+    expect(result.inputs.prior_average_grade).toBe(0)
+    expect(result.inputs).not.toHaveProperty('missing_work_rate')
+    expect(vi.mocked(api).mock.calls[0][0]).toBe('/api/predict-class-risk')
+    expect(vi.mocked(api).mock.calls[0][1].body).toEqual({ class_id: 'class-1', period_id: 'period-1' })
   })
 })
 

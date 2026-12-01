@@ -900,6 +900,9 @@ function shapeRiskResult(raw, indicators) {
     // empirically calibrated, so its forest score is not a probability.
     probability: null,
     supplied,
+    // These are the backend-provided prediction inputs, kept distinct from
+    // review cues and global model feature importance.
+    inputs: Object.fromEntries(RISK_FEATURES.filter((feature) => Object.prototype.hasOwnProperty.call(indicators, feature)).map((feature) => [feature, indicators[feature]])),
     missing: RISK_FEATURES.filter((f) => !supplied.includes(f)),
     coverage: Math.round(coverage * 100) / 100,
     globalFactors: raw.top_factors ?? [],

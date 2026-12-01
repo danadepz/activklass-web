@@ -63,6 +63,25 @@ describe('teacher predicted-risk status handling', () => {
     expect(html).toContain('Risk is an early guide only.')
     expect(html).not.toContain('likelihood')
   })
+
+  it('shows recorded model inputs separately from review cues and global importance', () => {
+    riskState.data = { s1: {
+      status: 'scored', atRisk: true, score: 0.7345, coverage: 1, missing: [],
+      inputs: { prior_average_grade: 72.4, attendance_rate: 0.935, quiz_average: 68.25, attendance_trend: -0.125, quiz_trend: 7.75, missing_work_rate: 0.19 },
+      signals: [{ code: 'attendance_low', value: 0.8 }], globalFactors: [{ feature: 'quiz_average', importance: 0.4 }],
+    } }
+    const html = renderToStaticMarkup(<PredictedRisk classId="c1" rows={[row]} />)
+    expect(html).toContain('73.45%')
+    expect(html).toContain('period grade')
+    expect(html).toContain('72.4')
+    expect(html).toContain('93.50%')
+    expect(html).toContain('19.00%')
+    expect(html).toContain('-12.50 pp')
+    expect(html).toContain('+7.75 pp')
+    expect(html).toContain('Recorded-indicator review cues')
+    expect(html).toContain('Global model feature importance')
+    expect(html).toContain('not this student’s contribution')
+  })
 })
 
 // 2026-11-23: a failed load is described plainly. The panel cannot tell a
