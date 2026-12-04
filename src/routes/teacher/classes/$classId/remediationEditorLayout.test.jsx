@@ -3,8 +3,10 @@
  * left, one step's panel on the right, a fixed footer.
  *
  * Locks the owner's decisions for the redesign:
- *  - the Five-Stage Scaffold switch only turns on, as the single-column editor
- *    did (there was never a way back), and
+ *  - the Five-Stage Scaffold switch stays usable when on (it switches both
+ *    ways; the switching itself is pinned in remediationScaffoldSwitch.test.jsx),
+ *    and a five-stage quiz left linked after switching off is never offered as
+ *    the single-guidance practice quiz, and
  *  - Who receives it marks students with recorded incorrect or partial-credit
  *    items on this topic as Flagged and lists them first.
  * Plus the layout contract the rest rests on: every step's panel is in the
@@ -146,12 +148,29 @@ describe('Edit Remediation — two-pane step layout', () => {
     expect(html).toContain('Off — students get one guidance and one practice quiz.')
   })
 
-  it('keeps the Five-Stage switch on once a plan is staged, as before the redesign', () => {
+  it('shows the Five-Stage switch on and still usable for a staged plan', () => {
     const html = render(evidenceData(), stagedPlan)
     const tag = switchTag(html)
     expect(tag).toContain('aria-checked="true"')
-    expect(tag).toMatch(/\sdisabled=""/)
-    expect(html).toContain('On — it stays on once enabled, so no stage content is lost.')
+    expect(tag).not.toMatch(/\sdisabled=""/)
+    expect(html).toContain('On — students see only their unlocked stage.')
+  })
+
+  it('does not offer a five-stage quiz as the practice quiz after the stages are switched off', () => {
+    const reassessment = {
+      id: 'R1', title: 'Remediation · Atomic Structure · Reassessment', topic_id: 't1',
+      status: 'draft', remediation_status: 'ready', remediation_stage: 'reassessment', questions: [],
+    }
+    const html = render(
+      evidenceData({ quizzes: [...evidenceData().quizzes, reassessment] }),
+      { ...legacyPlan, recommended_quiz_id: 'R1', stage_content: stagedPlan.stage_content },
+    )
+    expect(html).toContain('The linked quiz was made for the five-stage plan. Generate a practice quiz for this plan before publishing.')
+    expect(html).toContain('so it cannot be this plan&#x27;s practice quiz')
+    expect(html).not.toContain('Review/Edit Practice Assessment')
+    const publish = html.match(/<button([^>]*)>Save &amp; publish<\/button>/)
+    expect(publish[1]).toMatch(/\sdisabled=""/)
+    expect(html).toContain('Your stage text is kept if you switch back on.')
   })
 
   it('shows the Practice quiz step for a single-guidance plan and no stage steps', () => {

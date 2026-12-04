@@ -317,9 +317,19 @@ function practiceQuizBlocker(plan, quizzes, attemptsByQuiz = {}, targetStudentId
   if (!plan.recommended_quiz_id) return null
   const quiz = (quizzes ?? []).find((q) => q.id === plan.recommended_quiz_id)
   if (!quiz) return 'Create and apply the practice assessment in its review window before publishing this remediation.'
+  // Mirrors the server's publish check: a quiz made for a five-stage stage
+  // (left linked after the Five-Stage Scaffold is switched off) is refused as
+  // the single-guidance practice quiz.
+  if (isFiveStageQuiz(quiz)) return 'The linked quiz was made for the five-stage plan. Generate a practice quiz for this plan before publishing.'
   if (quiz.status === 'draft' && quiz.remediation_status !== 'ready') return 'Review and apply the practice assessment in this remediation before publishing.'
   const problem = remediationAssessmentProblem(quiz.questions ?? [], quiz.bloom_allocation)
   return problem ? `Practice assessment needs attention: ${problem}` : null
+}
+
+/* A quiz applied to one of the five-stage stages (not the single-guidance
+   'legacy' stage). Older practice quizzes carry no stage and are not this. */
+function isFiveStageQuiz(quiz) {
+  return Boolean(quiz?.remediation_stage && quiz.remediation_stage !== 'legacy')
 }
 
 function fieldStage(field) {
@@ -915,7 +925,7 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
   const materialSignature = JSON.stringify({
     guidance,
     stage_content: stageContent,
-    progression_version: progressive ? 1 : (plan.progression_version ?? null),
+    progression_version: progressive ? 1 : null,
   })
   const hasUnsavedMetadata = title.trim() !== (plan.title ?? '')
     || JSON.stringify(targets) !== JSON.stringify(plan.target_student_ids ?? [])
@@ -966,7 +976,7 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
     const payload = {
       guidance,
       stage_content: stageContent,
-      progression_version: progressive ? 1 : (plan.progression_version ?? null),
+      progression_version: progressive ? 1 : null,
     }
     const signature = JSON.stringify(payload)
     if (signature === lastSavedMaterials.current) return true
@@ -987,7 +997,7 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
       setMaterialsError(err.message || 'Your private draft could not be saved. Keep this editor open and try again.')
       return false
     }
-  }, [guidance, stageContent, progressive, plan.progression_version])
+  }, [guidance, stageContent, progressive])
 
   const closeWithDraftSave = useCallback(async () => {
     await leaveRemediationEditor({
@@ -1004,7 +1014,7 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
     const signature = JSON.stringify({
       guidance,
       stage_content: stageContent,
-      progression_version: progressive ? 1 : (plan.progression_version ?? null),
+      progression_version: progressive ? 1 : null,
     })
     if (signature === lastSavedMaterials.current) return undefined
     setMaterialsSaved(false)
@@ -1013,7 +1023,7 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
     return () => {
       if (autosaveTimer.current) clearTimeout(autosaveTimer.current)
     }
-  }, [guidance, stageContent, progressive, plan.progression_version, persistMaterialDraft])
+  }, [guidance, stageContent, progressive, persistMaterialDraft])
 
   useEffect(() => () => {
     if (autosaveTimer.current) clearTimeout(autosaveTimer.current)
@@ -1097,6 +1107,12 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
       setAssessmentReviewError(problem)
       return
     }
+    // The server accepts a stage only if it matches the plan's SAVED mode
+    // (five-stage or single-guidance), so flush a just-switched mode first.
+    if (!(await persistMaterialDraft())) {
+      setAssessmentReviewError('Your latest changes could not be saved yet, so nothing was applied. Try Apply again.')
+      return
+    }
     try {
       await onApplyAssessment({
         id: assessmentReview.id,
@@ -1140,6 +1156,29 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
     setProgressive(true)
   }
 
+  /* The Five-Stage switch works both ways. Switching off keeps every stage's
+     text (it stays in state and on the saved plan, so switching back on
+     restores it); autosave records the mode either way. Nothing reaches
+     students until the plan is re-published, so only a published five-stage
+     plan asks first -- re-publishing it is what changes students' view. */
+  const toggleProgressive = async () => {
+    if (!progressive) {
+      enableProgressive()
+      return
+    }
+    if (plan.status === REMEDIATION_PUBLISHED && plan.progression_version === 1) {
+      const ok = await confirmDialog({
+        title: 'Switch off the Five-Stage Scaffold?',
+        message: 'Students keep the five stages until you re-publish. When you re-publish, they get one guidance and one practice quiz instead: any stage they have unlocked is cleared and the stage quizzes are withdrawn. A student who is in the middle of a stage quiz has to finish it before you can re-publish. Your stage text stays saved if you switch back on.',
+        confirmLabel: 'Switch off',
+        cancelLabel: 'Keep five stages',
+        tone: 'danger',
+      })
+      if (!ok) return
+    }
+    setProgressive(false)
+  }
+
   // ---- Two-pane step model (presentation only) ------------------------------
   // A step that exists only in one mode falls back to the first step when the
   // mode changes underneath it (drafting materials switches the stages on).
@@ -1173,7 +1212,13 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
     .sort((a, b) => (Number(b.flagged) - Number(a.flagged)) || String(a.name).localeCompare(String(b.name)))
 
   const objectives = syllabusTopics.find((item) => item.id === plan.topic_id)?.objectives ?? []
-  const legacyQuizState = remediationQuizState(plan.recommended_quiz_id, quizzes)
+  const hasStageText = EDITOR_STAGES.some((stage) => (stageContent?.[stage.key] ?? '').trim())
+  // After switching a five-stage plan off, recommended_quiz_id still points at
+  // its Reassessment. That quiz cannot be the single-guidance practice quiz
+  // (the server refuses it at publish), so it is shown as none attached.
+  const practiceQuizFromStages = isFiveStageQuiz(quiz)
+  const practiceQuizId = practiceQuizFromStages ? null : plan.recommended_quiz_id
+  const legacyQuizState = remediationQuizState(practiceQuizId, quizzes)
   const reassessmentStep = EDITOR_STAGE_ASSESSMENTS[EDITOR_STAGE_ASSESSMENTS.length - 1]
   const reassessmentState = remediationQuizState(plan[reassessmentStep.field], quizzes)
   const hint = { fontSize: 11.5, color: muted, margin: '6px 0 0' }
@@ -1209,8 +1254,10 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
                 <div id={`five-stage-${plan.id}`} style={{ fontSize: 13.5, fontWeight: 700, color: ink }}>Enable Five-Stage Scaffold</div>
                 <div style={{ fontSize: 11.5, color: muted, marginTop: 2, lineHeight: 1.45 }}>
                   {progressive
-                    ? 'On — it stays on once enabled, so no stage content is lost.'
-                    : 'Off — students get one guidance and one practice quiz.'}
+                    ? 'On — students see only their unlocked stage.'
+                    : hasStageText
+                      ? 'Off — students get one guidance and one practice quiz. Your stage text is kept if you switch back on.'
+                      : 'Off — students get one guidance and one practice quiz.'}
                 </div>
               </div>
               <button
@@ -1218,10 +1265,10 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
                 role="switch"
                 aria-checked={progressive}
                 aria-labelledby={`five-stage-${plan.id}`}
-                onClick={enableProgressive}
-                disabled={progressive || !!busy}
+                onClick={toggleProgressive}
+                disabled={!!busy}
                 className="disabled:cursor-not-allowed"
-                style={{ flex: 'none', width: 44, height: 26, borderRadius: 999, border: 0, padding: 3, background: progressive ? navy : 'rgba(14,42,92,0.25)', cursor: 'pointer', display: 'flex', justifyContent: progressive ? 'flex-end' : 'flex-start', opacity: !progressive && busy ? 0.5 : 1 }}
+                style={{ flex: 'none', width: 44, height: 26, borderRadius: 999, border: 0, padding: 3, background: progressive ? navy : 'rgba(14,42,92,0.25)', cursor: 'pointer', display: 'flex', justifyContent: progressive ? 'flex-end' : 'flex-start', opacity: busy ? 0.5 : 1 }}
               >
                 <span aria-hidden="true" style={{ width: 20, height: 20, borderRadius: 999, background: '#FFFFFF', boxShadow: '0 1px 2px rgba(0,0,0,0.25)' }} />
               </button>
@@ -1281,8 +1328,8 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
                   onClick={() => openStep('practice_quiz')}
                   marker="✓"
                   label="Practice quiz"
-                  sub={plan.recommended_quiz_id ? legacyQuizState.label : 'None attached'}
-                  subTone={plan.recommended_quiz_id ? legacyQuizState.tone : undefined}
+                  sub={practiceQuizId ? legacyQuizState.label : 'None attached'}
+                  subTone={practiceQuizId ? legacyQuizState.tone : undefined}
                 />
               )}
             </div>
@@ -1445,11 +1492,11 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div style={{ fontSize: 13.5, color: ink }}>
                       <strong>Practice quiz:</strong>{' '}
-                      {plan.recommended_quiz_id && quiz?.remediation_status === 'ready' ? (
+                      {practiceQuizId && quiz?.remediation_status === 'ready' ? (
                         <button type="button" onClick={() => openAssessment('legacy')} className="underline" style={{ color: blueText, fontWeight: 700, background: 'none', border: 0, padding: 0, cursor: 'pointer' }}>
                           Review/Edit Practice Assessment
                         </button>
-                      ) : plan.recommended_quiz_id ? (
+                      ) : practiceQuizId ? (
                         <button
                           type="button"
                           onClick={() => onViewQuiz('legacy', patch())}
@@ -1462,15 +1509,20 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
                       ) : (
                         <span style={{ color: muted }}>none attached</span>
                       )}
+                      {practiceQuizFromStages && (
+                        <span style={{ display: 'block', fontSize: 12, color: goldDeep, fontWeight: 600, marginTop: 4 }}>
+                          The linked quiz was made for the five-stage plan, so it cannot be this plan&apos;s practice quiz. Generate one here.
+                        </span>
+                      )}
                     </div>
-                    {plan.recommended_quiz_id && <EditorBadge tone={legacyQuizState.tone}>{legacyQuizState.label}</EditorBadge>}
+                    {practiceQuizId && <EditorBadge tone={legacyQuizState.tone}>{legacyQuizState.label}</EditorBadge>}
                   </div>
                   <p style={{ fontSize: 13, color: muted, margin: '10px 0 0', lineHeight: 1.55 }}>
                     Generate and review the practice assessment here, then choose Apply. It stays private
                     until you publish the complete remediation plan. Saving a draft is always allowed.
                   </p>
                   <EditorChecklist
-                    done={plan.recommended_quiz_id ? checklistDone(legacyQuizState) : 0}
+                    done={practiceQuizId ? checklistDone(legacyQuizState) : 0}
                     steps={['Generate the quiz with AI', 'Review every question and choose Apply as private draft', 'Publish this plan — the quiz is released with it']}
                   />
                   <div className="mt-4">
@@ -1481,7 +1533,7 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
                       className="transition hover:brightness-95 disabled:opacity-50"
                       style={{ ...editorGhostBtn, color: blueText, border: '1.5px solid rgba(63,169,245,0.45)' }}
                     >
-                      {generatingLegacyQuiz ? 'Generating…' : plan.recommended_quiz_id ? 'Regenerate' : 'Generate with AI'}
+                      {generatingLegacyQuiz ? 'Generating…' : practiceQuizId ? 'Regenerate' : 'Generate with AI'}
                     </button>
                   </div>
                 </div>
