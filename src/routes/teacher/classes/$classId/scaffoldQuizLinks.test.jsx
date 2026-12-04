@@ -167,6 +167,12 @@ const plan = {
   recommended_quiz_id: 'Q9', target_student_ids: ['S1'], status: 'draft', assignments: [],
 }
 
+/* Each <tr> of the rendered markup as its cells' plain text. */
+function tableRows(html) {
+  return [...html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)].map((row) =>
+    [...row[1].matchAll(/<t[hd][^>]*>([\s\S]*?)<\/t[hd]>/g)].map((cell) => cell[1].replace(/<[^>]+>/g, '').trim()))
+}
+
 function render(data, editingPlan = null) {
   scaffoldData.current = data
   state.editingPlan = editingPlan
@@ -216,12 +222,12 @@ describe('T-83 — Scaffold Topics quiz links keep the teacher signed in', () =>
       }] },
     }, plan)
     expect(html).toContain('data-testid="targeted-remediation-evidence"')
-    expect(html).toContain('Quiz: Atomic check')
-    expect(html).toContain('Topic: Atomic Structure')
-    expect(html).toContain('Learning objective: Compare particle models')
-    expect(html).toContain('Question 1: Incorrect (0/2 pts)')
-    expect(html).toContain('Bloom: analyze')
-    expect(html).toContain('Compare particle models')
+    // The evidence is a table: one heading row per quiz and topic, then one row
+    // per question with its result, points, Bloom level and objective.
+    const rows = tableRows(html)
+    expect(rows).toContainEqual(['Question', 'Result', 'Points', 'Bloom', 'Objective'])
+    expect(rows).toContainEqual(['Quiz: Atomic check · Topic: Atomic Structure'])
+    expect(rows).toContainEqual(['Question 1', 'Incorrect', '0/2', 'analyze', 'Compare particle models'])
     expect(html).toContain('Draft targeted learning materials')
   })
 

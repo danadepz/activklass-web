@@ -37,7 +37,6 @@ import {
   remediationPracticeConfig,
   scaffoldMaterialsToGuidance,
   scaffoldMaterialsToStageContent,
-  targetedEvidenceSummary,
   targetedRemediationEvidence,
 } from '@/features/classes/remediationEvidence'
 import { groupRemediationEvidence } from '@/lib/attemptReviewDisplay'
@@ -49,7 +48,8 @@ import {
 } from '@/lib/remediationRecovery'
 import { useAuth } from '@/context/useAuth'
 import { Sparkles } from '@/components/icons'
-import { navy, navyDeep, ink, gold, goldDeep, muted, faint, green, blueText, red, line, serif, mono, sansFamily as sans } from '@/theme'
+import { navy, navyDeep, ink, inkMuted, gold, goldDeep, muted, faint, green, blueText, red, line, serif, mono, sansFamily as sans } from '@/theme'
+import Markdown from '@/components/Markdown'
 import { confirmDialog } from '@/components/ui/dialogs'
 import { toast } from '@/components/ui/toast'
 import { SkeletonList } from '@/components/ui/Skeleton'
@@ -730,6 +730,156 @@ function RecoverMarksModal({ plan, classId, nameById, teacherId, onClose, onAppl
   )
 }
 
+/* ---------------------------------------------------------------------------
+ * Remediation editor -- two-pane step layout.
+ *
+ * Presentation only. The steps below are views over the same state, handlers
+ * and publish rules the single-column editor used (practiceQuizBlocker, patch,
+ * the autosave queue, the in-editor assessment review). Every step's panel
+ * stays mounted and only the selected one is shown, so typed text, autosave
+ * and the leave-guard behave exactly as they did in one long scroll.
+ * ------------------------------------------------------------------------- */
+
+const EDITOR_STAGES = [
+  { key: 'concept_review', n: 1, label: 'Concept Review', sub: '', hint: 'The idea in plain words. Students read this first.' },
+  { key: 'worked_example', n: 2, label: 'Worked Example', sub: '', hint: 'One problem solved step by step.' },
+  { key: 'guided_practice', n: 3, label: 'Guided Practice', sub: 'Hints and feedback', hint: 'Give each exercise a "Hint:" line and a "Feedback:" line.' },
+  { key: 'independent_practice', n: 4, label: 'Independent Practice', sub: 'No hints', hint: 'Leave out hints and feedback in this stage.' },
+]
+
+const EDITOR_STAGE_ASSESSMENTS = [
+  { stage: 'guided_practice', field: 'guided_practice_quiz_id', label: 'Guided Practice Assessment', n: 3, after: 'guided_practice' },
+  { stage: 'independent_practice', field: 'independent_practice_quiz_id', label: 'Independent Practice Assessment', n: 4, after: 'independent_practice' },
+  { stage: 'reassessment', field: 'recommended_quiz_id', label: 'Reassessment', n: 5, after: null },
+]
+
+const EDITOR_TONE = {
+  ok: { color: green, bg: 'rgba(31,138,91,0.12)' },
+  info: { color: blueText, bg: 'rgba(63,169,245,0.14)' },
+  warn: { color: goldDeep, bg: 'rgba(245,197,24,0.22)' },
+  bad: { color: red, bg: 'rgba(192,57,43,0.10)' },
+}
+
+/* Where one of the plan's quizzes stands, in the words the step list and its
+   panel share. `done` is how many of the three workflow steps are complete. */
+function remediationQuizState(quizId, quizzes) {
+  if (!quizId) return { label: 'Not generated', tone: 'bad', done: 0 }
+  const quiz = (quizzes ?? []).find((item) => item.id === quizId)
+  if (!quiz) return { label: 'Unavailable', tone: 'bad', done: 0 }
+  if (quiz.remediation_status === 'ready') return { label: 'Applied · private', tone: 'info', done: 2 }
+  if (quiz.status === 'published') return { label: 'Published', tone: 'ok', done: 3 }
+  return { label: 'Needs review', tone: 'warn', done: 1 }
+}
+
+const editorFieldLabel = { display: 'block', fontSize: 11.5, fontWeight: 700, color: muted, letterSpacing: '0.05em', textTransform: 'uppercase' }
+const editorInput = { marginTop: 6, width: '100%', padding: '10px 12px', fontSize: 14, fontFamily: sans, color: ink, border: '1.5px solid rgba(14,42,92,0.14)', borderRadius: 9, boxSizing: 'border-box' }
+const editorGhostBtn = { padding: '8px 14px', fontSize: 12.5, fontWeight: 700, fontFamily: sans, color: navy, background: '#FFFFFF', border: '1.5px solid rgba(14,42,92,0.25)', borderRadius: 8, cursor: 'pointer' }
+const editorPrimaryBtn = { padding: '9px 16px', fontSize: 13, fontWeight: 700, fontFamily: sans, color: '#FAFAF6', background: navy, border: 'none', borderRadius: 9, cursor: 'pointer', boxShadow: `0 2px 0 ${navyDeep}` }
+
+function EditorNavGroup({ children }) {
+  return <div style={{ fontSize: 10.5, fontWeight: 700, color: muted, letterSpacing: '0.08em', textTransform: 'uppercase', margin: '16px 4px 6px' }}>{children}</div>
+}
+
+function EditorNavItem({ active, onClick, marker, label, sub, subTone, indent }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-current={active ? 'step' : undefined}
+      className="flex items-start gap-2.5 text-left transition hover:brightness-95"
+      style={{
+        width: indent ? 'calc(100% - 18px)' : '100%',
+        marginLeft: indent ? 18 : 0,
+        padding: '9px 10px',
+        borderRadius: 10,
+        border: `1.5px solid ${active ? navy : 'transparent'}`,
+        background: active ? 'rgba(63,169,245,0.14)' : 'transparent',
+        cursor: 'pointer',
+        fontFamily: sans,
+      }}
+    >
+      <span
+        aria-hidden="true"
+        style={{
+          flex: 'none', width: 24, height: 24, borderRadius: indent ? 7 : 999, display: 'grid', placeItems: 'center',
+          fontSize: 12, fontWeight: 700, color: active ? '#FAFAF6' : ink, background: active ? navy : '#FFFFFF',
+          border: `1.5px solid ${active ? navy : 'rgba(14,42,92,0.25)'}`,
+        }}
+      >
+        {marker}
+      </span>
+      <span style={{ flex: 1, minWidth: 0 }}>
+        <span style={{ display: 'block', fontSize: 13.5, fontWeight: 700, color: ink, lineHeight: 1.3 }}>{label}</span>
+        {sub && <span style={{ display: 'block', fontSize: 11.5, fontWeight: 600, color: subTone ? EDITOR_TONE[subTone].color : muted, marginTop: 2 }}>{sub}</span>}
+      </span>
+    </button>
+  )
+}
+
+/* One step's panel. Hidden rather than unmounted, so nothing typed is lost and
+   every step's content stays in the document for assistive tech and tests. */
+function EditorPanel({ active, children, ...rest }) {
+  return <section hidden={!active} {...rest}>{children}</section>
+}
+
+function EditorStepHead({ title, sub }) {
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <h4 style={{ ...serif, fontSize: 20, color: ink, margin: 0 }}>{title}</h4>
+      {sub && <p style={{ fontSize: 13, color: muted, margin: '5px 0 0', lineHeight: 1.5 }}>{sub}</p>}
+    </div>
+  )
+}
+
+function EditorBadge({ tone, children }) {
+  return (
+    <span style={{ fontSize: 11.5, fontWeight: 700, padding: '3px 10px', borderRadius: 999, color: EDITOR_TONE[tone].color, background: EDITOR_TONE[tone].bg, whiteSpace: 'nowrap' }}>
+      {children}
+    </span>
+  )
+}
+
+/* The three-step checklist on a quiz step. `done` steps get a tick, the next
+   one is bold, the rest stay muted. */
+function EditorChecklist({ steps, done }) {
+  return (
+    <ol style={{ listStyle: 'none', margin: '12px 0 0', padding: 0, display: 'grid', gap: 9 }}>
+      {steps.map((text, index) => {
+        const complete = index < done
+        const current = index === done
+        return (
+          <li key={text} className="flex items-center gap-2.5" style={{ fontSize: 13, color: current ? ink : muted, fontWeight: current ? 700 : 500 }}>
+            <span
+              aria-hidden="true"
+              style={{
+                flex: 'none', width: 22, height: 22, borderRadius: 999, display: 'grid', placeItems: 'center', fontSize: 11, fontWeight: 700,
+                color: complete || current ? '#FAFAF6' : muted,
+                background: complete ? green : current ? navy : '#FFFFFF',
+                border: `1.5px solid ${complete ? green : current ? navy : 'rgba(14,42,92,0.2)'}`,
+              }}
+            >
+              {complete ? '✓' : index + 1}
+            </span>
+            {text}
+            {complete && <span className="sr-only"> (done)</span>}
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
+/* The "What students see" card beside an edit box. */
+function EditorPreview({ heading, children }) {
+  return (
+    <div style={{ background: 'rgba(14,42,92,0.025)', border: `1px solid ${line}`, borderRadius: 12, padding: '14px 18px', minWidth: 0 }}>
+      <div style={{ ...editorFieldLabel, marginBottom: 8 }}>What students see</div>
+      {heading && <div style={{ ...serif, fontSize: 18, color: ink, lineHeight: 1.3, marginBottom: 8 }}>{heading}</div>}
+      {children}
+    </div>
+  )
+}
+
 /** Edit a plan: its text, its linked practice quiz, and who receives it. */
 function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds, syllabusTopics = [], busy, onClose, onSave, onSaveAndPublish, onGenerateQuiz, onApplyAssessment, onGenerateMaterials, onAutoSaveMaterials, onViewQuiz }) {
   const navigate = useNavigate()
@@ -757,6 +907,11 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
   })
   const lastSavedMaterials = useRef(initialMaterialsSignature)
   const [renderedLastSavedMaterials, setRenderedLastSavedMaterials] = useState(initialMaterialsSignature)
+  // Two-pane layout: which step is open, and whose evidence the Why step shows.
+  // Declared after every pre-existing hook so their order is unchanged.
+  const [step, setStep] = useState('guidance')
+  const [focusStudentId, setFocusStudentId] = useState(null)
+  const panelScroll = useRef(null)
   const materialSignature = JSON.stringify({
     guidance,
     stage_content: stageContent,
@@ -782,6 +937,17 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
     quizzes,
     attemptsByQuiz,
   }), [plan.topic_id, plan.topic, targets, nameById, quizzes, attemptsByQuiz])
+  // The same evidence read across the whole roster, so Who receives it can mark
+  // who has recorded incorrect or partial-credit items on this topic. Display
+  // only: it never changes who is selected.
+  const rosterEvidence = useMemo(() => targetedRemediationEvidence({
+    topicId: plan.topic_id,
+    topicLabel: plan.topic,
+    targetStudentIds: rosterIds ?? [],
+    nameById,
+    quizzes,
+    attemptsByQuiz,
+  }), [plan.topic_id, plan.topic, rosterIds, nameById, quizzes, attemptsByQuiz])
   const patch = () => ({
     title: title.trim() || plan.title,
     guidance: guidance.trim(),
@@ -974,251 +1140,521 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
     setProgressive(true)
   }
 
+  // ---- Two-pane step model (presentation only) ------------------------------
+  // A step that exists only in one mode falls back to the first step when the
+  // mode changes underneath it (drafting materials switches the stages on).
+  const stepAvailable = (key) => key === 'guidance' || key === 'why' || key === 'who'
+    || (progressive
+      ? EDITOR_STAGES.some((s) => s.key === key) || EDITOR_STAGE_ASSESSMENTS.some((a) => `quiz:${a.stage}` === key)
+      : key === 'practice_quiz')
+  const activeStep = stepAvailable(step) ? step : 'guidance'
+  // Event handler only (never called while rendering), so reading the ref is safe.
+  function openStep(key) {
+    setStep(key)
+    panelScroll.current?.scrollTo?.({ top: 0 })
+  }
+  const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`
+  const planPublished = plan.status === REMEDIATION_PUBLISHED
+  // The third checklist step ("publish this plan") is only done once the plan is.
+  const checklistDone = (state) => Math.min(state.done, planPublished ? 3 : 2)
+
+  const evidenceStudents = [...targetedEvidence.students].sort((a, b) =>
+    (b.items.length - a.items.length) || String(a.displayName).localeCompare(String(b.displayName)))
+  const flaggedItemCount = evidenceStudents.reduce((sum, student) => sum + student.items.length, 0)
+  const scoredStudentCount = evidenceStudents.filter((student) => student.topicScore).length
+  const focusStudent = evidenceStudents.find((student) => student.studentId === focusStudentId) ?? evidenceStudents[0] ?? null
+
+  const rosterEvidenceById = new Map(rosterEvidence.students.map((student) => [student.studentId, student]))
+  const rosterRows = (rosterIds ?? [])
+    .map((id) => {
+      const itemCount = rosterEvidenceById.get(id)?.items.length ?? 0
+      return { id, name: nameById[id] ?? id, itemCount, flagged: itemCount > 0 }
+    })
+    .sort((a, b) => (Number(b.flagged) - Number(a.flagged)) || String(a.name).localeCompare(String(b.name)))
+
+  const objectives = syllabusTopics.find((item) => item.id === plan.topic_id)?.objectives ?? []
+  const legacyQuizState = remediationQuizState(plan.recommended_quiz_id, quizzes)
+  const reassessmentStep = EDITOR_STAGE_ASSESSMENTS[EDITOR_STAGE_ASSESSMENTS.length - 1]
+  const reassessmentState = remediationQuizState(plan[reassessmentStep.field], quizzes)
+  const hint = { fontSize: 11.5, color: muted, margin: '6px 0 0' }
+  const quizCard = { background: 'rgba(63,169,245,0.05)', border: '1px solid rgba(63,169,245,0.25)', borderRadius: 12, padding: '16px 18px' }
+
   return (
     <>
-    <div {...overlayProps} className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto" style={{ background: 'rgba(10,20,40,0.55)', padding: 12 }}>
-      <div {...panelProps} aria-modal={assessmentReview ? 'false' : 'true'} data-testid="remediation-editor" style={{ background: '#FFFFFF', border: `1px solid ${line}`, borderRadius: 16, padding: 'clamp(16px, 4vw, 26px)', width: '100%', maxWidth: 620, boxSizing: 'border-box' }}>
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h3 style={{ ...serif, fontSize: 21, color: ink, margin: 0 }}>Edit Remediation</h3>
-            <p style={{ fontSize: 12.5, color: muted, margin: '4px 0 0' }}>
+    <div {...overlayProps} className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(10,20,40,0.55)', padding: 12 }}>
+      <div {...panelProps} aria-modal={assessmentReview ? 'false' : 'true'} data-testid="remediation-editor" className="flex flex-col" style={{ background: '#FFFFFF', border: `1px solid ${line}`, borderRadius: 18, width: '100%', maxWidth: 1180, height: 'min(94vh, 900px)', overflow: 'hidden', boxSizing: 'border-box' }}>
+
+        {/* Header */}
+        <div className="flex items-start justify-between gap-4" style={{ padding: '20px 26px 16px', borderBottom: `1px solid ${line}` }}>
+          <div style={{ minWidth: 0 }}>
+            <h3 style={{ ...serif, fontSize: 22, color: ink, margin: 0 }}>Edit Remediation</h3>
+            <p style={{ fontSize: 13, color: muted, margin: '5px 0 0' }}>
               {plan.topic ?? 'Topic'} ·{' '}
-              {plan.status === REMEDIATION_PUBLISHED
+              {planPublished
                 ? 'published — changes reach students when you re-publish'
                 : 'draft — students cannot see this yet'}
             </p>
           </div>
-          <button onClick={closeWithDraftSave} style={{ fontSize: 13, fontWeight: 600, color: muted, background: 'none', border: 'none', cursor: 'pointer' }}>
+          <button type="button" onClick={closeWithDraftSave} className="transition hover:brightness-95" style={{ ...editorGhostBtn, flex: 'none', padding: '9px 16px', fontSize: 13 }}>
             Close
           </button>
         </div>
 
-        <div className="mt-5">
-          <label style={{ fontSize: 11.5, fontWeight: 700, color: muted, letterSpacing: '0.05em', textTransform: 'uppercase' }}>Title</label>
-          <input
-            className="ak-input"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            style={{ marginTop: 6, width: '100%', padding: '10px 12px', fontSize: 14, fontFamily: sans, color: ink, border: '1.5px solid rgba(14,42,92,0.14)', borderRadius: 9 }}
-          />
-        </div>
-
-        <div className="mt-4">
-          <label style={{ fontSize: 11.5, fontWeight: 700, color: muted, letterSpacing: '0.05em', textTransform: 'uppercase' }}>Guidance for the Student</label>
-          <textarea
-            className="ak-input"
-            rows={4}
-            value={guidance}
-            onChange={(e) => setGuidance(e.target.value)}
-            placeholder="What should they review, and how? This is the part a quiz cannot carry."
-            style={{ marginTop: 6, width: '100%', padding: '10px 12px', fontSize: 14, fontFamily: sans, color: ink, border: '1.5px solid rgba(14,42,92,0.14)', borderRadius: 9, resize: 'vertical' }}
-          />
-        </div>
-
-        <div className="mt-3 flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={draftMaterials}
-            disabled={!!busy}
-            className="transition hover:brightness-95 disabled:opacity-50 disabled:cursor-not-allowed"
-            style={{ padding: '8px 13px', fontSize: 12.5, fontWeight: 700, fontFamily: sans, color: navy, background: '#FFFFFF', border: `1.5px solid rgba(14,42,92,0.25)`, borderRadius: 8, cursor: 'pointer' }}
-          >
-            {generatingMaterials ? 'Drafting materials…' : 'Draft targeted learning materials'}
-          </button>
-          <span style={{ fontSize: 11.5, color: muted }}>{plan.mastery_at_creation == null ? 'Teacher-selected support; no assessment evidence is used.' : targetedEvidence.hasScoredEvidence ? 'Recorded results guide this draft; pending work is excluded.' : 'No finalized scored evidence is available; this draft will use the selected topic and objectives.'} Generated content is for your review and editing.</span>
-        </div>
-        {(syllabusTopics.find((item) => item.id === plan.topic_id)?.objectives ?? []).length > 0 && <fieldset className="mt-3 rounded-lg border p-3" style={{ borderColor: 'rgba(14,42,92,0.14)' }}><legend style={{ fontSize: 12, fontWeight: 700, color: muted }}>Learning objectives (optional)</legend>{syllabusTopics.find((item) => item.id === plan.topic_id).objectives.map((objective) => <label key={objective} className="flex items-start gap-2 py-1" style={{ fontSize: 12, color: ink }}><input type="checkbox" checked={selectedObjectives.includes(objective)} onChange={() => setSelectedObjectives((old) => old.includes(objective) ? old.filter((x) => x !== objective) : [...old, objective])} />{objective}</label>)}</fieldset>}
-        {materialsSaved && <p role="status" aria-live="polite" style={{ fontSize: 11.5, color: green, margin: '6px 0 0' }}>Private draft saved automatically.</p>}
-        {materialsError && <p role="alert" style={{ fontSize: 12, color: red, margin: '6px 0 0' }}>{materialsError}</p>}
-
-        {!progressive && (
-          <button type="button" onClick={enableProgressive} disabled={!!busy} className="mt-3 rounded-lg border px-3 py-2 text-xs font-bold disabled:opacity-50" style={{ color: navy, borderColor: 'rgba(14,42,92,0.2)', background: '#FFFFFF' }}>
-            Enable Five-Stage Scaffold
-          </button>
-        )}
-
-        {progressive && (
-          <div className="mt-4 grid gap-3" data-testid="teacher-stage-content">
-            <p style={{ fontSize: 12, color: muted, margin: 0 }}>Review and edit each stage. Students receive only the content for their currently unlocked stage.</p>
-            {[
-              ['concept_review', '1. Concept Review'],
-              ['worked_example', '2. Worked Example'],
-              ['guided_practice', '3. Guided Practice · hints and feedback'],
-              ['independent_practice', '4. Independent Practice · no hints'],
-            ].map(([key, label]) => (
-              <label key={key} style={{ fontSize: 11.5, fontWeight: 700, color: muted, letterSpacing: '0.03em' }}>
-                {label}
-                <textarea className="ak-input" rows={key === 'concept_review' ? 4 : 3} value={stageContent[key] ?? ''}
-                  onChange={(event) => setStageContent((current) => ({ ...current, [key]: event.target.value }))}
-                  style={{ display: 'block', marginTop: 5, width: '100%', padding: '9px 11px', fontSize: 13, fontWeight: 400, letterSpacing: 0, fontFamily: sans, color: ink, border: '1.5px solid rgba(14,42,92,0.14)', borderRadius: 9, resize: 'vertical' }} />
-              </label>
-            ))}
-            <div className="grid gap-2" data-testid="teacher-stage-assessments">
-              {[
-                ['guided_practice', 'guided_practice_quiz_id', 'Guided Practice Assessment'],
-                ['independent_practice', 'independent_practice_quiz_id', 'Independent Practice Assessment'],
-                ['reassessment', 'recommended_quiz_id', 'Reassessment'],
-              ].map(([stage, field, label]) => {
-                const quizId = plan[field]
-                const stageQuiz = (quizzes ?? []).find((item) => item.id === quizId)
-                const currentBusy = busy === `quiz:${plan.id}:${stage}`
-                return (
-                  <div key={stage} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2" style={{ borderColor: 'rgba(14,42,92,0.12)' }}>
-                    <div style={{ fontSize: 12, color: ink }}><strong>{label}</strong><span style={{ color: muted }}> · {stageQuiz?.remediation_status === 'ready' ? 'Ready — awaiting remediation publication' : stageQuiz?.status === 'published' ? 'Published remediation' : (quizId ? 'unavailable' : 'not generated')}</span></div>
-                    <div className="flex gap-3">
-                      {quizId && <button type="button" onClick={() => openAssessment(stage)} disabled={working} className="underline" style={{ color: blueText, fontSize: 12, fontWeight: 700, background: 'none', border: 0 }}>{stageQuiz?.status === 'published' ? 'View Assessment' : 'Review/Edit'}</button>}
-                      <button type="button" onClick={() => regenerateAssessment(stage)} disabled={!!busy || regenerating} className="underline disabled:opacity-50" style={{ color: blueText, fontSize: 12, fontWeight: 700, background: 'none', border: 0 }}>
-                        {currentBusy || regenerating ? 'Generating…' : quizId ? 'Regenerate' : 'Generate with AI'}
-                      </button>
-                    </div>
-                  </div>
-                )
-              })}
+        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+          {/* Step list */}
+          <nav aria-label="Remediation steps" className="max-h-[40%] flex-none overflow-y-auto border-b md:max-h-none md:w-77.5 md:border-b-0 md:border-r" style={{ borderColor: line, background: 'rgba(14,42,92,0.025)', padding: '2px 14px 18px' }}>
+            <EditorNavGroup>How to build</EditorNavGroup>
+            <div className="flex items-start gap-3" style={{ background: '#FFFFFF', border: `1px solid ${line}`, borderRadius: 12, padding: '12px 14px' }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div id={`five-stage-${plan.id}`} style={{ fontSize: 13.5, fontWeight: 700, color: ink }}>Enable Five-Stage Scaffold</div>
+                <div style={{ fontSize: 11.5, color: muted, marginTop: 2, lineHeight: 1.45 }}>
+                  {progressive
+                    ? 'On — it stays on once enabled, so no stage content is lost.'
+                    : 'Off — students get one guidance and one practice quiz.'}
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={progressive}
+                aria-labelledby={`five-stage-${plan.id}`}
+                onClick={enableProgressive}
+                disabled={progressive || !!busy}
+                className="disabled:cursor-not-allowed"
+                style={{ flex: 'none', width: 44, height: 26, borderRadius: 999, border: 0, padding: 3, background: progressive ? navy : 'rgba(14,42,92,0.25)', cursor: 'pointer', display: 'flex', justifyContent: progressive ? 'flex-end' : 'flex-start', opacity: !progressive && busy ? 0.5 : 1 }}
+              >
+                <span aria-hidden="true" style={{ width: 20, height: 20, borderRadius: 999, background: '#FFFFFF', boxShadow: '0 1px 2px rgba(0,0,0,0.25)' }} />
+              </button>
             </div>
-            {quizBlock && <p role="status" data-testid="quiz-review-block" style={{ fontSize: 12, color: goldDeep, fontWeight: 600, margin: 0 }}>{quizBlock}</p>}
-          </div>
-        )}
 
-        {!progressive && <div className="mt-4" style={{ background: 'rgba(63,169,245,0.05)', border: '1px solid rgba(63,169,245,0.25)', borderRadius: 11, padding: '12px 14px' }}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div style={{ fontSize: 13, color: ink }}>
-              <strong>Practice quiz:</strong>{' '}
-              {plan.recommended_quiz_id && quiz?.remediation_status === 'ready' ? (
-                <button type="button" onClick={() => openAssessment('legacy')} className="underline" style={{ color: blueText, fontWeight: 700, background: 'none', border: 0, padding: 0, cursor: 'pointer' }}>
-                  Review/Edit Practice Assessment
-                </button>
-              ) : plan.recommended_quiz_id ? (
-                <button
-                  type="button"
-                  onClick={() => onViewQuiz('legacy', patch())}
-                  disabled={working}
-                  className="underline disabled:opacity-50"
-                  style={{ color: blueText, fontWeight: 700, background: 'none', border: 0, padding: 0, cursor: 'pointer' }}
-                >
-                  {quiz?.generated_by === 'ai_generated' ? 'View AI-Generated Quiz' : 'Open Quiz in Editor'}
-                </button>
-              ) : (
-                <span style={{ color: muted }}>none attached</span>
+            <EditorNavGroup>What students get</EditorNavGroup>
+            <div className="grid gap-1">
+              <EditorNavItem
+                active={activeStep === 'guidance'}
+                onClick={() => openStep('guidance')}
+                marker="✎"
+                label="Title and guidance"
+                sub={!progressive && !guidance.trim() ? 'Not written yet' : undefined}
+                subTone="warn"
+              />
+              {progressive && EDITOR_STAGES.flatMap((stage) => {
+                const empty = !(stageContent[stage.key] ?? '').trim()
+                const assessment = EDITOR_STAGE_ASSESSMENTS.find((item) => item.after === stage.key)
+                const state = assessment ? remediationQuizState(plan[assessment.field], quizzes) : null
+                return [
+                  <EditorNavItem
+                    key={stage.key}
+                    active={activeStep === stage.key}
+                    onClick={() => openStep(stage.key)}
+                    marker={stage.n}
+                    label={stage.label}
+                    sub={empty ? 'Needs content' : stage.sub || undefined}
+                    subTone={empty ? 'warn' : undefined}
+                  />,
+                  assessment && (
+                    <EditorNavItem
+                      key={`quiz:${assessment.stage}`}
+                      indent
+                      active={activeStep === `quiz:${assessment.stage}`}
+                      onClick={() => openStep(`quiz:${assessment.stage}`)}
+                      marker="✓"
+                      label={assessment.label}
+                      sub={state.label}
+                      subTone={state.tone}
+                    />
+                  ),
+                ].filter(Boolean)
+              })}
+              {progressive && (
+                <EditorNavItem
+                  active={activeStep === `quiz:${reassessmentStep.stage}`}
+                  onClick={() => openStep(`quiz:${reassessmentStep.stage}`)}
+                  marker={reassessmentStep.n}
+                  label={reassessmentStep.label}
+                  sub={reassessmentState.label}
+                  subTone={reassessmentState.tone}
+                />
+              )}
+              {!progressive && (
+                <EditorNavItem
+                  active={activeStep === 'practice_quiz'}
+                  onClick={() => openStep('practice_quiz')}
+                  marker="✓"
+                  label="Practice quiz"
+                  sub={plan.recommended_quiz_id ? legacyQuizState.label : 'None attached'}
+                  subTone={plan.recommended_quiz_id ? legacyQuizState.tone : undefined}
+                />
               )}
             </div>
-            <button
-              onClick={() => regenerateAssessment('legacy')}
-              disabled={!!busy}
-              className="transition hover:brightness-110 disabled:opacity-50"
-              style={{ padding: '7px 13px', fontSize: 12, fontWeight: 700, fontFamily: sans, color: blueText, background: '#FFFFFF', border: `1.5px solid rgba(63,169,245,0.45)`, borderRadius: 8, cursor: 'pointer' }}
-            >
-              {generatingLegacyQuiz ? 'Generating…' : plan.recommended_quiz_id ? 'Regenerate' : 'Generate with AI'}
-            </button>
-          </div>
-          <p style={{ fontSize: 11.5, color: muted, margin: '8px 0 0', lineHeight: 1.45 }}>
-            Generate and review the practice assessment here, then choose Apply. It stays private
-            until you publish the complete remediation plan. Saving a draft is always allowed.
-          </p>
-          {quizBlock && (
-            <p role="status" data-testid="quiz-review-block" style={{ fontSize: 12, color: goldDeep, fontWeight: 600, margin: '8px 0 0', lineHeight: 1.45 }}>
-              {quizBlock}
-            </p>
-          )}
-        </div>}
 
-        <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-3" data-testid="remediation-performance-explanation">
-          <p style={{ fontSize: 12.5, color: ink, margin: 0, lineHeight: 1.5 }}>
-            <strong>Why this review is suggested</strong><br />
-            {targetedEvidenceSummary(targetedEvidence)}
-          </p>
-          <p style={{ fontSize: 12, color: muted, margin: '7px 0 0', lineHeight: 1.5 }}>
-            Only finalized scored items inform question-level difficulties. Pending items are set aside; missing snapshot fields stay Unknown. These results guide teacher review and do not diagnose cognitive mastery or assign remediation automatically.
-          </p>
-          <ul data-testid="targeted-remediation-evidence" style={{ listStyle: 'none', margin: '10px 0 0', padding: 0, display: 'grid', gap: 9 }}>
-            {targetedEvidence.students.map((student) => (
-              <li key={student.studentId} style={{ paddingTop: 8, borderTop: '1px solid rgba(14,42,92,0.08)' }}>
-                <strong style={{ color: ink }}>{student.displayName}</strong>
-                <span style={{ color: muted }}> · {student.topicScore ? `${student.topicScore.percentage}% topic evidence (${student.topicScore.earnedPoints}/${student.topicScore.maximumPoints} pts)` : 'no eligible scored item results'}</span>
-                {student.items.length > 0 ? (
-                  <ul style={{ listStyle: 'none', margin: '8px 0 0', padding: 0, color: muted, display: 'grid', gap: 7 }}>
-                    {groupRemediationEvidence(student.items).map((quiz, quizIndex) => (
-                      <li key={`${student.studentId}-${quiz.label}-${quizIndex}`}>
-                        <strong style={{ color: ink }}>Quiz: {quiz.label}</strong>
-                        <ul style={{ listStyle: 'disc', margin: '4px 0 0 18px', padding: 0 }}>
-                          {quiz.topics.map((topic, topicIndex) => (
-                            <li key={`${quiz.label}-${topic.label}-${topicIndex}`}>
-                              Topic: {topic.label}
-                              <ul style={{ listStyle: 'circle', margin: '3px 0 0 18px', padding: 0 }}>
-                                {topic.objectives.map((objective, objectiveIndex) => (
-                                  <li key={`${topic.label}-${objective.label}-${objectiveIndex}`}>
-                                    Learning objective: {objective.label}
-                                    <ul style={{ listStyle: 'disc', margin: '3px 0 0 18px', padding: 0 }}>
-                                      {objective.items.map((item, index) => (
-                                        <li key={`${item.questionLabel}-${index}`}>
-                                          {item.questionLabel}: {item.outcome === 'incorrect' ? 'Incorrect' : 'Partially correct'} ({item.earnedPoints}/{item.maximumPoints} pts); Bloom: {item.bloomsLevel ?? 'Unknown'}.
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  </li>
-                                ))}
-                              </ul>
-                            </li>
-                          ))}
-                        </ul>
-                      </li>
-                    ))}
-                  </ul>
-                ) : <div style={{ color: muted, marginTop: 3 }}>No scored incorrect or partial-credit question details are available for this student.</div>}
-                {student.pendingCount > 0 && <div style={{ color: muted, marginTop: 3 }}>{student.pendingCount} pending question{student.pendingCount === 1 ? '' : 's'} ({student.pendingPoints} pts) excluded from scored evidence.</div>}
-                {student.unitemizedAttempts > 0 && <div style={{ color: muted, marginTop: 3 }}>Item-level results unavailable for {student.unitemizedAttempts} attempt{student.unitemizedAttempts === 1 ? '' : 's'}.</div>}
-              </li>
-            ))}
-          </ul>
-        </div>
+            <EditorNavGroup>Why and who</EditorNavGroup>
+            <div className="grid gap-1">
+              <EditorNavItem
+                active={activeStep === 'why'}
+                onClick={() => openStep('why')}
+                marker="?"
+                label="Why this review is suggested"
+                sub={`${plural(flaggedItemCount, 'flagged item')} · ${plural(targets.length, 'student')}`}
+              />
+              <EditorNavItem
+                active={activeStep === 'who'}
+                onClick={() => openStep('who')}
+                marker={targets.length}
+                label={`Who receives it (${targets.length})`}
+                sub={targets.length ? undefined : 'No students chosen'}
+                subTone="warn"
+              />
+            </div>
+          </nav>
 
-        <div className="mt-4">
-          <div className="flex items-center justify-between">
-            <label style={{ fontSize: 11.5, fontWeight: 700, color: muted, letterSpacing: '0.05em', textTransform: 'uppercase' }}>
-              Who receives it ({targets.length})
-            </label>
-            <button
-              onClick={() => setTargets(targets.length === rosterIds.length ? [] : [...rosterIds])}
-              style={{ fontSize: 11.5, fontWeight: 600, color: blueText, background: 'none', border: 'none', cursor: 'pointer' }}
-            >
-              {targets.length === rosterIds.length ? 'Clear all' : 'Select whole class'}
-            </button>
-          </div>
-          <div className="mt-2" style={{ maxHeight: 190, overflowY: 'auto', border: '1px solid rgba(14,42,92,0.12)', borderRadius: 9 }}>
-            {rosterIds.length === 0 ? (
-              <p style={{ fontSize: 12.5, color: faint, padding: '12px 14px', margin: 0 }}>No students on this roster.</p>
-            ) : (
-              rosterIds.map((id) => (
-                <label key={id} className="flex items-center gap-2.5" style={{ padding: '8px 14px', borderBottom: '1px solid rgba(14,42,92,0.05)', fontSize: 13, color: ink, cursor: 'pointer' }}>
-                  <input type="checkbox" checked={targets.includes(id)} onChange={() => toggle(id)} />
-                  {nameById[id] ?? id}
-                </label>
-              ))
+          {/* Selected step */}
+          <div ref={panelScroll} className="min-h-0 min-w-0 flex-1 overflow-y-auto" style={{ padding: '22px 28px 28px' }}>
+
+            <EditorPanel active={activeStep === 'guidance'} aria-label="Title and guidance">
+              <EditorStepHead
+                title="Title and guidance"
+                sub={progressive
+                  ? 'The title students see on this review. In a five-stage plan the guidance below is your working draft; students get each stage as it unlocks.'
+                  : 'What should they review, and how? This is the part a quiz cannot carry.'}
+              />
+              <div className="grid gap-5 lg:grid-cols-2">
+                <div style={{ minWidth: 0 }}>
+                  <label htmlFor={`remediation-title-${plan.id}`} style={editorFieldLabel}>Title</label>
+                  <input
+                    id={`remediation-title-${plan.id}`}
+                    className="ak-input"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    style={editorInput}
+                  />
+                  <label htmlFor={`remediation-guidance-${plan.id}`} style={{ ...editorFieldLabel, marginTop: 16 }}>Guidance for the Student</label>
+                  <textarea
+                    id={`remediation-guidance-${plan.id}`}
+                    className="ak-input"
+                    rows={11}
+                    value={guidance}
+                    onChange={(e) => setGuidance(e.target.value)}
+                    placeholder="What should they review, and how? This is the part a quiz cannot carry."
+                    style={{ ...editorInput, resize: 'vertical', lineHeight: 1.55 }}
+                  />
+                  <p style={hint}>You can use ## headings, **bold** and lists.</p>
+                </div>
+                <EditorPreview heading={title.trim() || plan.title}>
+                  {progressive
+                    ? <p style={{ fontSize: 13, color: muted, margin: 0, lineHeight: 1.55 }}>In a five-stage plan students do not see this guidance. They see each stage&apos;s content as it unlocks — open a stage on the left to preview it.</p>
+                    : guidance.trim()
+                      ? <Markdown text={guidance} />
+                      : <p style={{ fontSize: 13, color: faint, margin: 0 }}>Nothing written yet.</p>}
+                </EditorPreview>
+              </div>
+
+              <div className="mt-5 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={draftMaterials}
+                  disabled={!!busy}
+                  className="transition hover:brightness-95 disabled:opacity-50 disabled:cursor-not-allowed"
+                  style={editorGhostBtn}
+                >
+                  {generatingMaterials ? 'Drafting materials…' : 'Draft targeted learning materials'}
+                </button>
+                <span style={{ flex: '1 1 260px', fontSize: 11.5, color: muted, lineHeight: 1.5 }}>
+                  {plan.mastery_at_creation == null ? 'Teacher-selected support; no assessment evidence is used.' : targetedEvidence.hasScoredEvidence ? 'Recorded results guide this draft; pending work is excluded.' : 'No finalized scored evidence is available; this draft will use the selected topic and objectives.'} Generated content is for your review and editing.
+                  {progressive ? ' It is added to the guidance and every stage.' : ' Drafting also switches on the Five-Stage Scaffold and fills each stage.'}
+                </span>
+              </div>
+              {objectives.length > 0 && <fieldset className="mt-4 rounded-lg border p-3" style={{ borderColor: 'rgba(14,42,92,0.14)' }}><legend style={{ fontSize: 12, fontWeight: 700, color: muted }}>Learning objectives (optional)</legend>{objectives.map((objective) => <label key={objective} className="flex items-start gap-2 py-1" style={{ fontSize: 12.5, color: ink }}><input type="checkbox" checked={selectedObjectives.includes(objective)} onChange={() => setSelectedObjectives((old) => old.includes(objective) ? old.filter((x) => x !== objective) : [...old, objective])} />{objective}</label>)}</fieldset>}
+            </EditorPanel>
+
+            {progressive && (
+              <div data-testid="teacher-stage-content">
+                {EDITOR_STAGES.map((stage) => (
+                  <EditorPanel key={stage.key} active={activeStep === stage.key} aria-label={stage.label}>
+                    <EditorStepHead
+                      title={`${stage.n}. ${stage.label}`}
+                      sub={`${stage.hint} Students receive only the content for their currently unlocked stage.`}
+                    />
+                    <div className="grid gap-5 lg:grid-cols-2">
+                      <div style={{ minWidth: 0 }}>
+                        <label htmlFor={`stage-${stage.key}-${plan.id}`} style={editorFieldLabel}>Stage content</label>
+                        <textarea
+                          id={`stage-${stage.key}-${plan.id}`}
+                          className="ak-input"
+                          rows={14}
+                          value={stageContent[stage.key] ?? ''}
+                          onChange={(event) => setStageContent((current) => ({ ...current, [stage.key]: event.target.value }))}
+                          style={{ ...editorInput, resize: 'vertical', fontSize: 13.5, lineHeight: 1.55 }}
+                        />
+                        <p style={hint}>You can use ## headings, **bold** and lists.</p>
+                      </div>
+                      <EditorPreview heading={stage.label}>
+                        {(stageContent[stage.key] ?? '').trim()
+                          ? <Markdown text={stageContent[stage.key]} />
+                          : <p style={{ fontSize: 13, color: faint, margin: 0 }}>Nothing written yet.</p>}
+                      </EditorPreview>
+                    </div>
+                  </EditorPanel>
+                ))}
+              </div>
             )}
+
+            {progressive && (
+              <div data-testid="teacher-stage-assessments">
+                {EDITOR_STAGE_ASSESSMENTS.map(({ stage, field, label, n }) => {
+                  const quizId = plan[field]
+                  const stageQuiz = (quizzes ?? []).find((item) => item.id === quizId)
+                  const state = remediationQuizState(quizId, quizzes)
+                  const currentBusy = busy === `quiz:${plan.id}:${stage}`
+                  return (
+                    <EditorPanel key={stage} active={activeStep === `quiz:${stage}`} aria-label={label}>
+                      <EditorStepHead title={label} sub={`Scored quiz for stage ${n}.`} />
+                      <div style={quizCard}>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span style={editorFieldLabel}>Status</span>
+                          <EditorBadge tone={state.tone}>{state.label}</EditorBadge>
+                        </div>
+                        <p style={{ fontSize: 13, color: muted, margin: '10px 0 0', lineHeight: 1.55 }}>
+                          Generate the assessment, review and edit every question in its review window, then choose Apply as private draft. It stays private until you publish this remediation plan.
+                        </p>
+                        <EditorChecklist
+                          done={checklistDone(state)}
+                          steps={['Generate the assessment with AI', 'Review every question and choose Apply as private draft', 'Publish this plan — the assessment is released with it']}
+                        />
+                        <div className="mt-4 flex flex-wrap gap-2.5">
+                          {quizId && (
+                            <button type="button" onClick={() => openAssessment(stage)} disabled={working} className="transition hover:brightness-110 disabled:opacity-50" style={editorPrimaryBtn}>
+                              {stageQuiz?.status === 'published' ? 'View Assessment' : 'Review/Edit'}
+                            </button>
+                          )}
+                          <button type="button" onClick={() => regenerateAssessment(stage)} disabled={!!busy || regenerating} className="transition hover:brightness-95 disabled:opacity-50" style={editorGhostBtn}>
+                            {currentBusy || regenerating ? 'Generating…' : quizId ? 'Regenerate' : 'Generate with AI'}
+                          </button>
+                        </div>
+                      </div>
+                      <p style={{ ...hint, marginTop: 12 }}>Use a separate assessment for each scored stage.</p>
+                    </EditorPanel>
+                  )
+                })}
+              </div>
+            )}
+
+            {!progressive && (
+              <EditorPanel active={activeStep === 'practice_quiz'} aria-label="Practice quiz">
+                <EditorStepHead title="Practice quiz" sub="An optional quiz students take with this review." />
+                <div style={quizCard}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div style={{ fontSize: 13.5, color: ink }}>
+                      <strong>Practice quiz:</strong>{' '}
+                      {plan.recommended_quiz_id && quiz?.remediation_status === 'ready' ? (
+                        <button type="button" onClick={() => openAssessment('legacy')} className="underline" style={{ color: blueText, fontWeight: 700, background: 'none', border: 0, padding: 0, cursor: 'pointer' }}>
+                          Review/Edit Practice Assessment
+                        </button>
+                      ) : plan.recommended_quiz_id ? (
+                        <button
+                          type="button"
+                          onClick={() => onViewQuiz('legacy', patch())}
+                          disabled={working}
+                          className="underline disabled:opacity-50"
+                          style={{ color: blueText, fontWeight: 700, background: 'none', border: 0, padding: 0, cursor: 'pointer' }}
+                        >
+                          {quiz?.generated_by === 'ai_generated' ? 'View AI-Generated Quiz' : 'Open Quiz in Editor'}
+                        </button>
+                      ) : (
+                        <span style={{ color: muted }}>none attached</span>
+                      )}
+                    </div>
+                    {plan.recommended_quiz_id && <EditorBadge tone={legacyQuizState.tone}>{legacyQuizState.label}</EditorBadge>}
+                  </div>
+                  <p style={{ fontSize: 13, color: muted, margin: '10px 0 0', lineHeight: 1.55 }}>
+                    Generate and review the practice assessment here, then choose Apply. It stays private
+                    until you publish the complete remediation plan. Saving a draft is always allowed.
+                  </p>
+                  <EditorChecklist
+                    done={plan.recommended_quiz_id ? checklistDone(legacyQuizState) : 0}
+                    steps={['Generate the quiz with AI', 'Review every question and choose Apply as private draft', 'Publish this plan — the quiz is released with it']}
+                  />
+                  <div className="mt-4">
+                    <button
+                      type="button"
+                      onClick={() => regenerateAssessment('legacy')}
+                      disabled={!!busy}
+                      className="transition hover:brightness-95 disabled:opacity-50"
+                      style={{ ...editorGhostBtn, color: blueText, border: '1.5px solid rgba(63,169,245,0.45)' }}
+                    >
+                      {generatingLegacyQuiz ? 'Generating…' : plan.recommended_quiz_id ? 'Regenerate' : 'Generate with AI'}
+                    </button>
+                  </div>
+                </div>
+              </EditorPanel>
+            )}
+
+            <EditorPanel active={activeStep === 'why'} aria-label="Why this review is suggested" data-testid="remediation-performance-explanation">
+              <EditorStepHead
+                title="Why this review is suggested"
+                sub={evidenceStudents.length
+                  ? `Graded quiz evidence for each selected student (${scoredStudentCount} of ${evidenceStudents.length} have graded results for this topic). Select a student to see their items.`
+                  : 'No students are selected. Choose students under Who receives it to see their recorded results.'}
+              />
+              {evidenceStudents.length > 0 && (
+                <div className="grid gap-4 lg:grid-cols-[270px_minmax(0,1fr)]">
+                  <div className="grid content-start gap-2" style={{ maxHeight: 440, overflowY: 'auto', paddingRight: 2 }}>
+                    {evidenceStudents.map((student) => {
+                      const active = focusStudent?.studentId === student.studentId
+                      const score = student.topicScore
+                      return (
+                        <button
+                          key={student.studentId}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setFocusStudentId(student.studentId)}
+                          className="text-left transition hover:brightness-95"
+                          style={{ padding: '12px 14px', borderRadius: 12, border: `1.5px solid ${active ? navy : line}`, background: active ? 'rgba(63,169,245,0.10)' : '#FFFFFF', cursor: 'pointer', fontFamily: sans }}
+                        >
+                          <span style={{ display: 'block', fontSize: 13.5, fontWeight: 700, color: ink }}>{student.displayName}</span>
+                          <span style={{ display: 'block', fontSize: 12, color: muted, marginTop: 2 }}>
+                            {score ? `${score.percentage}% · ${score.earnedPoints}/${score.maximumPoints} pts` : 'No scored results yet'}
+                          </span>
+                          {score && (
+                            <span aria-hidden="true" style={{ display: 'block', height: 4, borderRadius: 999, background: 'rgba(14,42,92,0.08)', marginTop: 8, overflow: 'hidden' }}>
+                              <span style={{ display: 'block', height: '100%', width: `${Math.max(0, Math.min(100, Number(score.percentage) || 0))}%`, background: blueText }} />
+                            </span>
+                          )}
+                          <span style={{ display: 'block', fontSize: 12, color: student.items.length ? red : muted, marginTop: 8 }}>
+                            {plural(student.items.length, 'incorrect or partial-credit item')}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  {focusStudent && (
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 14, color: ink, marginBottom: 10 }}>
+                        <strong>{focusStudent.displayName}</strong>
+                        <span style={{ color: muted }}> · {focusStudent.topicScore ? `${focusStudent.topicScore.percentage}% topic evidence (${focusStudent.topicScore.earnedPoints}/${focusStudent.topicScore.maximumPoints} pts)` : 'no eligible scored item results'}</span>
+                      </div>
+                      <div data-testid="targeted-remediation-evidence">
+                        {focusStudent.items.length > 0 ? (
+                          <div style={{ border: `1px solid ${line}`, borderRadius: 12, overflow: 'auto', maxHeight: 440 }}>
+                            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, color: ink }}>
+                              <thead>
+                                <tr>
+                                  {['Question', 'Result', 'Points', 'Bloom', 'Objective'].map((heading) => (
+                                    <th key={heading} scope="col" style={{ position: 'sticky', top: 0, background: '#F3F5F9', textAlign: 'left', padding: '10px 12px', fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: muted, whiteSpace: 'nowrap' }}>{heading}</th>
+                                  ))}
+                                </tr>
+                              </thead>
+                              {groupRemediationEvidence(focusStudent.items).flatMap((quizGroup, quizIndex) => quizGroup.topics.map((topic, topicIndex) => (
+                                <tbody key={`${quizGroup.label}-${topic.label}-${quizIndex}-${topicIndex}`}>
+                                  <tr>
+                                    <th colSpan={5} scope="colgroup" style={{ textAlign: 'left', padding: '8px 12px', background: 'rgba(14,42,92,0.04)', borderTop: `1px solid ${line}`, fontSize: 12.5, fontWeight: 700, color: ink }}>
+                                      Quiz: {quizGroup.label} · Topic: {topic.label}
+                                    </th>
+                                  </tr>
+                                  {topic.objectives.flatMap((objective, objectiveIndex) => objective.items.map((item, index) => (
+                                    <tr key={`${objective.label}-${item.questionLabel}-${objectiveIndex}-${index}`} style={{ borderTop: `1px solid ${line}` }}>
+                                      <td style={{ padding: '10px 12px', verticalAlign: 'top', whiteSpace: 'nowrap' }}>{item.questionLabel}</td>
+                                      <td style={{ padding: '10px 12px', verticalAlign: 'top' }}>
+                                        <span style={{ fontSize: 12, fontWeight: 700, padding: '3px 9px', borderRadius: 999, whiteSpace: 'nowrap', color: item.outcome === 'incorrect' ? red : goldDeep, background: item.outcome === 'incorrect' ? EDITOR_TONE.bad.bg : EDITOR_TONE.warn.bg }}>
+                                          {item.outcome === 'incorrect' ? 'Incorrect' : 'Partially correct'}
+                                        </span>
+                                      </td>
+                                      <td style={{ padding: '10px 12px', verticalAlign: 'top', whiteSpace: 'nowrap' }}>{item.earnedPoints}/{item.maximumPoints}</td>
+                                      <td style={{ padding: '10px 12px', verticalAlign: 'top' }}>{item.bloomsLevel ?? 'Unknown'}</td>
+                                      <td style={{ padding: '10px 12px', verticalAlign: 'top', minWidth: 180 }}>{objective.label}</td>
+                                    </tr>
+                                  )))}
+                                </tbody>
+                              )))}
+                            </table>
+                          </div>
+                        ) : (
+                          <p style={{ fontSize: 13, color: muted, margin: 0 }}>No scored incorrect or partial-credit question details are available for this student.</p>
+                        )}
+                        {focusStudent.pendingCount > 0 && <p style={hint}>{focusStudent.pendingCount} pending question{focusStudent.pendingCount === 1 ? '' : 's'} ({focusStudent.pendingPoints} pts) excluded from scored evidence.</p>}
+                        {focusStudent.unitemizedAttempts > 0 && <p style={hint}>Item-level results unavailable for {focusStudent.unitemizedAttempts} attempt{focusStudent.unitemizedAttempts === 1 ? '' : 's'}.</p>}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+              <p className="rounded-lg border border-amber-200 bg-amber-50" style={{ fontSize: 12.5, color: inkMuted, margin: '16px 0 0', padding: '10px 14px', lineHeight: 1.55 }}>
+                Only finalized scored items inform question-level difficulties. Pending items are set aside; missing snapshot fields stay Unknown. These results guide teacher review and do not diagnose cognitive mastery or assign remediation automatically.
+              </p>
+            </EditorPanel>
+
+            <EditorPanel active={activeStep === 'who'} aria-label="Who receives it">
+              <EditorStepHead title="Who receives it" sub="Choose the students who get this remediation." />
+              <div className="flex flex-wrap items-center justify-between gap-2" style={{ marginBottom: 10 }}>
+                <span style={{ fontSize: 12.5, color: muted }}>Flagged students are marked. {targets.length} of {rosterIds.length} selected.</span>
+                <button
+                  type="button"
+                  onClick={() => setTargets(targets.length === rosterIds.length ? [] : [...rosterIds])}
+                  className="underline"
+                  style={{ fontSize: 12.5, fontWeight: 700, color: blueText, background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
+                >
+                  {targets.length === rosterIds.length ? 'Clear all' : 'Select whole class'}
+                </button>
+              </div>
+              {rosterIds.length === 0 ? (
+                <p style={{ fontSize: 13, color: faint, margin: 0 }}>No students on this roster.</p>
+              ) : (
+                <div className="grid gap-2" style={{ maxHeight: 'min(52vh, 520px)', overflowY: 'auto', paddingRight: 4 }}>
+                  {rosterRows.map((row) => {
+                    const checked = targets.includes(row.id)
+                    return (
+                      <label key={row.id} className="flex items-center gap-3" style={{ padding: '11px 14px', borderRadius: 12, border: `1.5px solid ${checked ? navy : line}`, background: checked ? 'rgba(63,169,245,0.08)' : '#FFFFFF', cursor: 'pointer' }}>
+                        <input type="checkbox" checked={checked} onChange={() => toggle(row.id)} style={{ width: 16, height: 16, accentColor: navy, flex: 'none' }} />
+                        <span style={{ flex: 1, minWidth: 0 }}>
+                          <span style={{ display: 'block', fontSize: 13.5, fontWeight: 700, color: ink }}>{row.name}</span>
+                          <span style={{ display: 'block', fontSize: 12, color: muted, marginTop: 1 }}>
+                            {row.flagged ? plural(row.itemCount, 'incorrect or partial-credit item') : 'Not flagged for this topic'}
+                          </span>
+                        </span>
+                        {row.flagged && <EditorBadge tone="warn">Flagged</EditorBadge>}
+                      </label>
+                    )
+                  })}
+                </div>
+              )}
+            </EditorPanel>
           </div>
         </div>
 
-        <div className="mt-5 flex flex-wrap gap-2.5" data-testid="remediation-editor-actions">
-          <button
-            onClick={() => onSaveAndPublish(patch())}
-            disabled={working || targets.length === 0 || !!quizBlock}
-            title={quizBlock ?? undefined}
-            className="transition hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed"
-          style={{ flex: '1 1 180px', minWidth: 0, minHeight: 42, padding: '10px 16px', fontSize: 13, fontWeight: 700, fontFamily: sans, color: '#FAFAF6', background: navy, border: 'none', borderRadius: 9, cursor: 'pointer', boxShadow: `0 3px 0 ${navyDeep}` }}
-          >
-            {busy === `publish:${plan.id}`
-              ? 'Publishing…'
-              : plan.status === REMEDIATION_PUBLISHED
-                ? 'Save & re-publish'
-                : 'Save & publish'}
-          </button>
-          <button
-            onClick={() => onSave(patch())}
-            disabled={working}
-            className="transition hover:brightness-95 disabled:opacity-50"
-          style={{ flex: '1 1 150px', minWidth: 0, minHeight: 42, padding: '10px 16px', fontSize: 13, fontWeight: 700, fontFamily: sans, color: navy, background: '#FFFFFF', border: `1px solid rgba(14,42,92,0.25)`, borderRadius: 9, cursor: 'pointer' }}
-          >
-            {busy === `save:${plan.id}` ? 'Saving…' : 'Save draft'}
-          </button>
+        {/* Footer: always reachable, says why publishing is held back */}
+        <div data-testid="remediation-editor-actions" className="flex flex-wrap items-center gap-3" style={{ padding: '14px 26px', borderTop: `1px solid ${line}`, background: 'rgba(14,42,92,0.02)' }}>
+          <div style={{ flex: '1 1 280px', minWidth: 0 }}>
+            {quizBlock ? (
+              <p role="status" data-testid="quiz-review-block" style={{ fontSize: 12.5, color: goldDeep, fontWeight: 600, margin: 0, lineHeight: 1.45 }}>{quizBlock}</p>
+            ) : targets.length === 0 ? (
+              <p role="status" style={{ fontSize: 12.5, color: goldDeep, fontWeight: 600, margin: 0, lineHeight: 1.45 }}>Choose at least one student under Who receives it before publishing.</p>
+            ) : null}
+            {materialsError && <p role="alert" style={{ fontSize: 12, color: red, margin: '4px 0 0' }}>{materialsError}</p>}
+            {!materialsError && materialsSaved && <p role="status" aria-live="polite" style={{ fontSize: 11.5, color: green, margin: '4px 0 0' }}>Private draft saved automatically.</p>}
+          </div>
+          <div className="flex flex-wrap gap-2.5">
+            <button
+              onClick={() => onSave(patch())}
+              disabled={working}
+              className="transition hover:brightness-95 disabled:opacity-50"
+              style={{ minHeight: 44, padding: '10px 22px', fontSize: 13.5, fontWeight: 700, fontFamily: sans, color: navy, background: '#FFFFFF', border: '1.5px solid rgba(14,42,92,0.25)', borderRadius: 10, cursor: 'pointer' }}
+            >
+              {busy === `save:${plan.id}` ? 'Saving…' : 'Save draft'}
+            </button>
+            <button
+              onClick={() => onSaveAndPublish(patch())}
+              disabled={working || targets.length === 0 || !!quizBlock}
+              title={quizBlock ?? undefined}
+              className="transition hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed"
+              style={{ minHeight: 44, padding: '10px 22px', fontSize: 13.5, fontWeight: 700, fontFamily: sans, color: '#FAFAF6', background: navy, border: 'none', borderRadius: 10, cursor: 'pointer', boxShadow: `0 3px 0 ${navyDeep}` }}
+            >
+              {busy === `publish:${plan.id}`
+                ? 'Publishing…'
+                : planPublished
+                  ? 'Save & re-publish'
+                  : 'Save & publish'}
+            </button>
+          </div>
         </div>
       </div>
     </div>
