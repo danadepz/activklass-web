@@ -816,6 +816,23 @@ Still open at this altitude:
   the reference's split and is valid within a period, but components repeat in *every*
   period in this data model, so a school running Prelim as its own period should rename it —
   noted in the preset's own comment).
+- [x] **One Student Number/LRN field in Add User, and one column in the student
+  template** — 2026-12-04, branch `feat/student-id-lrn-field`, web only. The single field
+  first shipped 2026-11-15 (947a009, "LRN/ID Number") and was split back into Student
+  Number + LRN by f5a5c24 on 2026-11-19, which left `addUserLrnIdNumber.test.jsx` failing.
+  Restored under the owner's label: Level decides what the value is — Grade 12 & below,
+  the 12-digit LRN, sent as both `lrn` and `student_number`; College, the student number
+  (6+ digits), sent as `student_number`. The server and its K-12-needs-an-LRN rule are
+  unchanged. The student template's `student_number` and `lrn` columns become one
+  `STUDENT_NUMBER/LRN` column read the same way (blank `student_level` → a 12-digit value
+  counts as an LRN); older files with the two columns still upload. Personal email **stays
+  optional** (owner decision 2026-12-04: many learners have no inbox), and its form helper
+  and both bulk row hints now say what it is for — the Forgot password link is mailed there
+  (backend T-139) — instead of claiming a staff reset is the only way back in.
+  *Verified:* `addUserLrnIdNumber.test.jsx` (10, was 5 failing), `bulkStudentAccountColumns.test.js`
+  (+8), `addUserTempPassword.test.jsx` and `titleCaseSweepFour.test.js` back to green;
+  `npm run test` 22 failing, down from 29 on main, none new; `npm run build` clean; lint
+  unchanged on the touched files. **Not done:** browser walkthrough (owner testing).
 
 ## Phase 8 — After the defense `[ ]` not started
 Deliberately not built now. Recorded so it does not get started early:
