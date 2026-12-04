@@ -348,7 +348,7 @@ function CreateUserForm({ onCreated, settings, users, role }) {
   // 'student' by the time this component mounts.
   const blank = {
     firstName: '', middleName: '', lastName: '', password: '',
-    level: 'g12', studentNumber: '', lrn: '', gradeSection: '', courseYear: '',
+    level: 'g12', studentNumber: '', gradeSection: '', courseYear: '',
     birthdate: '', employeeNumber: '', department: '', personalEmail: '',
   }
   const [form, setForm] = useState(blank)
@@ -358,9 +358,10 @@ function CreateUserForm({ onCreated, settings, users, role }) {
   const prefix = settings?.school?.login_prefix ?? ''
   // Grade 12 & below sign in by the last six digits of their LRN; college
   // learners carry no LRN (manuscript Fig. 49-50) so theirs come from the
-  // student number. Teachers use their employee ID.
+  // student number. Both are typed into the one Student Number/LRN field,
+  // and Level says which it is. Teachers use their employee ID.
   const isG12 = form.level === 'g12'
-  const idSource = role === 'student' ? (isG12 ? form.lrn : form.studentNumber) : form.employeeNumber
+  const idSource = role === 'student' ? form.studentNumber : form.employeeNumber
   const loginPreview = issuedLoginId(prefix, idSource)
 
   const mut = useMutation({
@@ -397,9 +398,9 @@ function CreateUserForm({ onCreated, settings, users, role }) {
       // an email when given.
       (form.personalEmail.trim() ? emailError(form.personalEmail) : '') ||
       (role === 'student'
-        ? idNumberError(form.studentNumber, { label: 'Student number' }) ||
+        ? idNumberError(form.studentNumber, { label: 'Student number/LRN' }) ||
           (isG12
-            ? lrnError(form.lrn, { collegePath: 'set Level to College' })
+            ? lrnError(form.studentNumber, { collegePath: 'set Level to College' })
             : (String(form.studentNumber).replace(/\D/g, '').length < 6
                 ? 'The student number needs at least 6 digits — the last six become their login.'
                 : '')) ||
@@ -476,8 +477,10 @@ function CreateUserForm({ onCreated, settings, users, role }) {
           const [a, b] = splitPair(isG12 ? form.gradeSection : form.courseYear)
           return {
             student_level: isG12 ? 'k12' : 'college',
+            // One Student Number/LRN field: for Grade 12 & below it is the LRN
+            // and also fills student_number, which the server requires.
             student_number: form.studentNumber.trim(),
-            ...(isG12 ? { lrn: form.lrn.trim() } : {}),
+            ...(isG12 ? { lrn: form.studentNumber.trim() } : {}),
             birthdate: form.birthdate,
             ...(isG12
               ? { ...(a ? { year_level: a } : {}), ...(b ? { section: b } : {}) }
@@ -538,24 +541,26 @@ function CreateUserForm({ onCreated, settings, users, role }) {
               <option value="college">College</option>
             </select>
           </label>
+          {/* One field for the learner's identifier (owner request 2026-11-15,
+              restored 2026-12-04 after f5a5c24 split it back into two).
+              Level decides what it holds: Grade 12 & below, the 12-digit
+              DepEd LRN, sent as both `lrn` and `student_number` (the server
+              requires a student number on every student); College, the
+              student ID, sent as `student_number`. Level defaults to G12, so
+              the helper says who has an LRN before the rule fires (T-24). */}
           <label style={labelStyle}>
-            Student Number<Req />
+            Student Number/LRN<Req />
             <input style={{ ...field, marginTop: 6 }} value={form.studentNumber}
-                   onChange={set('studentNumber')} placeholder="e.g. 2024-00123" />
+                   onChange={set('studentNumber')}
+                   inputMode={isG12 ? 'numeric' : undefined}
+                   maxLength={isG12 ? 12 : undefined}
+                   placeholder={isG12 ? '12-digit LRN' : 'e.g. 2024-00123'} />
+            <span style={helperStyle}>
+              {isG12
+                ? 'DepEd LRN, 12 digits. College students have none — choose College above.'
+                : 'Student number, at least 6 digits — the last six become their login.'}
+            </span>
           </label>
-          {isG12 && (
-            <label style={labelStyle}>
-              LRN<Req />
-              <input style={{ ...field, marginTop: 6 }} inputMode="numeric" maxLength={12}
-                     value={form.lrn} onChange={set('lrn')} placeholder="12-digit LRN" />
-              {/* Level defaults to G12, so an admin entering a college learner
-                  meets this field first and reads its 12-digit rule as the
-                  whole story (T-24). Say who has an LRN before the rule fires. */}
-              <span style={helperStyle}>
-                DepEd LRN, 12 digits. College students have none — choose College above.
-              </span>
-            </label>
-          )}
           {isG12 ? (
             <label style={labelStyle}>
               Grade &amp; Section <span style={{ color: faint, fontWeight: 400 }}>(Optional)</span>
@@ -592,6 +597,13 @@ function CreateUserForm({ onCreated, settings, users, role }) {
           Personal Email <span style={{ color: faint, fontWeight: 400 }}>(Optional)</span>
           <input style={{ ...field, marginTop: 6 }} type="email" value={form.personalEmail}
                  onChange={set('personalEmail')} placeholder="e.g. sample.maria@gmail.com" />
+          {/* Optional on purpose (owner, 2026-12-04): many learners have no
+              inbox of their own. It is never the sign-in, but POST
+              /api/auth/forgot-password (T-139) mails the reset link here, so
+              say what it is for rather than leave it a bare "(Optional)". */}
+          <span style={helperStyle}>
+            Where their Forgot password link is sent. Leave blank if they have none.
+          </span>
         </label>
         {/* Spans two columns so "Temporary Password (Optional)" stays on one
             line (T-173, andecobs-250) and its helper fits in two. */}
@@ -844,8 +856,12 @@ export function UserRow({ user, isSelf, onChanged, now }) {
         {idNumber && (
           <div style={{ ...mono, fontSize: 13, fontWeight: 400, color: ink }}>{idNumber}</div>
         )}
+        {/* A G12 learner added through the one Student Number/LRN field has
+            the same value in both, so the second line only labels it. */}
         {user.lrn && (
-          <div style={{ ...mono, fontSize: 11, color: faint, marginTop: idNumber ? 2 : 0 }}>LRN {user.lrn}</div>
+          <div style={{ ...mono, fontSize: 11, color: faint, marginTop: idNumber ? 2 : 0 }}>
+            {user.lrn === idNumber ? 'LRN' : `LRN ${user.lrn}`}
+          </div>
         )}
       </td>
 
