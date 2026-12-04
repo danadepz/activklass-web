@@ -14,6 +14,7 @@ import { ROLES, MIN_PASSWORD, card, field, btnPrimary, btnGhost, th } from './ui
 import {
   emailError, nameError, tempPasswordError,
   idNumberError, lrnError, schoolNameError, schoolAbbrError, birthdateError, BIRTHDATE_HINT,
+  TERM_END_LABELS, TERM_END_MAX_AHEAD_DAYS, addDaysIso, termDatesError, termEndFields,
 } from '@/lib/validation'
 import { accountsNamed, accountWithEmail, describeAccount } from './duplicates'
 import Notice from './Notice'
@@ -192,13 +193,29 @@ export function LoginPrefixCard({ settings, pending, error: loadError, onRetry, 
  *  - 2nd Semester end (College classes)
  *  - Midyear / Summer end (College classes)
  *
- * Classes past their term end date archive automatically to keep teachers'
- * active classes uncluttered. A school with no dates set simply continues
- * manual archiving without warnings.
+ * Classes past their term end date archive automatically, the next time
+ * their teacher opens My Classes (lib/classes.js shouldAutoArchive). A
+ * school with no dates set simply continues manual archiving.
+ *
+ * 2026-12-04: the card asks only for the terms the school's academic
+ * calendar uses (termEndFields): a K-12 school sets its school year end, a
+ * semestral or trimestral one its semester and summer ends. A changed end
+ * date must be today or later and within two years, and the semester ends
+ * in order (termDatesError; PUT /api/admin/school checks the same). Only the
+ * shown dates are sent, and a blank one clears that date.
  */
-export function TermDatesCard({ settings, pending, error: loadError, onRetry, onSaved }) {
+function localTodayIso(now = new Date()) {
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return `${now.getFullYear()}-${month}-${day}`
+}
+
+export function TermDatesCard({ settings, pending, error: loadError, calendar, onRetry, onSaved }) {
   const school = settings?.school
   const savedDates = school?.term_dates ?? {}
+  const fields = termEndFields(calendar)
+  const today = localTodayIso()
+  const latest = addDaysIso(today, TERM_END_MAX_AHEAD_DAYS)
 
   const [dates, setDates] = useState(null)
   const [error, setError] = useState('')
@@ -215,7 +232,7 @@ export function TermDatesCard({ settings, pending, error: loadError, onRetry, on
     onSuccess: () => {
       setDates(null)
       setError('')
-      setDone('Saved. Classes past their term date will archive automatically.')
+      setDone('Saved. Classes past their term end date archive the next time their teacher opens My Classes.')
       onSaved()
     },
     onError: (e) => { setError(e.message); setDone('') },
@@ -232,11 +249,20 @@ export function TermDatesCard({ settings, pending, error: loadError, onRetry, on
     e.preventDefault()
     setDone('')
     setError('')
-    mut.mutate(currentDates)
+    // Only this school's terms, each one sent so a blank one clears it.
+    const payload = Object.fromEntries(fields.map((key) => [key, currentDates[key] ?? '']))
+    const problem = termDatesError(payload, savedDates, today)
+    if (problem) {
+      setError(problem)
+      return
+    }
+    mut.mutate(payload)
   }
 
   return (
-    <form onSubmit={submit} style={{ ...card, padding: 22 }}>
+    // noValidate: min/max only grey out days in the picker. termDatesError is
+    // the check, so a date already saved that has since passed never blocks.
+    <form onSubmit={submit} noValidate style={{ ...card, padding: 22 }}>
       <CardHead
         icon={<CalendarCheck className="w-5 h-5" style={{ color: green }} />}
         tint="rgba(31,138,91,0.12)"
@@ -244,7 +270,7 @@ export function TermDatesCard({ settings, pending, error: loadError, onRetry, on
         sub={
           loadError ? 'Your school’s details could not be loaded, so term dates cannot be shown yet.'
             : pending ? 'Checking term dates…'
-            : school ? 'Set when each term ends so completed classes archive automatically. Classes still in use with recent activity are kept active. If left blank, classes remain active until manually archived.'
+            : school ? 'Set when each term ends so completed classes archive automatically. If left blank, classes remain active until manually archived.'
             : 'This admin account is not linked to a school yet, so term dates cannot be set.'
         }
         style={{ marginBottom: school || loadError ? 16 : 0 }}
@@ -258,42 +284,25 @@ export function TermDatesCard({ settings, pending, error: loadError, onRetry, on
       )}
       {school && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 14, alignItems: 'end' }}>
-          <label style={{ fontSize: 13, fontWeight: 600, color: ink, display: 'flex', flexDirection: 'column', gap: 6 }}>
-            School Year End (K-12)
-            <input
-              type="date"
-              style={{ ...field, padding: '9px 12px' }}
-              value={currentDates.school_year_end ?? ''}
-              onChange={(e) => updateField('school_year_end', e.target.value)}
-            />
-          </label>
-          <label style={{ fontSize: 13, fontWeight: 600, color: ink, display: 'flex', flexDirection: 'column', gap: 6 }}>
-            1st Semester End
-            <input
-              type="date"
-              style={{ ...field, padding: '9px 12px' }}
-              value={currentDates.first_sem_end ?? ''}
-              onChange={(e) => updateField('first_sem_end', e.target.value)}
-            />
-          </label>
-          <label style={{ fontSize: 13, fontWeight: 600, color: ink, display: 'flex', flexDirection: 'column', gap: 6 }}>
-            2nd Semester End
-            <input
-              type="date"
-              style={{ ...field, padding: '9px 12px' }}
-              value={currentDates.second_sem_end ?? ''}
-              onChange={(e) => updateField('second_sem_end', e.target.value)}
-            />
-          </label>
-          <label style={{ fontSize: 13, fontWeight: 600, color: ink, display: 'flex', flexDirection: 'column', gap: 6 }}>
-            Midyear / Summer End
-            <input
-              type="date"
-              style={{ ...field, padding: '9px 12px' }}
-              value={currentDates.summer_end ?? ''}
-              onChange={(e) => updateField('summer_end', e.target.value)}
-            />
-          </label>
+          {fields.map((key) => (
+            <label key={key} style={{ fontSize: 13, fontWeight: 600, color: ink, display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {TERM_END_LABELS[key]}
+              <input
+                type="date"
+                name={key}
+                min={today}
+                max={latest}
+                style={{ ...field, padding: '9px 12px' }}
+                value={currentDates[key] ?? ''}
+                onChange={(e) => updateField(key, e.target.value)}
+              />
+            </label>
+          ))}
+          {calendar === 'trimestral' && (
+            <p style={{ gridColumn: '1 / -1', margin: 0, fontSize: 12.5, color: muted, lineHeight: 1.5 }}>
+              Your school uses a trimestral calendar. Classes can only be set to 1st Semester, 2nd Semester or Summer for now, so these dates are used.
+            </p>
+          )}
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, gridColumn: '1 / -1', marginTop: 4 }}>
             <button type="submit" style={btnPrimary} disabled={mut.isPending}>
               {mut.isPending ? 'Saving…' : 'Save Term Dates'}

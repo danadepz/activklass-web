@@ -18,6 +18,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { TERM_END_LABELS } from '@/lib/validation'
 
 const landingSrc = readFileSync(fileURLToPath(new URL('./index.jsx', import.meta.url)), 'utf8')
 const usersTabSrc = readFileSync(fileURLToPath(new URL('./admin/UsersTab.jsx', import.meta.url)), 'utf8')
@@ -61,9 +62,11 @@ describe('T-164 — Admin dashboard term-dates card (UsersTab.jsx)', () => {
   })
 
   it('title-cases all four date labels (241)', () => {
-    expect(usersTabSrc).toContain('School Year End (K-12)')
-    expect(usersTabSrc).toContain('1st Semester End')
-    expect(usersTabSrc).toContain('2nd Semester End')
-    expect(usersTabSrc).toContain('Midyear / Summer End')
+    // 2026-12-04: the labels moved to lib/validation.js (TERM_END_LABELS),
+    // beside the rule whose messages name them; the card renders them from there.
+    expect(Object.values(TERM_END_LABELS)).toEqual([
+      'School Year End (K-12)', '1st Semester End', '2nd Semester End', 'Midyear / Summer End',
+    ])
+    expect(usersTabSrc).toContain('{TERM_END_LABELS[key]}')
   })
 })

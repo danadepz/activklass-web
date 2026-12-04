@@ -882,3 +882,23 @@ now, and RA 10173 erasure is the reason it will not stay the answer).
   `npm run test:rules` 292/292 (17 new cases fail against the 88c6bca rules). No browser
   walk of these screens yet. Full report:
   `C:\CAPSTONE\ACTIVKLASS_FINAL_ACADEMIC_POLICY_IMPLEMENTATION_REPORT.md`.
+
+## Term End Dates by academic calendar — 2026-12-04 (branch `feat/term-dates-by-calendar` in web and backend, not merged)
+- [~] The school admin's **Term End Dates & Automatic Archiving** card asks only for the
+  terms of the school's `academic_calendar`: Full School Year (DepEd K-12) → School Year
+  End; Semestral and Trimestral → 1st Semester, 2nd Semester and Midyear/Summer End
+  (trimestral says why — classes cannot be marked a third term yet); no calendar on record
+  → all four, as before. A **changed** end date must be today or later and within 2 years,
+  and the semester ends must run in order, in the card (`termDatesError`) and in
+  `PUT /api/admin/school` **(cross-repo)**. Only the shown dates are sent; a blank one now
+  clears the saved date (it used to come back on reload), and a save never writes an empty
+  `term_dates` map, which under a merge wiped every date. The card no longer claims that
+  classes "still in use with recent activity are kept active" — nothing records that
+  activity, so auto-archiving (client-side, when a teacher opens My Classes) ignores it.
+- Verified locally only: `npm run test` has the same 29 failures as `main` and none new
+  (19 more passing: `validation.test.js` +9, new `termDatesByCalendar.test.jsx` 10);
+  build clean; lint unchanged at 192. Backend `tests/smoke_admin.py` +21 checks with
+  "today" pinned. Removing the calendar filter, the submit check, the visible-only
+  payload, the past-date rule and the blank-clears handling each turned a test red.
+  **Owed:** the owner's browser pass — note the local app calls the live API, so the
+  server-side checks apply only once the backend branch is deployed.
