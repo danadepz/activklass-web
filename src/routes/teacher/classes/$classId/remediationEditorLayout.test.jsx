@@ -148,6 +148,14 @@ describe('Edit Remediation — two-pane step layout', () => {
     expect(html).toContain('Off — students get one guidance and one practice quiz.')
   })
 
+  it('does not promise to keep stage text a never-staged plan does not have', () => {
+    // The editor pre-fills Concept Review with the guidance on such a plan;
+    // that copy is not stage text, so the switch must not say it is kept.
+    const html = render(evidenceData(), { ...legacyPlan, guidance: 'Re-read Module 1, then try the practice quiz.' })
+    expect(html).toContain('Off — students get one guidance and one practice quiz.')
+    expect(html).not.toContain('Your stage text is kept if you switch back on.')
+  })
+
   it('shows the Five-Stage switch on and still usable for a staged plan', () => {
     const html = render(evidenceData(), stagedPlan)
     const tag = switchTag(html)

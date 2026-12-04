@@ -1212,7 +1212,13 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
     .sort((a, b) => (Number(b.flagged) - Number(a.flagged)) || String(a.name).localeCompare(String(b.name)))
 
   const objectives = syllabusTopics.find((item) => item.id === plan.topic_id)?.objectives ?? []
-  const hasStageText = EDITOR_STAGES.some((stage) => (stageContent?.[stage.key] ?? '').trim())
+  // Stage text worth promising to keep. A plan that was never five-stage starts
+  // with Concept Review pre-filled from the guidance, so that copy alone is not
+  // stage text: Concept Review counts only when it says something the guidance
+  // does not, the other three stages whenever they hold anything.
+  const conceptReview = (stageContent?.concept_review ?? '').trim()
+  const hasStageText = EDITOR_STAGES.some((stage) => stage.key !== 'concept_review' && (stageContent?.[stage.key] ?? '').trim())
+    || (conceptReview !== '' && conceptReview !== guidance.trim())
   // After switching a five-stage plan off, recommended_quiz_id still points at
   // its Reassessment. That quiz cannot be the single-guidance practice quiz
   // (the server refuses it at publish), so it is shown as none attached.
