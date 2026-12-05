@@ -1253,6 +1253,8 @@ describe('subscription_requests · the Institution path on /register', () => {
     academic_calendar: 'school_year',
     position: 'faculty',
     email: 'maykel@ucb.edu.ph',
+    // 2026-12-05: the school year chosen on step 3 of /register.
+    school_year: '2026-2027',
     teacher_seats: 20,
     students_per_teacher: 120,
     student_seats: 2400,
@@ -1305,6 +1307,31 @@ describe('subscription_requests · the Institution path on /register', () => {
         request({ school_abbr: 'UCB' }),
       ),
     )
+  })
+
+  // 2026-12-05: the institution chooses its school year at registration. It
+  // is ONE school year, so the second year must be the first plus one -- the
+  // picker keeps them apart by one, and the rule refuses a span the picker
+  // would never produce (2026-2031), or any other spelling.
+  it('accepts a consecutive school year, and a request with none (filed before the field)', async () => {
+    for (const school_year of ['2026-2027', '2030-2031', '2099-2100']) {
+      await assertSucceeds(
+        setDoc(doc(collection(ctx(TEACHER), 'subscription_requests')), request({ school_year })),
+      )
+    }
+    const without = request()
+    delete without.school_year
+    await assertSucceeds(
+      setDoc(doc(collection(ctx(TEACHER), 'subscription_requests')), without),
+    )
+  })
+
+  it('refuses a school year that is not one school year', async () => {
+    for (const school_year of ['2026-2031', '2027-2026', '2026-2026', '2026 - 2027', '26-27', '2026', 'SY 2026-2027', '', 2026]) {
+      await assertFails(
+        setDoc(doc(collection(ctx(TEACHER), 'subscription_requests')), request({ school_year })),
+      )
+    }
   })
 
   it('still files a request with no abbreviation at all — a request filed before T-169', async () => {

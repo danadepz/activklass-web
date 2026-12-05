@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
 import { CALENDARS, TRIAL_DAYS } from '@/lib/pricing'
+import { parseSchoolYear, schoolYearValue } from '@/lib/schoolYear'
 import { approveRequest, declineRequest, purgeRequest, resendApprovalNotice } from '@/lib/superadmin'
 import { approvalMessage } from '@/lib/approvalMessage'
 import { toast } from '@/components/ui/toast'
@@ -438,7 +439,9 @@ function ApproveDialog({ request, onClose, onDone }) {
   const [form, setForm] = useState({
     name: request.school_name ?? '',
     campus: request.campus ?? '',
-    school_year_current: '',
+    // The school year the institution chose when it registered (step 3);
+    // blank on a request filed before that existed.
+    school_year_current: request.school_year ?? '',
     teacher_seats: String(request.teacher_seats ?? ''),
     student_seats: String(request.student_seats ?? ''),
     // T-255: the abbreviation from registration becomes the login prefix.
@@ -462,7 +465,9 @@ function ApproveDialog({ request, onClose, onDone }) {
       approveRequest(request.id, {
         name: form.name.trim(),
         campus: form.campus.trim(),
-        school_year_current: form.school_year_current.trim() || null,
+        school_year_current: parseSchoolYear(form.school_year_current)
+          ? schoolYearValue(parseSchoolYear(form.school_year_current).from)
+          : null,
         teacher_seats: Number(form.teacher_seats),
         student_seats: Number(form.student_seats),
         ...(form.login_prefix.trim() && { login_prefix: form.login_prefix.trim().toLowerCase() }),
@@ -475,6 +480,11 @@ function ApproveDialog({ request, onClose, onDone }) {
     e.preventDefault()
     setError(null)
     if (!form.name.trim()) return setError('The school needs a name.')
+    // Optional, but a year given must be one school year (2026-2027), the same
+    // rule the registration picker and the server apply.
+    if (form.school_year_current.trim() && !parseSchoolYear(form.school_year_current)) {
+      return setError('The school year must run from one year to the next, like 2026-2027.')
+    }
     const t = Number(form.teacher_seats)
     const s = Number(form.student_seats)
     if (!Number.isInteger(t) || t < 1 || !Number.isInteger(s) || s < 1) {
@@ -510,7 +520,7 @@ function ApproveDialog({ request, onClose, onDone }) {
           <Field label="Campus" hint="Optional.">
             <input value={form.campus} onChange={set('campus')} className={inputCls} />
           </Field>
-          <Field label="Current school year" hint="Optional.">
+          <Field label="Current school year" hint={request.school_year ? 'Registered by the school.' : 'Optional. None on file.'}>
             <input value={form.school_year_current} onChange={set('school_year_current')} className={inputCls} placeholder="2026-2027" />
           </Field>
         </div>
