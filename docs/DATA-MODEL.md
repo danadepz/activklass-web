@@ -26,7 +26,7 @@ sites in `src/`, not from memory.
 | `remediations/{id}` | yes | AI-drafted recovery plans, teacher-approved. |
 | `syllabi/{syllabusId}` | yes | Top-level. See the split below — this is not the only place a syllabus lives. |
 | `announcements/{id}` | yes | |
-| `notifications/{id}` | yes | |
+| `notifications/{id}` | **no — Flask only** (the recipient may flip `read`) | Since FINDING-12 the rules refuse every client create (`allow create: if false`); the browser writes the contest, score, task and announcement screens used to make were refused and swallowed, so none reached a student until 2026-12-05. Each is now a Flask call that checks the caller teaches the class and words the notice itself: `lib/contestNotifications.js` → `POST /api/contests/{grade\|attendance}/{id}/notify`; `lib/classNotifications.js` → `POST /api/notify/scores/{classId}` (`{ student_ids, period_id }`, roster students only, every save), `/api/notify/task/{taskId}` (roster, once per published task) and `/api/notify/announcement/{id}` (roster, once). Shape: `user_id`, `class_id`, `created_by`, `type`, `message`, `link`, `read`, `created_at`. `notifyStudents` in `lib/notifications.js` is no longer called; `classNotifications.test.js` fails if anything calls it or writes a notification directly. |
 | `guardian_links/{linkId}`, `guardian_codes/{code}` | yes | Parent pairing. Codes are single-use and rotated. |
 | `consent_records/{uid}` | yes | RA 10173 parental consent. |
 | `grade_contests/{id}`, `attendance_contests/{id}` | yes | Student disputes. |

@@ -18,7 +18,7 @@ import {
 import { db } from '@/lib/firebase'
 import { useAuth } from '@/context/useAuth'
 import { fetchUsersByIds } from '@/lib/roster'
-import { notifyStudents } from '@/lib/notifications'
+import { notifyScoresPosted } from '@/lib/classNotifications'
 import { notifyContestResolved } from '@/lib/contestNotifications'
 import { buildPeriodRecord, buildSummary, loadBundle, syncEntries } from '@/lib/gradebook'
 import { describeSweepResult, quizzesToAutoPost } from '@/lib/quizToRecord'
@@ -570,16 +570,9 @@ export function RecordGrid({ classId, record, bundle, refetch, onDirtyChange }) 
       const affected = new Set()
       for (const cells of Object.values(savedDirty)) for (const sid of Object.keys(cells)) affected.add(sid)
       for (const sid of Object.keys(savedOverrides)) affected.add(sid)
-      if (affected.size) {
-        notifyStudents({
-          studentIds: [...affected],
-          classId,
-          createdBy: profile.id,
-          type: 'score',
-          message: `New scores were posted in ${record.period?.name ?? 'your class'}. Check your grades.`,
-          link: `/student/classes/${classId}`,
-        }).catch(() => {})
-      }
+      // Through Flask: the rules refuse a browser-written notification. The
+      // server words it from the period id and only reaches roster students.
+      if (affected.size) notifyScoresPosted(classId, [...affected], record.period?.id)
       setDirty((current) => {
         const next = { ...current }
         for (const [id, cells] of Object.entries(savedDirty)) {
