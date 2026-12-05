@@ -816,6 +816,20 @@ Still open at this altitude:
   the reference's split and is valid within a period, but components repeat in *every*
   period in this data model, so a school running Prelim as its own period should rename it —
   noted in the preset's own comment).
+- [~] **Institution registers its school year (branch `feat/registration-school-year`, with
+  `activklass-backend` of the same name)** — 2026-12-05, first of four steps. Registration step
+  3 had a fixed, greyed-out "S.Y. 2026 – 2027" written into `register.jsx`, and step 5 asked
+  for the year again in a box nothing saved. Now step 3 has two linked dropdowns, always one
+  year apart, five years at a time (choosing the fifth slides the list forward), starting at the
+  school year in progress so no past year is offered; step 5 drops the repeat; the choice is
+  saved as `subscription_requests.school_year`. Approval copies it to `schools.school_year_current`
+  (the dialog starts on it and may correct it); `firestore.rules` and the backend both refuse
+  anything but two consecutive years. *Verified:* `lib/schoolYear.test.js` (13), `register.test.jsx`
+  (98, three outdated pins rewritten), `smoke_superadmin.py` (+12), `npm run test:rules` **370/370**
+  with three new cases that go red when the rule is broken; `npm run test` 29 failing, the same
+  29 as main; build clean. **Not done:** rules not deployed; no browser walkthrough; nothing reads
+  `school_year_current` yet. **Next (own branches):** superadmin edits it on Manage, Home card shows
+  it, teacher class form reads it and limits Start/End to it, renewal asks again.
 
 ## Phase 8 — After the defense `[ ]` not started
 Deliberately not built now. Recorded so it does not get started early:

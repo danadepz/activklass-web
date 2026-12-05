@@ -728,15 +728,15 @@ describe('T-129 — Title Case on the field labels', () => {
     expect(registerSource).toContain('label="School Type"')
     expect(registerSource).toContain('label="Academic Calendar"')
     expect(registerSource).toContain('label="School Year"')
-    expect(registerSource).toContain('S.Y. 2026 – 2027')
+    expect(registerSource).not.toContain('S.Y. 2026 – 2027')
     expect(registerSource).toContain('label="Confirm Password"')
     expect(registerSource).not.toContain('label="School type"')
     expect(registerSource).not.toContain('label="Academic calendar"')
     expect(registerSource).not.toContain('label="Confirm password"')
   })
 
-  it('solo teachers do not have the fixed school year unlike the institution', () => {
-    expect(registerSource).toMatch(/kind === 'institution'\s*\?[\s\S]*?label="School Year"[\s\S]*?S\.Y\. 2026 – 2027[\s\S]*?:[\s\S]*?label="Academic Calendar"/)
+  it('solo teachers have no school year to choose, unlike the institution', () => {
+    expect(registerSource).toMatch(/kind === 'institution'\s*\?[\s\S]*?label="School Year"[\s\S]*?id="reg-school-year-to"[\s\S]*?:[\s\S]*?label="Academic Calendar"/)
   })
 
   it('the institution seat field: Students Per Teacher, not "Students per teacher"', () => {
@@ -906,22 +906,39 @@ describe('Back is one shared top-left "‹ Back" link, not a button beside Next'
   })
 })
 
-describe('Institution seats: School Year, Teachers and Students Per Teacher sit side by side', () => {
-  it('has a digits-only School Year input in the same row, not saved with the request', () => {
-    expect(registerSource).toContain('id="reg-school-year"')
-    expect(registerSource).toMatch(/schoolYear: formatSchoolYear\(e\.target\.value\)/)
-    // front-end input only: it is not part of the subscription_requests write
-    const write = registerSource.slice(registerSource.indexOf("collection(db, 'subscription_requests')"))
-    expect(write.slice(0, write.indexOf('})'))).not.toMatch(/schoolYear|school_year/)
+describe('Institution school year (2026-12-05): chosen once, on step 3, and saved with the request', () => {
+  const step5 = registerSource.slice(registerSource.indexOf("step === 5 && kind === 'institution'"))
+
+  it('step 3 offers two linked dropdowns, not a fixed or greyed-out box', () => {
+    expect(registerSource).toContain('id="reg-school-year-from"')
+    expect(registerSource).toContain('id="reg-school-year-to"')
+    expect(registerSource).toContain('onChange={(e) => pickYear({ from: e.target.value })}')
+    expect(registerSource).toContain('onChange={(e) => pickYear({ to: e.target.value })}')
+    expect(registerSource).toContain('fromYearOptions(yearWindow)')
+    expect(registerSource).toContain('toYearOptions(yearWindow)')
+    expect(registerSource).not.toMatch(/readOnly[\s\S]{0,200}reg-school-year/)
   })
 
-  it('wraps all three inputs in one three-column grid', () => {
-    const at = registerSource.indexOf('id="reg-teacher-seats"')
-    const grid = registerSource.lastIndexOf('grid-cols-3', at)
-    const second = registerSource.indexOf('id="reg-students-per-teacher"')
-    expect(grid).toBeGreaterThan(registerSource.indexOf("step === 5 && kind === 'institution'"))
-    expect(second).toBeGreaterThan(at)
-    expect(registerSource.indexOf('</div>', at)).toBeGreaterThan(second)
+  it('starts at the school year in progress, so past years are never offered', () => {
+    expect(registerSource).toContain('useState(() => currentSchoolYearStart())')
+  })
+
+  it('Next refuses until a year is chosen, for institutions only', () => {
+    expect(registerSource).toContain("(kind === 'institution' ? schoolYearError(form.schoolYear) : '')")
+  })
+
+  it('step 5 no longer asks for it again, and keeps just Teachers and Students Per Teacher', () => {
+    expect(step5).not.toContain('reg-school-year')
+    expect(step5).not.toContain('formatSchoolYear')
+    expect(registerSource).not.toContain('formatSchoolYear')
+    const at = step5.indexOf('id="reg-teacher-seats"')
+    expect(step5.lastIndexOf('sm:grid-cols-2', at)).toBeGreaterThan(-1)
+    expect(step5.indexOf('id="reg-students-per-teacher"')).toBeGreaterThan(at)
+  })
+
+  it('is saved with the subscription request as school_year, "2026-2027"', () => {
+    const write = registerSource.slice(registerSource.indexOf("collection(db, 'subscription_requests')"))
+    expect(write.slice(0, write.indexOf("status: 'pending'"))).toContain('school_year: schoolYearValue(chosenYear.from),')
   })
 })
 
