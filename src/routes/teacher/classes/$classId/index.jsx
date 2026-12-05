@@ -7,11 +7,11 @@ import { api } from '@/lib/api'
 import { setAccountDisabled } from '@/lib/admin'
 import { downloadCsv, stampedName } from '@/lib/csv'
 import { downloadXlsx, readXlsxRows } from '@/lib/xlsx'
-import { ROSTER_TEMPLATE_COLUMNS, assertRosterFile, entryLabel, findAccountByIds, parseRosterRows } from '@/lib/rosterUpload'
+import { ROSTER_TEMPLATE_COLUMNS, entryLabel, findAccountByIds, parseRosterRows, rosterFileKind } from '@/lib/rosterUpload'
 import { listMyGuardians, revokeGuardianLink } from '@/lib/guardianCodes'
 import { emailError, nameError, yearLevelError, birthdateError, lrnError, BIRTHDATE_HINT, GRADE_LEVELS, YEAR_LEVELS } from '@/lib/validation'
 import { classEducationLevel } from '@/lib/classForm'
-import { ENROLLMENT_STATUS_LABELS, REMARKS_OPTIONS, STATUS_LABELS, ageFromBirthdate, fetchUsersByIds, findStudentByEmail, findStudentsByNumber, isDroppedFromClass, teacherAccountMessage, addToRoster, middleNamesToWrite } from '@/lib/roster'
+import { ENROLLMENT_STATUS_LABELS, REMARKS_OPTIONS, STATUS_LABELS, ageFromBirthdate, fetchUsersByIds, findStudentByEmail, findStudentsByNumber, isDroppedFromClass, teacherAccountMessage, parseCsv, addToRoster, middleNamesToWrite } from '@/lib/roster'
 import { useAuth } from '@/context/useAuth'
 import { accountKind } from '@/lib/subscription'
 import { issuedLoginId, isIssuedLoginId } from '@/lib/logins'
@@ -1286,7 +1286,7 @@ export const ROSTER_TEMPLATE_ROWS = [
   ['123456789012'],
 ]
 
-/** Bulk-enroll from an Excel file (Class detail lane). Matches existing users; never
+/** Bulk-enroll from an Excel or CSV file (Class detail lane). Matches existing users; never
     creates accounts — under the issued-login scheme the admin makes accounts,
     and a typo'd ID must surface as "no account", not become a duplicate
     student nobody can sign in as. Preview first, with unmatched rows named. */
@@ -1344,9 +1344,9 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
     setPreview(null)
     setMatchProgress({ done: 0, total: 0 })
     try {
-      // Excel only, like the template and the admin's Student Number/LRN list.
-      assertRosterFile(file.name)
-      const { entries } = parseRosterRows(await readXlsxRows(file))
+      // Excel (the template) or CSV; either is read into the same rows.
+      const rows = rosterFileKind(file.name) === 'csv' ? parseCsv(await file.text()) : await readXlsxRows(file)
+      const { entries } = parseRosterRows(rows)
 
       const matched = []
       const already = []
@@ -1509,7 +1509,7 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
           </div>
 
           <div className="space-y-1.5">
-            <p className="text-sm font-medium text-slate-700">Prepare an Excel file with one column:</p>
+            <p className="text-sm font-medium text-slate-700">Prepare an Excel or CSV file with one column:</p>
             <div className="rounded-lg border border-slate-200 overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead>
@@ -1534,7 +1534,7 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
                   teacher's copy never mentions one. */}
               {schoolIssued && ' Your school admin can download the list of your students’ numbers for you from the Users page.'}
               {' '}Names are not read; the preview shows each student's name from their own account, so check it
-              before you add. Older Excel files with separate{' '}
+              before you add. Older files with separate{' '}
               <code className="bg-slate-100 px-1 rounded text-[11px]">student_number</code> and{' '}
               <code className="bg-slate-100 px-1 rounded text-[11px]">lrn</code> columns still work.
             </p>
@@ -1591,7 +1591,7 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
           <input
             ref={fileRef}
             type="file"
-            accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.csv,text/csv"
             onChange={(e) => e.target.files?.[0] && handleFile(e.target.files[0])}
             className="block w-full text-sm text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-800 file:text-white file:px-4 file:py-2 file:font-medium hover:file:opacity-90 cursor-pointer"
           />

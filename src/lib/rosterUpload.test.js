@@ -1,8 +1,9 @@
 import ExcelJS from 'exceljs'
 import { describe, expect, it, vi } from 'vitest'
 import { downloadXlsx, readXlsxRows } from './xlsx'
+import { parseCsv } from './roster'
 import {
-  assertRosterFile, ROSTER_ID_COLUMN, ROSTER_TEMPLATE_COLUMNS, entryLabel, findAccountByIds, normalizeHeader, parseRosterRows,
+  rosterFileKind, ROSTER_ID_COLUMN, ROSTER_TEMPLATE_COLUMNS, entryLabel, findAccountByIds, normalizeHeader, parseRosterRows,
 } from './rosterUpload'
 
 const saved = vi.hoisted(() => ({ blob: null, name: '' }))
@@ -177,19 +178,41 @@ describe('the Excel template and reading it back', () => {
   })
 })
 
-describe('assertRosterFile: the teacher uploads Excel, not CSV', () => {
-  it('accepts .xlsx in any case', () => {
-    expect(() => assertRosterFile('roster.xlsx')).not.toThrow()
-    expect(() => assertRosterFile('ROSTER.XLSX')).not.toThrow()
-  })
-
-  it('says what to do about a CSV instead of just refusing it', () => {
-    expect(() => assertRosterFile('roster.csv')).toThrow(/CSV file.*Excel \(\.xlsx\)/)
+describe('rosterFileKind: the teacher uploads Excel or CSV', () => {
+  it('reads .xlsx and .csv in any case', () => {
+    expect(rosterFileKind('roster.xlsx')).toBe('xlsx')
+    expect(rosterFileKind('ROSTER.XLSX')).toBe('xlsx')
+    expect(rosterFileKind('roster.csv')).toBe('csv')
+    expect(rosterFileKind('Roster.CSV')).toBe('csv')
   })
 
   it('refuses anything else', () => {
     for (const name of ['roster.xls', 'roster.txt', 'roster', '', null]) {
-      expect(() => assertRosterFile(name)).toThrow('Upload an Excel (.xlsx) file.')
+      expect(() => rosterFileKind(name)).toThrow('Upload an Excel (.xlsx) or CSV (.csv) file.')
     }
+  })
+})
+
+describe('a CSV roster reads like the Excel one', () => {
+  it('an ID-only CSV saved by Excel (BOM, CRLF) gives the same IDs', () => {
+    const text = '﻿STUDENT_NUMBER/LRN\r\n120412260027\r\n2024-00187\r\n'
+    const { entries } = parseRosterRows(parseCsv(text))
+    expect(entries.map((e) => e.ids)).toEqual([['120412260027'], ['2024-00187']])
+  })
+
+  it('an older two-column CSV still matches on both IDs', () => {
+    const { entries } = parseRosterRows(parseCsv('student_number,first_name,last_name,lrn\n2024-00187,Juan,Dela Cruz,123456789012\n'))
+    expect(entries[0].ids).toEqual(['2024-00187', '123456789012'])
+    expect(entries[0].last_name).toBe('Dela Cruz')
+  })
+
+  it('a CSV LRN that Excel turned into 1.2E+11 is flagged, not matched', () => {
+    const { entries } = parseRosterRows(parseCsv('student_number/lrn\n1.20412E+11\n'))
+    expect(entries[0].ids).toEqual([])
+    expect(entries[0].garbled).toEqual(['1.20412E+11'])
+  })
+
+  it('a CSV with no ID column is refused with the same message', () => {
+    expect(() => parseRosterRows(parseCsv('first_name,last_name\nJuan,Dela Cruz\n'))).toThrow(/STUDENT_NUMBER\/LRN/)
   })
 })

@@ -116,16 +116,14 @@ export async function findAccountByIds(ids, lookup, pick) {
 }
 
 /**
- * The teacher's roster upload is an Excel file (2026-12-05, owner: consistent
- * with the admin, who downloads Excel and gives the teacher the Student
- * Number/LRN list). Throws the message for the teacher on anything else, and
- * says what to do about a CSV rather than just refusing it.
+ * Which reader the teacher's roster file needs: 'xlsx' (the template, and the
+ * admin's Student Number/LRN list) or 'csv' (kept for files teachers already
+ * have). Both go through parseRosterRows. Throws the message for the teacher
+ * on anything else.
  */
-export function assertRosterFile(fileName) {
+export function rosterFileKind(fileName) {
   const name = String(fileName ?? '').toLowerCase()
-  if (name.endsWith('.xlsx')) return
-  if (name.endsWith('.csv')) {
-    throw new Error('That is a CSV file. Upload an Excel (.xlsx) file instead — the template above is one.')
-  }
-  throw new Error('Upload an Excel (.xlsx) file.')
+  if (name.endsWith('.xlsx')) return 'xlsx'
+  if (name.endsWith('.csv')) return 'csv'
+  throw new Error('Upload an Excel (.xlsx) or CSV (.csv) file.')
 }

@@ -8,7 +8,7 @@
  * 3. Column instructions formatted as a Column / Required / Notes table.
  * 4. Example table captioned "Example" and paired with a "Download Excel template"
  *    action (was "Download CSV template" until 2026-12-05, when the upload
- *    became one Student Number/LRN column and took .xlsx).
+ *    became one Student Number/LRN column and took .xlsx; CSV is still accepted).
  * 5. The template is the same column as the example table.
  * 6. Preview includes counts for matched, not found, AND duplicates
  *    (distinguishing already-enrolled vs duplicate-in-file).
@@ -121,16 +121,14 @@ describe('T-161 — Bulk Upload Roster modal', () => {
     expect(html).not.toContain('Download CSV template')
   })
 
-  it('takes an Excel file only, not CSV, to match the admin and the template', () => {
+  it('takes an Excel file or a CSV file', () => {
     const html = renderToStaticMarkup(
       <MemoryRouter>
         <CsvUploadModal classId="MATH101" classTitle="MATH101" enrolledIds={[]} maxStudents={0} onClose={() => {}} onDone={() => {}} />
       </MemoryRouter>,
     )
-    expect(html).toMatch(/accept="\.xlsx,application\/vnd/)
-    expect(html).not.toMatch(/accept="[^"]*csv/)
-    expect(html).toContain('Prepare an Excel file with one column')
-    expect(html).not.toContain('Excel or CSV')
+    expect(html).toMatch(/accept="\.xlsx,application\/vnd[^"]*,\.csv,text\/csv"/)
+    expect(html).toContain('Prepare an Excel or CSV file with one column')
   })
 
   it('tells a school-issued teacher their admin can download the list; a solo teacher is never told of an admin', () => {

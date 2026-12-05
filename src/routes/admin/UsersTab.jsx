@@ -7,7 +7,7 @@ import {
   adminSchoolKey, fetchSchoolSettings, saveSchoolSettings,
 } from '@/lib/admin'
 import { issuedLoginId } from '@/lib/logins'
-import { stampedName } from '@/lib/csv'
+import { downloadCsv, stampedName } from '@/lib/csv'
 import { downloadXlsx } from '@/lib/xlsx'
 import { toast } from '@/components/ui/toast'
 import {
@@ -997,6 +997,8 @@ export default function UsersTab() {
       exporting.current = false
     }
   }
+  // CSV stays beside Excel: same columns, for anything that reads CSV.
+  const exportCsv = () => downloadCsv(stampedName('users'), [USER_EXPORT_COLUMNS, ...userExportRows(shown)])
   const exportExcel = () => download(() => downloadXlsx(
     stampedName('users', 'xlsx'), USER_EXPORT_COLUMNS, userExportRows(shown),
     { sheetName: 'Users', textColumns: USER_EXPORT_TEXT_COLUMNS },
@@ -1025,6 +1027,11 @@ export default function UsersTab() {
                 {/* A disabled button with no reason reads as a broken one -- which is
                     what a tester reported. Say which it is, the way the row's own
                     Deactivate button does. */}
+                <button style={btnGhost} onClick={exportCsv} disabled={!shown.length}
+                        title={shown.length ? `Download these ${shown.length} users as a CSV file`
+                                            : 'Nothing to export — no users match this filter'}>
+                  Export CSV
+                </button>
                 <button style={btnGhost} onClick={exportExcel} disabled={!shown.length}
                         title={shown.length ? `Download these ${shown.length} users as an Excel file`
                                             : 'Nothing to export — no users match this filter'}>

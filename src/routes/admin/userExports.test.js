@@ -1,6 +1,6 @@
 import ExcelJS from 'exceljs'
 import { describe, expect, it, vi } from 'vitest'
-import { stampedName } from '@/lib/csv'
+import { stampedName, toCsv } from '@/lib/csv'
 import { downloadXlsx, readXlsxRows } from '@/lib/xlsx'
 import { ROSTER_TEMPLATE_COLUMNS, parseRosterRows } from '@/lib/rosterUpload'
 import {
@@ -107,5 +107,18 @@ describe('what the admin downloads is what the teacher uploads', () => {
     expect(typeof ws.getRow(2).getCell(1).value).toBe('string')
     expect(ws.getRow(2).getCell(4).value).toBe('000123') // leading zeros kept
     expect(ws.getRow(2).getCell(5).value).toBe('120412260027')
+  })
+})
+
+describe('the Users CSV export, kept beside Excel', () => {
+  it('writes the same header and row values as the CSV export had before Excel was added', () => {
+    const users = [{ last_name: 'Cruz', first_name: 'Ana', login_id: 'ucb-000123', student_number: '000123', lrn: '120412260027', role: 'student' }]
+    // The rows UsersTab's exportCsv hands to downloadCsv.
+    const text = toCsv([USER_EXPORT_COLUMNS, ...userExportRows(users)])
+    expect(text.split('\n')).toEqual([
+      'Last name,First name,Login,ID number,LRN,Role,Status',
+      'Cruz,Ana,ucb-000123,000123,120412260027,student,active',
+    ])
+    expect(stampedName('users')).toMatch(/^activklass-users-\d{4}-\d{2}-\d{2}\.csv$/)
   })
 })
