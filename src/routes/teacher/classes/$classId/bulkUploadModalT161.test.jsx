@@ -6,8 +6,10 @@
  * 2. Account notice placed at the top (above instructions) with visible treatment,
  *    keeping both school-issued and solo teacher branches.
  * 3. Column instructions formatted as a Column / Required / Notes table.
- * 4. Example table captioned "Example" and paired with a "Download CSV template" action.
- * 5. Download CSV template generates from the same source as the example table.
+ * 4. Example table captioned "Example" and paired with a "Download Excel template"
+ *    action (was "Download CSV template" until 2026-12-05, when the upload
+ *    became one Student Number/LRN column and took .xlsx).
+ * 5. The template is the same column as the example table.
  * 6. Preview includes counts for matched, not found, AND duplicates
  *    (distinguishing already-enrolled vs duplicate-in-file).
  * 7. Header includes a reachable close button (X).
@@ -97,24 +99,57 @@ describe('T-161 — Bulk Upload Roster modal', () => {
     expect(html).toContain('>Column</th>')
     expect(html).toContain('>Required</th>')
     expect(html).toContain('>Notes</th>')
-    expect(html).toContain('student_number')
-    expect(html).toContain('middle_name')
+    // 2026-12-05: one column is all a file needs -- the ID. The old six rows
+    // (student_number, lrn, names, middle_name, email) are gone from the table;
+    // older files with those columns still upload, and a note says so.
+    expect(html).toContain('student_number/lrn')
+    expect(html.match(/<tr>/g)?.length).toBeLessThan(5) // header + the one column + example rows
+    expect(html).not.toContain('>middle_name<')
+    expect(html).not.toContain('>first_name<')
+    expect(html).toContain('Names are not read')
+    expect(html).toContain('still work')
   })
 
-  it('provides the example table captioned "Example" and Download CSV template action', () => {
+  it('provides the example table captioned "Example" and a Download Excel template action', () => {
     const html = renderToStaticMarkup(
       <MemoryRouter>
         <CsvUploadModal classId="MATH101" classTitle="MATH101" enrolledIds={[]} maxStudents={0} onClose={() => {}} onDone={() => {}} />
       </MemoryRouter>,
     )
     expect(html).toContain('Example')
-    expect(html).toContain('Download CSV template')
+    expect(html).toContain('Download Excel template')
+    expect(html).not.toContain('Download CSV template')
   })
 
-  it('exports ROSTER_TEMPLATE_ROWS matching the example table and template generator', () => {
+  it('takes an Excel file only, not CSV, to match the admin and the template', () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <CsvUploadModal classId="MATH101" classTitle="MATH101" enrolledIds={[]} maxStudents={0} onClose={() => {}} onDone={() => {}} />
+      </MemoryRouter>,
+    )
+    expect(html).toMatch(/accept="\.xlsx,application\/vnd/)
+    expect(html).not.toMatch(/accept="[^"]*csv/)
+    expect(html).toContain('Prepare an Excel file with one column')
+    expect(html).not.toContain('Excel or CSV')
+  })
+
+  it('tells a school-issued teacher their admin can download the list; a solo teacher is never told of an admin', () => {
+    const render = () => renderToStaticMarkup(
+      <MemoryRouter>
+        <CsvUploadModal classId="MATH101" classTitle="MATH101" enrolledIds={[]} maxStudents={0} onClose={() => {}} onDone={() => {}} />
+      </MemoryRouter>,
+    )
+    profile = { id: 'T1', role: 'teacher', school_id: 'S1', subscription_status: 'active' }
+    expect(render()).toContain('Your school admin can download the list of your students')
+    profile = { id: 'T1', role: 'teacher', subscription_status: 'active' }
+    expect(render()).not.toMatch(/school admin/i)
+  })
+
+  it('exports ROSTER_TEMPLATE_ROWS: the one ID column and two example IDs', () => {
     expect(ROSTER_TEMPLATE_ROWS).toBeDefined()
-    expect(ROSTER_TEMPLATE_ROWS[0]).toEqual(['student_number', 'first_name', 'middle_name', 'last_name', 'lrn'])
+    expect(ROSTER_TEMPLATE_ROWS[0]).toEqual(['student_number/lrn'])
     expect(ROSTER_TEMPLATE_ROWS.length).toBeGreaterThanOrEqual(3)
+    expect(ROSTER_TEMPLATE_ROWS.slice(1).every((row) => row.length === 1)).toBe(true)
   })
 
   it('renders duplicate count breakdown when preview contains duplicates', () => {
