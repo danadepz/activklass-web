@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { collection, deleteDoc, doc, getDocs, query, where, writeBatch, serverTimestamp, setDoc } from 'firebase/firestore'
@@ -9,11 +9,22 @@ import { Plus, Trash, Edit, Sparkles } from '@/components/icons'
 import { ink, heading } from '@/theme'
 import { useTeacherClasses } from '@/hooks/useTeacherClasses'
 import { classEducationLevel } from '@/lib/classForm'
-import { yearLevelError } from '@/lib/validation'
 import { useSyllabi } from '@/hooks/useSyllabi'
+import { normalizeScope, resolveSyllabusScope } from '@/lib/syllabusScope'
 import GenerateModuleModal from './GenerateModuleModal'
+import SyllabusScopeFields from './SyllabusScopeFields'
+import SyllabusValidationPanel from './SyllabusValidationPanel'
 import GenerationProgress from '@/components/ui/GenerationProgress'
 import { uploadAttachment, isSafeLink } from '@/lib/attachments'
+import { extractSyllabusFile, validateSyllabusFile } from '@/lib/syllabusExtraction'
+import {
+  IMPORT_STATUS_TEXT,
+  confirmImportBeforeSave,
+  effectiveImportStatus,
+  importReview,
+  needsImportAcknowledgement,
+  placeholderWhere,
+} from '@/lib/syllabusImportReview'
 import AttachmentField from '@/components/AttachmentField'
 import { confirmDialog } from '@/components/ui/dialogs'
 import { toast } from '@/components/ui/toast'
@@ -26,6 +37,17 @@ const newKey = () => `k${++keyCounter}`
 const newId = () =>
   globalThis.crypto?.randomUUID?.() ?? `id-${Date.now()}-${Math.random().toString(36).slice(2)}`
 
+/**
+ * The `source` a save writes. An uploaded draft, and any reopened syllabus that
+ * was uploaded, stays 'uploaded'; AI keeps 'ai_generated'; everything else is
+ * 'manual'. Without this a re-save silently relabelled uploads as typed.
+ */
+export function syllabusSaveSource({ isAiDraft = false, isUploadedDraft = false, treeSource } = {}) {
+  if (isAiDraft || treeSource === 'ai_generated') return 'ai_generated'
+  if (isUploadedDraft || treeSource === 'uploaded') return 'uploaded'
+  return 'manual'
+}
+
 export function toDraftState(tree, source) {
   return {
     title: tree.title ?? '',
@@ -35,6 +57,10 @@ export function toDraftState(tree, source) {
     // with every class unticked and save writes that emptiness back as fact
     // (T-39). A generated tree has none; the draft path sets it explicitly.
     class_ids: tree.class_ids ?? [],
+    // Optional and additive. Documents saved before D-03 have no scope and
+    // open with an empty object; nothing here is inferred from the title,
+    // class, subject code, grade or institution.
+    scope: normalizeScope(tree.scope),
     modules: (tree.modules ?? []).map((m) => ({
       _key: newKey(),
       id: m.id ?? null,
@@ -73,7 +99,7 @@ export function toDraftState(tree, source) {
  */
 export const UNSAVED_DRAFT_LEAVE_PROMPT = {
   title: "This draft isn't saved yet",
-  message: 'Leaving now discards the whole AI-generated draft — nothing has been written yet. Save it first, or discard it and leave.',
+  message: 'Leaving now discards the whole unsaved draft — nothing has been written yet. Save it first, or discard it and leave.',
   confirmLabel: 'Discard and Leave',
   cancelLabel: 'Keep Editing',
   tone: 'danger',
@@ -428,6 +454,7 @@ const CURRICULA = [
   { value: 'ched_ge', label: 'CHED General Education', hint: 'Topics follow the CHED General Education outcomes.' },
   { value: 'ched_professional', label: 'CHED Professional / Program', hint: 'Topics follow the CHED program standards for this course.' },
   { value: 'general', label: 'No official standard', hint: 'No curriculum alignment — competency codes are left blank.' },
+  { value: 'custom', label: 'Other / institution-specific framework', hint: 'Use the exact framework identifier you supply. No official alignment is assumed.' },
 ]
 const QUARTERS = [
   { value: '', label: 'Whole school year' },
@@ -443,22 +470,6 @@ function gradeNumber(gradeLevel) {
   return m ? Number(m[1]) : null
 }
 
-/**
- * The best default for the curriculum select. A class says what it is; a typed
- * level says "Grade N" or "Nth Year"; a code starting with GE is CHED GE. Only a
- * default -- the select is the decision, and it stays visible.
- */
-function suggestCurriculum({ clazz, gradeLevel, subjectCode }) {
-  const isGE = /^GE[-_\s]/i.test(subjectCode ?? '')
-  if (clazz) {
-    if (classEducationLevel(clazz) === 'College') return isGE ? 'ched_ge' : 'ched_professional'
-    return 'deped_k12'
-  }
-  if (gradeNumber(gradeLevel) != null) return 'deped_k12'
-  if (gradeLevel && !yearLevelError(gradeLevel, { level: 'college' })) return isGE ? 'ched_ge' : 'ched_professional'
-  return isGE ? 'ched_ge' : ''
-}
-
 export function GenerateModal({ classes = [], onClose, onDraft }) {
   const { overlayProps, panelProps } = useDialogBehavior(onClose, { label: 'Generate a syllabus with AI', closeOnBackdrop: false })
   const [classId, setClassId] = useState('')
@@ -466,16 +477,30 @@ export function GenerateModal({ classes = [], onClose, onDraft }) {
   const [subjectDesc, setSubjectDesc] = useState('')
   const [gradeLevel, setGradeLevel] = useState('')
   const [curriculum, setCurriculum] = useState('')
+  const [customCurriculum, setCustomCurriculum] = useState('')
+  const [curriculumVersion, setCurriculumVersion] = useState('')
+  const [curriculumFamily, setCurriculumFamily] = useState('')
   const [quarter, setQuarter] = useState('')
   const [strand, setStrand] = useState('')
   const [program, setProgram] = useState('')
+  const [courseCode, setCourseCode] = useState('')
+  const [educationLevel, setEducationLevel] = useState('')
+  const [yearLevel, setYearLevel] = useState('')
+  const [trainingLevel, setTrainingLevel] = useState('')
+  const [qualificationLevel, setQualificationLevel] = useState('')
+  const [institutionId, setInstitutionId] = useState('')
+  const [country, setCountry] = useState('')
+  const [jurisdiction, setJurisdiction] = useState('')
   const [durationWeeks, setDurationWeeks] = useState(10)
   const [notes, setNotes] = useState('')
   const [error, setError] = useState(null)
   const [generating, setGenerating] = useState(false)
 
   const clazz = classes.find((c) => c.id === classId) ?? null
-  const isCollege = clazz ? classEducationLevel(clazz) === 'College' : curriculum.startsWith('ched')
+  const isCollege = clazz
+    ? classEducationLevel(clazz) === 'College'
+    : curriculum.startsWith('ched') || educationLevel.trim() === 'College'
+  const effectiveCurriculum = curriculum === 'custom' ? customCurriculum.trim() : curriculum
 
   // Picking a class fills five fields at once, so a wrong pick used to mean
   // emptying each by hand (or Cancel and reopen, which nobody guesses). Clear
@@ -483,16 +508,30 @@ export function GenerateModal({ classes = [], onClose, onDraft }) {
   // delete. Disabled while nothing has been entered so it never looks broken.
   const isBlank =
     !classId && !subjectCode && !subjectDesc && !gradeLevel && !curriculum &&
-    !quarter && !strand && !program && durationWeeks === 10 && !notes
+    !customCurriculum && !curriculumVersion && !curriculumFamily &&
+    !quarter && !strand && !program && !courseCode && !educationLevel &&
+    !yearLevel && !trainingLevel && !qualificationLevel && !institutionId &&
+    !country && !jurisdiction && durationWeeks === 10 && !notes
   function clearForm() {
     setClassId('')
     setSubjectCode('')
     setSubjectDesc('')
     setGradeLevel('')
     setCurriculum('')
+    setCustomCurriculum('')
+    setCurriculumVersion('')
+    setCurriculumFamily('')
     setQuarter('')
     setStrand('')
     setProgram('')
+    setCourseCode('')
+    setEducationLevel('')
+    setYearLevel('')
+    setTrainingLevel('')
+    setQualificationLevel('')
+    setInstitutionId('')
+    setCountry('')
+    setJurisdiction('')
     setDurationWeeks(10)
     setNotes('')
     setError(null)
@@ -514,16 +553,18 @@ export function GenerateModal({ classes = [], onClose, onDraft }) {
     setSubjectCode(c.subject_code ?? '')
     setSubjectDesc(c.subject ?? '')
     setGradeLevel(c.grade_level ?? '')
-    setCurriculum(suggestCurriculum({ clazz: c, gradeLevel: c.grade_level, subjectCode: c.subject_code }))
+    setEducationLevel(c.education_level ?? '')
+    // A class supplies subject/level data, but no framework is inferred from
+    // it. The teacher chooses a framework explicitly; empty remains neutral.
+    setCurriculum('')
+    setCustomCurriculum('')
     if (classEducationLevel(c) === 'College') setQuarter('')
   }
 
   function typeGradeLevel(value) {
     setGradeLevel(value)
-    // Re-suggest only when the level now clearly says what it is; a manual
-    // pick survives a half-typed "Gra".
-    const s = suggestCurriculum({ clazz: null, gradeLevel: value, subjectCode })
-    if (s) setCurriculum(s)
+    // Never select an official framework from a typed level. The teacher
+    // chooses one, or leaves it empty for framework-neutral generation.
   }
 
   /**
@@ -552,8 +593,11 @@ export function GenerateModal({ classes = [], onClose, onDraft }) {
       fail('Please provide a subject code or description')
       return
     }
-    if (!curriculum) {
-      fail('Choose which curriculum to align to')
+    // No curriculum is a valid choice: the backend generates framework-neutral
+    // content. Selecting the custom option requires an identifier, but an empty
+    // identifier still means "no framework", not DepEd/CHED.
+    if (curriculum === 'custom' && !customCurriculum.trim()) {
+      fail('Enter the framework identifier, or choose No official standard.')
       return
     }
     setGenerating(true)
@@ -565,15 +609,43 @@ export function GenerateModal({ classes = [], onClose, onDraft }) {
         gradeLevel,
         durationWeeks,
         notes,
-        curriculum,
+        curriculum: effectiveCurriculum || undefined,
+        curriculumVersion,
+        curriculumFamily,
         quarter: !isCollege && quarter ? Number(quarter) : undefined,
-        strand: isSeniorHigh ? strand : undefined,
-        program: isCollege ? program : undefined,
+        strand: strand || undefined,
+        program: program || undefined,
+        courseCode,
+        educationLevel: educationLevel || clazz?.education_level,
+        yearLevel,
+        trainingLevel,
+        qualificationLevel,
+        institutionId,
+        country,
+        jurisdiction,
       })
       // The picked class rides along so the editor opens with it already
       // ticked under Apply to Classes -- before this the teacher picked
       // Newton to fill the form, generated, and had to tick Newton again.
-      onDraft(draft, classId ? [classId] : [])
+      onDraft(draft, classId ? [classId] : [], {
+        curriculum: effectiveCurriculum || undefined,
+        curriculum_version: curriculumVersion.trim() || undefined,
+        curriculum_family: curriculumFamily.trim() || undefined,
+        subject: subjectDesc.trim(),
+        subject_code: subjectCode.trim(),
+        course_code: courseCode.trim() || undefined,
+        education_level: (educationLevel || clazz?.education_level || '').trim() || undefined,
+        grade_level: gradeLevel.trim(),
+        year_level: yearLevel.trim() || undefined,
+        training_level: trainingLevel.trim() || undefined,
+        qualification_level: qualificationLevel.trim() || undefined,
+        institution_id: institutionId.trim() || undefined,
+        country: country.trim() || undefined,
+        jurisdiction: jurisdiction.trim() || undefined,
+        strand: strand.trim() || undefined,
+        program: program.trim() || undefined,
+        quarter: !isCollege && quarter ? Number(quarter) : undefined,
+      })
     } catch (err) {
       fail(err.message)
       setGenerating(false)
@@ -585,7 +657,7 @@ export function GenerateModal({ classes = [], onClose, onDraft }) {
       <div {...panelProps} className="bg-white rounded-xl p-6 w-full max-w-5xl space-y-4 max-h-[90vh] overflow-y-auto shadow-2xl">
         <h3 className="text-lg font-semibold text-slate-800">Generate Syllabus with AI</h3>
         <p className="text-sm text-slate-500">
-          Pick a class or type the subject details. The draft follows the curriculum you choose below — check it before you save.
+          Pick a class or type the subject details. The draft follows the framework you choose below, or stays framework-neutral if you choose none - check it before you save.
         </p>
 
         {/* T-58: a first-time teacher filled the bare form, got a thin draft and
@@ -598,10 +670,11 @@ export function GenerateModal({ classes = [], onClose, onDraft }) {
         <details className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
           <summary className="cursor-pointer select-none font-medium text-slate-700">How to get a good draft</summary>
           <ol className="mt-1.5 list-decimal space-y-1 pl-4 leading-snug">
-            <li>Pick your class first — it fills the code, name, level and curriculum for you, and the draft opens already applied to it. Other classes can be ticked in the editor.</li>
+            <li>Pick your class first - it fills the code, name and level for you, and the draft opens already applied to it. Other classes can be ticked in the editor.</li>
             <li>
-              Check the curriculum. DepEd K-12 gives every topic a MELC code; "No official standard" leaves codes
-              blank. Then pick the quarter (K-12), strand (Grades 11–12) or program (college).
+              Check the curriculum. DepEd K-12 gives every topic a MELC code; "No official standard" (or no
+              selection) leaves codes blank. Then pick the quarter (K-12), strand (Grades 11-12) or program
+              (college). Use Additional context for TVET, institution-specific or international details.
             </li>
             <li>
               Duration sets how much the draft covers — it plans about one topic per week over that many weeks.
@@ -661,7 +734,7 @@ export function GenerateModal({ classes = [], onClose, onDraft }) {
               onChange={(e) => typeGradeLevel(e.target.value)}
               className={inputCls}
             />
-            <p className="mt-1 text-xs text-slate-500">Decides the suggested curriculum and which fields show below.</p>
+            <p className="mt-1 text-xs text-slate-500">Decides which level fields show below. It does not select a framework.</p>
           </div>
           <div>
             <label className="block text-sm font-medium text-slate-700">Duration (Weeks)</label>
@@ -685,8 +758,22 @@ export function GenerateModal({ classes = [], onClose, onDraft }) {
             ))}
           </select>
           <p className={`mt-1 text-xs ${curriculum === 'general' ? 'text-amber-700' : 'text-slate-500'}`}>
-            {curriculumHint ?? 'Pick a class or type a level and this fills in.'}
+            {curriculumHint ?? 'Choose a framework, or leave blank for no official standard.'}
           </p>
+          {curriculum === 'custom' && (
+            <div className="mt-2">
+              <label className="block text-sm font-medium text-slate-700">
+                Framework identifier
+              </label>
+              <input
+                type="text"
+                placeholder="e.g. TESDA Training Regulations, institution framework, IB, Cambridge"
+                value={customCurriculum}
+                onChange={(e) => setCustomCurriculum(e.target.value)}
+                className={inputCls}
+              />
+            </div>
+          )}
         </div>
 
         {!isCollege && (
@@ -729,6 +816,57 @@ export function GenerateModal({ classes = [], onClose, onDraft }) {
             />
           </div>
         )}
+
+        <details className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+          <summary className="cursor-pointer select-none text-sm font-medium text-slate-700">
+            Additional context (optional)
+          </summary>
+          <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-sm font-medium text-slate-700">Course Code</label>
+              <input type="text" value={courseCode} onChange={(e) => setCourseCode(e.target.value)} className={inputCls} placeholder="Optional" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700">Education Level</label>
+              <input type="text" value={educationLevel} onChange={(e) => setEducationLevel(e.target.value)} className={inputCls} placeholder="e.g. High School, College, TVET" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700">Year Level</label>
+              <input type="text" value={yearLevel} onChange={(e) => setYearLevel(e.target.value)} className={inputCls} placeholder="e.g. 2nd Year" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700">Training Level</label>
+              <input type="text" value={trainingLevel} onChange={(e) => setTrainingLevel(e.target.value)} className={inputCls} placeholder="e.g. TVET" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700">Qualification Level</label>
+              <input type="text" value={qualificationLevel} onChange={(e) => setQualificationLevel(e.target.value)} className={inputCls} placeholder="e.g. NC II" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700">Institution ID</label>
+              <input type="text" value={institutionId} onChange={(e) => setInstitutionId(e.target.value)} className={inputCls} placeholder="Optional stable identifier" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700">Curriculum Version</label>
+              <input type="text" value={curriculumVersion} onChange={(e) => setCurriculumVersion(e.target.value)} className={inputCls} placeholder="Optional version or edition" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700">Curriculum Family</label>
+              <input type="text" value={curriculumFamily} onChange={(e) => setCurriculumFamily(e.target.value)} className={inputCls} placeholder="Optional broad family" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700">Country</label>
+              <input type="text" value={country} onChange={(e) => setCountry(e.target.value)} className={inputCls} placeholder="Optional" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700">Jurisdiction</label>
+              <input type="text" value={jurisdiction} onChange={(e) => setJurisdiction(e.target.value)} className={inputCls} placeholder="Optional state, region or system" />
+            </div>
+          </div>
+          <p className="mt-2 text-xs text-slate-500">
+            Optional. Nothing here is inferred from the subject, code or grade.
+          </p>
+        </details>
 
         <div>
           <label className="block text-sm font-medium text-slate-700">Additional Instructions (Notes)</label>
@@ -795,6 +933,135 @@ async function quizzesLinkedTo(topicIds) {
   return snaps.flatMap((snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() })))
 }
 
+/** A short, human-readable source location for an extracted objective. */
+/**
+ * A long diagnostic list: the first `limit` entries, then every remaining one
+ * behind a "Show N more" disclosure, so nothing the extractor reported is lost.
+ */
+function ExpandableList({ items, limit, renderItem, className }) {
+  const shown = items.slice(0, limit)
+  const hidden = items.slice(limit)
+  return (
+    <>
+      <ul className={className}>{shown.map((item, i) => renderItem(item, i))}</ul>
+      {hidden.length > 0 && (
+        <details className="mt-0.5">
+          <summary className="cursor-pointer font-semibold">
+            Show {hidden.length} more ({items.length} in total)
+          </summary>
+          <ul className={className}>{hidden.map((item, i) => renderItem(item, i + limit))}</ul>
+        </details>
+      )}
+    </>
+  )
+}
+
+const UNREADABLE_PREVIEW = 5
+const SOURCE_LOCATIONS_PREVIEW = 8
+
+/** The S2 import report inside the Imported draft box. Read-only. */
+function ImportReviewDetails({ review, status }) {
+  const resolved = status === 'complete' && review.status !== 'complete'
+  const text = IMPORT_STATUS_TEXT[status] ?? IMPORT_STATUS_TEXT[review.status]
+  const tone = status === 'complete' ? 'text-emerald-800' : 'text-amber-800'
+  return (
+    <div className="mt-2 space-y-1.5 text-xs">
+      <p className={tone}>
+        <strong>Import status: {text.label}.</strong>{' '}
+        {resolved
+          ? 'The parts that were missing from the file have now been filled in.'
+          : text.summary}
+      </p>
+      {!resolved && review.required.length > 0 && (
+        <div>
+          <p className="font-semibold text-amber-900">Required — not found in the file</p>
+          <ul className="list-disc space-y-0.5 pl-4 text-amber-900">
+            {review.required.map((item, i) => (
+              <li key={`r${i}`}>{item.message}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {review.recommended.length > 0 && (
+        <div>
+          <p className="font-semibold text-sky-900">Recommended — you may want to add</p>
+          <ul className="list-disc space-y-0.5 pl-4 text-sky-800">
+            {review.recommended.map((item, i) => (
+              <li key={`c${i}`}>{item.message}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {review.unreadable.length > 0 && (
+        <div>
+          <p className="font-semibold text-amber-900">Text that could not be read</p>
+          <ExpandableList
+            items={review.unreadable}
+            limit={UNREADABLE_PREVIEW}
+            className="list-disc space-y-0.5 pl-4 text-amber-900"
+            renderItem={(item, i) => <li key={`u${i}`}>{item.message}</li>}
+          />
+          <p className="text-sky-800">Compare these places with the original file, or upload the DOCX version.</p>
+        </div>
+      )}
+      {!resolved && review.placeholders.length > 0 && (
+        <div>
+          <p className="font-semibold text-amber-900">Placeholder names to replace</p>
+          <ul className="list-disc space-y-0.5 pl-4 text-amber-900">
+            {review.placeholders.map((item, i) => (
+              <li key={`p${i}`}>
+                {placeholderWhere(item)}: "{item.value}" was added because the file had no heading here.
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {review.excluded.length > 0 && (
+        <div>
+          <p className="font-semibold text-sky-900">Sections left out of the modules</p>
+          <p className="text-sky-800">
+            These sections are not learning objectives, so their lines were not added to any module:
+          </p>
+          <ul className="list-disc space-y-0.5 pl-4 text-sky-800">
+            {review.excluded.map((item) => (
+              <li key={item.kind}>
+                {item.label} ({item.count} line{item.count === 1 ? '' : 's'})
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {review.metadata.length > 0 && (
+        <details>
+          <summary className="cursor-pointer font-semibold text-sky-800">
+            Details found in the file ({review.metadata.length}) — for your reference, not applied
+          </summary>
+          <ul className="mt-1 space-y-0.5 text-sky-800">
+            {review.metadata.map((item, i) => (
+              <li key={`m${i}`}>
+                {item.label ? `${item.label}: ` : ''}{item.value}
+                {item.locator ? ` (${sourceLocationText(item.locator)})` : ''}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1 text-sky-700">
+            These were not copied into the syllabus context fields. Enter them there yourself if they apply.
+          </p>
+        </details>
+      )}
+    </div>
+  )
+}
+
+function sourceLocationText(locator) {
+  if (!locator || typeof locator !== 'object') return 'source location unavailable'
+  const parts = []
+  if (locator.page != null) parts.push(`page ${locator.page}`)
+  if (locator.paragraph != null) parts.push(`paragraph ${locator.paragraph}`)
+  if (locator.line != null) parts.push(`line ${locator.line}`)
+  return parts.join(', ') || 'source location unavailable'
+}
+
 /** What a warning says about n linked quizzes. Grades are untouched, and it says so. */
 function linkedQuizNote(n) {
   if (!n) return ''
@@ -803,12 +1070,57 @@ function linkedQuizNote(n) {
   return `${n} quiz${n === 1 ? ' is' : 'zes are'} linked to it. ${they} every question and every score already in the class record — ${it} just won't show under a topic on Scaffold Topics any more.`
 }
 
-export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, classes, onSaved, onCancel }) {
+export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, classes, onSaved, onCancel, validationScope, autoCheck = false, isUploadedDraft = false, extraction = null }) {
   const [tree, setTree] = useState(initial)
   const [genModule, setGenModule] = useState(false)
   const [error, setError] = useState(null)
   const [saving, setSaving] = useState(false)
   const [assignedClassIds, setAssignedClassIds] = useState(initial.class_ids ?? [])
+  // ASIS S3: local to this editor instance only, never saved. Once the teacher
+  // accepts an incomplete or partly readable import, later saves do not ask.
+  const [importAcknowledged, setImportAcknowledged] = useState(false)
+  // `scope` is the explicit, teacher-owned context saved on this syllabus.
+  // `resolvedScope` is only the request-time view: explicit values first,
+  // then an unambiguous class fallback. Class-derived values are never written
+  // back into `scope` by save().
+  const [scope, setScope] = useState(() => {
+    const fromInitial = normalizeScope(initial.scope)
+    return Object.keys(fromInitial).length ? fromInitial : normalizeScope(validationScope)
+  })
+
+  const review = useMemo(() => (isUploadedDraft ? importReview(extraction) : null), [isUploadedDraft, extraction])
+  const liveImportStatus = review ? effectiveImportStatus(extraction, tree) : null
+
+  const resolvedScope = useMemo(
+    () => resolveSyllabusScope(scope, classes ?? [], assignedClassIds),
+    [scope, classes, assignedClassIds],
+  )
+
+  // Context for Generate Module. It is deliberately derived from real scope
+  // only: no framework is guessed from the subject code or grade here. If the
+  // syllabus has no explicit curriculum, the backend receives none and uses
+  // framework-neutral generation.
+  const moduleSubject = useMemo(() => ({
+    code: resolvedScope.subject_code || '',
+    description: resolvedScope.subject || tree.title || '',
+    gradeLevel: resolvedScope.grade_level || resolvedScope.year_level || '',
+    curriculum: resolvedScope.curriculum || '',
+    curriculumVersion: resolvedScope.curriculum_version || '',
+    curriculumFamily: resolvedScope.curriculum_family || '',
+    strand: resolvedScope.strand || '',
+    program: resolvedScope.program || '',
+    courseCode: resolvedScope.course_code || '',
+    educationLevel:
+      resolvedScope.education_level ||
+      resolvedScope.training_level ||
+      resolvedScope.qualification_level ||
+      '',
+    trainingLevel: resolvedScope.training_level || '',
+    qualificationLevel: resolvedScope.qualification_level || '',
+    institutionId: resolvedScope.institution_id || '',
+    country: resolvedScope.country || '',
+    jurisdiction: resolvedScope.jurisdiction || '',
+  }), [resolvedScope, tree.title])
 
   const setModules = (modules) => setTree((t) => ({ ...t, modules }))
   const updateModule = (mIdx, patch) =>
@@ -830,6 +1142,11 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
     if (!tree.title.trim()) {
       setError('Syllabus title is required')
       return
+    }
+    if (needsImportAcknowledgement({ isUploadedDraft, extraction, tree, acknowledged: importAcknowledged })) {
+      const status = effectiveImportStatus(extraction, tree)
+      if (!(await confirmImportBeforeSave({ status, confirm: confirmDialog }))) return
+      setImportAcknowledged(true)
     }
     setSaving(true)
     setError(null)
@@ -860,20 +1177,28 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
         })),
       }))
 
+      // Persist only teacher-owned/explicit scope. Do not write
+      // `resolvedScope`: a class-derived value must never become a saved
+      // syllabus claim just because the syllabus happens to be assigned.
       const payload = {
         title: tree.title,
         description: tree.description,
-        source: isAiDraft ? 'ai_generated' : tree.source || 'manual',
+        source: syllabusSaveSource({ isAiDraft, isUploadedDraft, treeSource: tree.source }),
         modules,
         class_ids: assignedClassIds,
+        scope: normalizeScope(scope),
       }
 
+      // merge:true protects fields this client does not know about and makes
+      // the scope write additive with the existing document. It does not
+      // protect against an already-open older client that calls setDoc()
+      // without merge; that documented limitation is accepted in D-03.
       await setDoc(doc(db, 'syllabi', syllabusId), {
         ...payload,
         id: syllabusId,
         teacher_id: initial.teacher_id,
         updated_at: serverTimestamp(),
-      })
+      }, { merge: true })
 
       // Update Firestore class documents to set or clear syllabus_id
       const batch = writeBatch(db)
@@ -923,7 +1248,7 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
       {genModule && (
         <GenerateModuleModal
           tree={tree}
-          subject={{ description: tree.title, code: '' }}
+          subject={moduleSubject}
           onAppend={appendGeneratedModule}
           onClose={() => setGenModule(false)}
         />
@@ -947,6 +1272,44 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
               >
                 {saving ? 'Saving...' : 'Save Syllabus'}
               </button>
+            </div>
+          )}
+          {isUploadedDraft && (
+            <div data-import-status={liveImportStatus ?? undefined} className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900">
+              <strong>Imported draft</strong> — this syllabus was extracted from{' '}
+              {extraction?.source?.filename || 'your file'} and is not saved yet. Check the
+              module and objective boundaries against the original before saving.
+              {extraction?.source?.pages != null && (
+                <span> Source: {extraction.source.pages} page{extraction.source.pages === 1 ? '' : 's'}.</span>
+              )}
+              {(review ? review.warnings : extraction?.warnings ?? []).length > 0 && (
+                <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-xs text-sky-800">
+                  {(review ? review.warnings : extraction.warnings).map((warning) => (
+                    <li key={warning}>{warning}</li>
+                  ))}
+                </ul>
+              )}
+              {review && <ImportReviewDetails review={review} status={liveImportStatus} />}
+              {extraction?.source_locations?.length > 0 && (
+                <details className="mt-1.5">
+                  <summary className="cursor-pointer text-xs font-semibold text-sky-800">
+                    Source locations for {extraction.source_locations.length} extracted objectives
+                  </summary>
+                  <div className="mt-1 text-xs text-sky-800">
+                    <ExpandableList
+                      items={extraction.source_locations}
+                      limit={SOURCE_LOCATIONS_PREVIEW}
+                      className="space-y-0.5"
+                      renderItem={(item, index) => (
+                        <li key={`${item.module_index}:${item.topic_index}:${item.objective_index}:${index}`}>
+                          Module {(item.module_index ?? 0) + 1}, sub-module {(item.topic_index ?? 0) + 1},
+                          objective {(item.objective_index ?? 0) + 1}: {sourceLocationText(item.locator)}
+                        </li>
+                      )}
+                    />
+                  </div>
+                </details>
+              )}
             </div>
           )}
           {error && (
@@ -973,6 +1336,10 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
             />
           </label>
         </div>
+
+        <SyllabusScopeFields scope={scope} onChange={setScope} />
+
+        <SyllabusValidationPanel tree={tree} scope={resolvedScope} autoCheck={autoCheck} />
 
         {tree.modules.map((module, mIdx) => (
           <div key={module._key} className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
@@ -1163,6 +1530,9 @@ export default function SyllabusIndexPage() {
   const [editingSyllabus, setEditingSyllabus] = useState(null)
   const [draft, setDraft] = useState(null)
   const [showGenerate, setShowGenerate] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const [uploadError, setUploadError] = useState(null)
+  const uploadInputRef = useRef(null)
 
   // Fetch SQLite class data
   const { data: classes } = useTeacherClasses()
@@ -1176,26 +1546,27 @@ export default function SyllabusIndexPage() {
   // a manually-added blank syllabus or an existing one opened for editing has
   // nothing to warn about, so both guards below are armed by isAiDraft alone.
   const isAiDraft = !!draft?.ai
+  const hasUnsavedDraft = !!draft
 
   // Tab close / refresh. The browser shows its own wording; assigning
   // returnValue is what still arms it in Chrome.
   useEffect(() => {
-    if (!isAiDraft) return
+    if (!hasUnsavedDraft) return
     const warn = (e) => {
       e.preventDefault()
       e.returnValue = ''
     }
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
-  }, [isAiDraft])
+  }, [hasUnsavedDraft])
 
   // In-app navigation -- the nav shell, a breadcrumb, any <Link> on the page.
   // Capture phase, so this runs before the <Link> handler and can stop the
   // navigation rather than undo it.
   useEffect(() => {
-    if (!isAiDraft) return
+    if (!hasUnsavedDraft) return
     const intercept = (e) => {
-      const href = draftLeaveTarget({ isAiDraft, event: e, currentPathname: window.location.pathname })
+      const href = draftLeaveTarget({ isAiDraft: hasUnsavedDraft, event: e, currentPathname: window.location.pathname })
       if (!href) return
       e.preventDefault()
       e.stopPropagation()
@@ -1205,14 +1576,50 @@ export default function SyllabusIndexPage() {
     }
     document.addEventListener('click', intercept, true)
     return () => document.removeEventListener('click', intercept, true)
-  }, [isAiDraft, navigate])
+  }, [hasUnsavedDraft, navigate])
 
   // "Back to Syllabus List" and the editor's own Cancel both funnel through
   // here, so leaving costs the same confirm no matter which button was clicked.
   async function leaveEditor() {
-    if (isAiDraft && !(await confirmDialog(UNSAVED_DRAFT_LEAVE_PROMPT))) return
+    if (hasUnsavedDraft && !(await confirmDialog(UNSAVED_DRAFT_LEAVE_PROMPT))) return
     setEditingSyllabus(null)
     setDraft(null)
+  }
+
+  async function handleSyllabusUpload(event) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    const problem = validateSyllabusFile(file)
+    if (problem) {
+      setUploadError(problem)
+      return
+    }
+    setUploading(true)
+    setUploadError(null)
+    try {
+      const extraction = await extractSyllabusFile(file)
+      const newSyllId = newId()
+      setEditingSyllabus({
+        id: newSyllId,
+        title: extraction.tree?.title ?? '',
+        description: extraction.tree?.description ?? '',
+        source: 'uploaded',
+        modules: extraction.tree?.modules ?? [],
+        class_ids: [],
+      })
+      setDraft({
+        ai: false,
+        uploaded: true,
+        tree: extraction.tree,
+        extraction,
+        scope: {},
+      })
+    } catch (err) {
+      setUploadError(err?.message || 'That file could not be read.')
+    } finally {
+      setUploading(false)
+    }
   }
 
   async function handleDelete(syllabusId) {
@@ -1248,7 +1655,10 @@ export default function SyllabusIndexPage() {
 
   if (editingSyllabus) {
     const initial = draft
-      ? toDraftState(draft.tree, draft.ai ? 'ai_generated' : 'manual')
+      ? toDraftState(
+        { ...draft.tree, scope: draft.scope ?? draft.tree?.scope },
+        draft.ai ? 'ai_generated' : draft.uploaded ? 'uploaded' : 'manual',
+      )
       : toDraftState(editingSyllabus, editingSyllabus.source)
 
     if (draft) {
@@ -1270,6 +1680,10 @@ export default function SyllabusIndexPage() {
           initial={{ ...initial, teacher_id: profile.id }}
           isAiDraft={isAiDraft}
           isNewDraft={!!draft}
+          autoCheck={!!draft}
+          isUploadedDraft={!!draft?.uploaded}
+          extraction={draft?.extraction ?? null}
+          validationScope={draft?.scope ?? {}}
           classes={classes ?? []}
           onSaved={() => {
             setEditingSyllabus(null)
@@ -1285,16 +1699,31 @@ export default function SyllabusIndexPage() {
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">
-      <div className="flex items-start justify-between">
+      <div className="flex items-start justify-between gap-4">
         <div>
           <h2 className="text-[clamp(28px,4vw,36px)]" style={{ ...heading, color: ink }}>Syllabus & LMS Manager</h2>
           <p className="text-slate-500 mt-1">
             Create modules globally, attach learning materials, and share them across your classes.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
+          <input
+            ref={uploadInputRef}
+            type="file"
+            accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            className="hidden"
+            onChange={handleSyllabusUpload}
+          />
+          <button
+            onClick={() => uploadInputRef.current?.click()}
+            disabled={uploading}
+            className="flex items-center gap-1.5 rounded-lg border border-sky-200 text-sky-700 bg-white px-4 py-2 text-sm font-medium hover:bg-sky-50 disabled:opacity-50"
+          >
+            {uploading ? 'Reading file...' : 'Upload PDF/DOCX'}
+          </button>
           <button
             onClick={() => {
+              setUploadError(null)
               const newSyllId = newId()
               setEditingSyllabus({
                 id: newSyllId,
@@ -1311,7 +1740,10 @@ export default function SyllabusIndexPage() {
             <Plus className="h-4 w-4" /> Add Manually
           </button>
           <button
-            onClick={() => setShowGenerate(true)}
+            onClick={() => {
+              setUploadError(null)
+              setShowGenerate(true)
+            }}
             className="flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-medium transition hover:brightness-110"
             style={{ background: '#0E2A5C', color: '#FAFAF6', border: 'none', cursor: 'pointer' }}
           >
@@ -1319,6 +1751,12 @@ export default function SyllabusIndexPage() {
           </button>
         </div>
       </div>
+
+      {uploadError && (
+        <p role="status" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+          {uploadError} You can still type a syllabus or upload a different file.
+        </p>
+      )}
 
       {sqliteSyllabiData.length === 0 ? (
         <div className="bg-white rounded-xl border border-slate-200 p-12 text-center">
@@ -1389,7 +1827,7 @@ export default function SyllabusIndexPage() {
         <GenerateModal
           classes={classes ?? []}
           onClose={() => setShowGenerate(false)}
-          onDraft={(d, classIds = []) => {
+          onDraft={(d, classIds = [], scope = {}) => {
             setShowGenerate(false)
             const newSyllId = newId()
             setEditingSyllabus({
@@ -1400,7 +1838,7 @@ export default function SyllabusIndexPage() {
               modules: d.modules ?? [],
               class_ids: classIds,
             })
-            setDraft({ ai: true, tree: d })
+            setDraft({ ai: true, tree: d, scope: normalizeScope(scope) })
           }}
         />
       )}
