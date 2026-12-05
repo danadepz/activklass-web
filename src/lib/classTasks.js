@@ -17,10 +17,10 @@ import {
 } from 'firebase/firestore'
 import { db } from './firebase'
 import { uploadAttachment } from './attachments'
-import { notifyStudents } from './notifications'
+import { notifyTaskPublished } from './classNotifications'
 import { syncEntries } from './gradebook'
 import { assessmentFromTask, assessmentIdForTask, taskCountsTowardRecord } from './recordMapping'
-import { KIND_LABEL, TASK_KINDS, taskHref } from './deliverables'
+import { TASK_KINDS } from './deliverables'
 
 /** Key the teacher's task list is cached under (hooks/useClassTasks.js). */
 export const classTasksKey = (classId) => ['fs-class-tasks', classId]
@@ -126,35 +126,25 @@ export async function updateTask(taskId, changes) {
  * Publish a task and tell the roster.
  *
  * The save comes first and the notification second, and the second is
- * best-effort: a refused or failed notification write is logged and
- * swallowed, because the task IS published at that point and telling the
- * teacher it was not would be false. The link is the class's Modules tab
- * with the task's sub-module highlighted -- the same deep link a review
- * guide's notification uses -- so a student lands on the task, not on a
- * page they then have to search.
+ * best-effort: a failed notification is logged and swallowed, because the
+ * task IS published at that point and telling the teacher it was not would be
+ * false. The notice goes through Flask (lib/classNotifications.js): the
+ * rules refuse a browser-written notification, so the direct write this made
+ * before never reached a student. The server reads the published task and
+ * words the notice -- "New assignment: <title>", linked to the class's
+ * Modules tab at the task's sub-module -- and sends it to the class roster.
+ *
+ * `task`, `teacherId` and `studentIds` are still accepted from callers but no
+ * longer needed: the server reads all three itself.
  *
  * @param {object} args
  * @param {string} args.taskId
- * @param {object} args.task  the task as it will be published: class_id,
- *   kind, title, topic_id are read for the message and the link
- * @param {string} args.teacherId  the signed-in teacher's uid (created_by on
- *   each notification; the rule requires it)
- * @param {string[]} args.studentIds  the class roster (classes.student_ids)
  * @param {object} [args.changes]  any other edits to save in the same write
  */
-export async function publishTask({ taskId, task, teacherId, studentIds = [], changes = {} }) {
+export async function publishTask({ taskId, changes = {} }) {
   await updateTask(taskId, { ...changes, status: 'published' })
-  const merged = { ...task, ...taskFields(changes) }
-  const kind = KIND_LABEL[merged.kind] ?? KIND_LABEL.other
   try {
-    await notifyStudents({
-      studentIds,
-      classId: merged.class_id,
-      createdBy: teacherId,
-      type: 'task_published',
-      message: `New ${kind.toLowerCase()}: ${merged.title}`,
-      link: taskHref(merged.class_id, merged.topic_id ?? null),
-    })
+    await notifyTaskPublished(taskId)
   } catch (err) {
     // Never surfaced to the teacher: the publish succeeded. Kept for whoever
     // is asked why a student did not get the notice.
