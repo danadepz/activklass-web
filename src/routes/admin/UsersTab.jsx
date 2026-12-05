@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '@/context/useAuth'
 import { adminUsersKey, useAdminUsers, setUserStatus } from '@/hooks/useAdminUsers'
@@ -8,6 +8,12 @@ import {
 } from '@/lib/admin'
 import { issuedLoginId } from '@/lib/logins'
 import { downloadCsv, stampedName } from '@/lib/csv'
+import { downloadXlsx } from '@/lib/xlsx'
+import { toast } from '@/components/ui/toast'
+import {
+  STUDENT_ID_EXPORT_COLUMNS, STUDENT_ID_TEXT_COLUMNS, USER_EXPORT_COLUMNS, USER_EXPORT_TEXT_COLUMNS,
+  studentIdRows, userExportRows,
+} from './userExports'
 import { navy, navyDeep, ink, muted, faint, green, red, line, mono, goldDeep, blueText, sansFamily as sans } from '@/theme'
 import { School, CalendarCheck, UserPlus, Users, Key, UserX, UserCheck } from '@/components/icons'
 import { ROLES, MIN_PASSWORD, card, field, btnPrimary, btnGhost, th } from './ui'
@@ -966,14 +972,41 @@ export default function UsersTab() {
   const view = pageOf(shown, pageState.key === filterKey ? pageState.page : 1)
   const goToPage = (n) => setPageState({ key: filterKey, page: n })
 
-  function exportCsv() {
-    downloadCsv(stampedName('users'), [
-      ['Last name', 'First name', 'Login', 'ID number', 'LRN', 'Role', 'Status'],
-      ...shown.map((u) => [
-        u.last_name, u.first_name, u.login_id ?? u.email, idNumberOf(u), u.lrn ?? '', u.role, u.status ?? 'active',
-      ]),
-    ])
+  // The students an admin hands a teacher: role student, matching the search
+  // box, whichever role tab is open. Deactivated accounts and anyone without an
+  // ID are left out (userExports.js).
+  const studentIds = useMemo(
+    () => studentIdRows(filterUsers(users.filter((u) => u.id !== profile.id), 'student', search)),
+    [users, search, profile.id],
+  )
+
+  // Both downloads are Excel, not CSV (2026-12-05, owner): the teacher's roster
+  // upload takes Excel too, so the Student Number/LRN list is the file a
+  // teacher uploads as it is. The spreadsheet writer is fetched on the first
+  // download, so the click can sit for a second -- a ref stops a second click
+  // from saving a second file.
+  const exporting = useRef(false)
+  async function download(fn) {
+    if (exporting.current) return
+    exporting.current = true
+    try {
+      await fn()
+    } catch {
+      toast.error('The file could not be prepared. Try that again in a moment.')
+    } finally {
+      exporting.current = false
+    }
   }
+  // CSV stays beside Excel: same columns, for anything that reads CSV.
+  const exportCsv = () => downloadCsv(stampedName('users'), [USER_EXPORT_COLUMNS, ...userExportRows(shown)])
+  const exportExcel = () => download(() => downloadXlsx(
+    stampedName('users', 'xlsx'), USER_EXPORT_COLUMNS, userExportRows(shown),
+    { sheetName: 'Users', textColumns: USER_EXPORT_TEXT_COLUMNS },
+  ))
+  const exportStudentIds = () => download(() => downloadXlsx(
+    stampedName('student-number-lrn', 'xlsx'), STUDENT_ID_EXPORT_COLUMNS, studentIds,
+    { sheetName: 'Students', textColumns: STUDENT_ID_TEXT_COLUMNS },
+  ))
 
   return (
     <div style={{ display: 'grid', gap: 22 }}>
@@ -998,6 +1031,21 @@ export default function UsersTab() {
                         title={shown.length ? `Download these ${shown.length} users as a CSV file`
                                             : 'Nothing to export — no users match this filter'}>
                   Export CSV
+                </button>
+                <button style={btnGhost} onClick={exportExcel} disabled={!shown.length}
+                        title={shown.length ? `Download these ${shown.length} users as an Excel file`
+                                            : 'Nothing to export — no users match this filter'}>
+                  Export Excel
+                </button>
+                {/* The list a school admin gives a teacher: the same
+                    STUDENT_NUMBER/LRN column the teacher's roster upload reads,
+                    so it uploads as it is. Follows the search box, so the admin
+                    can narrow it (or trim it in Excel) to one class. */}
+                <button style={btnGhost} onClick={exportStudentIds} disabled={!studentIds.length}
+                        title={studentIds.length
+                          ? `Download the Student Number/LRN of ${studentIds.length} student${studentIds.length === 1 ? '' : 's'} as an Excel file, to give a teacher for their roster upload`
+                          : 'No active students with a Student Number/LRN match the search'}>
+                  Download Student Number/LRN
                 </button>
               </div>
             }

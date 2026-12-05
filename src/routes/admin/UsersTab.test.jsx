@@ -119,3 +119,22 @@ describe('T-231 — Admin reset-password modal and row button copy (maykel_64440
     }
   })
 })
+
+/* 2026-12-05 (owner): the Users table downloads CSV and Excel side by side, and
+   offers the Student Number/LRN list an admin gives a teacher -- the teacher's
+   roster upload reads that Excel file. One active student in the sample above. */
+describe('Users table downloads', () => {
+  it('exports to CSV and to Excel', () => {
+    expect(html).toContain('Export CSV')
+    expect(html).toContain('Export Excel')
+    expect(html).toMatch(/Download these \d+ users as a CSV file/)
+    expect(html).toMatch(/Download these \d+ users as an Excel file/)
+  })
+
+  it('offers the Student Number/LRN list, counting the active students it holds', () => {
+    expect(html).toContain('Download Student Number/LRN')
+    expect(html).toContain('Download the Student Number/LRN of 1 student as an Excel file')
+    // the teacher and the admin in the sample are not students
+    expect(html).not.toContain('of 3 students')
+  })
+})

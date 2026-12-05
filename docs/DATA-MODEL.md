@@ -137,7 +137,7 @@ owner — the engine cannot prove it), and the `(quiz_id, class_id)` /
 `firestore.indexes.json`. `fetchUsersByIds` needs nothing extra: a `documentId() in`
 query is judged per document. Looking up a student to enrol — someone the teacher
 does not yet handle — goes through `GET /api/students/lookup` (exact number, LRN or
-email; roster fields only). Verified in `lib/firestoreRules.test.js` under
+email; roster fields only; **since 2026-12-05 only students of the caller's own school** -- an institution teacher's school, or no school for a solo teacher -- and `POST /api/classes/{id}/roster` re-checks it, rejecting a student at another school). Verified in `lib/firestoreRules.test.js` under
 `npm run test:rules`.
 
 **`class_tasks` reads the same way, from the class side** (2026-09-13). The rule

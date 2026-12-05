@@ -817,6 +817,26 @@ Still open at this altitude:
   period in this data model, so a school running Prelim as its own period should rename it —
   noted in the preset's own comment).
 
+- [~] **Roster bulk upload takes one column, and enrolls only within the teacher's school (branch
+  `feat/roster-upload-one-id`, with `activklass-backend` of the same name)** — 2026-12-05. The teacher's
+  Bulk upload roster asked for `student_number`, `lrn`, names, `middle_name` and `email`, but the ID was
+  always the only thing that decided the match -- names were labels nothing checked. Now **one
+  column**, `student_number/lrn` (the admin's combined field): an Excel template with that column
+  formatted as Text (Excel turns a typed LRN into 1.2E+11), and the upload reads Excel only, not CSV (owner: consistent with the admin, who now downloads Excel).
+  Older multi-column Excel files still work, extra columns ignored, and a row that fills both ID columns
+  is matched on either (it used to try the student number only, so a wrong number beside a right LRN
+  failed). A number Excel already damaged to 1.2E+11 is named in the preview instead of "no student
+  account". **Backend:** `GET /api/students/lookup` and `POST /api/classes/{id}/roster` now require the
+  student's school to equal the teacher's (none = none): the lookup was platform-wide and the web's
+  school tiebreak never worked (`school_id` was not in the response), so a single match at ANY school
+  was accepted. A student at another school is "not found", like one that does not exist.
+  **Admin Users table** (same branch): *Export CSV* is now **Export Excel** (text-formatted Login / ID / LRN columns), and a new **Download Student Number/LRN** button saves the active students matching the search as an Excel file whose first column is the teacher upload's own `STUDENT_NUMBER/LRN`, with names beside it, so the admin hands the teacher a file that uploads as it is. The Class Overview export is still CSV. *Verified:* `lib/rosterUpload.test.js` (20), `admin/userExports.test.js` (9, including the admin file read straight back through the teacher's parser), `UsersTab.test.jsx` (+2), `bulkUploadModalT161.test.jsx` (rewritten for one
+  column), `tests/smoke_roster_scope.py` (backend, 23 checks, which fail on the old code), the
+  neighbouring backend smoke suites unchanged, `npm run test` unchanged from main, build clean,
+  modal rendered with sample data. **Not done:** no browser walkthrough with a real file and
+  login; deploy. **Known limit:** a solo teacher can still enroll another solo teacher's student
+  (no creator field to tell them apart).
+
 ## Phase 8 — After the defense `[ ]` not started
 Deliberately not built now. Recorded so it does not get started early:
 ~~deployment and a real host~~ (**pulled forward 2026-09-14 — the defense requires a
