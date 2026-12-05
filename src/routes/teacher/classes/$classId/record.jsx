@@ -19,6 +19,7 @@ import { db } from '@/lib/firebase'
 import { useAuth } from '@/context/useAuth'
 import { fetchUsersByIds } from '@/lib/roster'
 import { notifyStudents } from '@/lib/notifications'
+import { notifyContestResolved } from '@/lib/contestNotifications'
 import { buildPeriodRecord, buildSummary, loadBundle, syncEntries } from '@/lib/gradebook'
 import { describeSweepResult, quizzesToAutoPost } from '@/lib/quizToRecord'
 import { useQuizzes } from '@/hooks/useQuizzes'
@@ -1217,14 +1218,9 @@ function GradeContestsPanel({ classId, assessments = [] }) {
         resolved_at: serverTimestamp(),
         resolved_by: profile.id,
       })
-      await notifyStudents({
-        studentIds: [c.student_id],
-        classId,
-        createdBy: profile.id,
-        type: 'grade_contest',
-        message: `Your score contest for “${c.assessment_title}” was ${status === 'approved' ? 'accepted' : 'rejected'}.`,
-        link: `/student/classes/${classId}`,
-      }).catch(() => {})
+      // Through Flask: the rules refuse a client-written notification, so the
+      // direct write this used to make never reached the student.
+      await notifyContestResolved('grade', c.id)
       refetch()
       return true
     } catch (err) {
