@@ -7,6 +7,8 @@ import { api } from '@/lib/api'
 import { useAuth } from '@/context/useAuth'
 import { questionsForAttempt, questionsForStudent } from '@/lib/quizPool'
 import { isDroppedFromClass } from '@/lib/roster'
+import { getDeviceId } from '@/lib/deviceId'
+import { EyeToggle } from '@/components/AuthLayout'
 import {
   attemptsAllowedFor,
   canStart,
@@ -14,6 +16,7 @@ import {
   hasExpired,
   nextAttemptNumber,
   openAttempt,
+  attemptOnOtherDevice,
   secondsRemaining,
   startBriefing,
 } from '@/lib/quizAttempts'
@@ -278,6 +281,7 @@ export function StartCard({ quiz, attempts, classId, onStarted, remediationConte
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState(null)
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   // T-259: the password is checked by Flask, never here -- the quiz document
   // carries only the flag. A right entry earns the pass the attempt rule reads.
   const needsPassword = quiz.password_required === true
@@ -358,15 +362,20 @@ export function StartCard({ quiz, attempts, classId, onStarted, remediationConte
           {needsPassword && (
             <label style={{ display: 'block', marginBottom: 14 }}>
               <span style={{ display: 'block', fontSize: 14, fontWeight: 700, color: ink, marginBottom: 6 }}>Quiz Password</span>
-              <input
-                type="password"
-                autoComplete="off"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Your teacher gives you this"
-                className="ak-input"
-                style={{ width: '100%', padding: '11px 12px', fontSize: 15, border: `1px solid ${line}`, borderRadius: 10 }}
-              />
+              {/* Show / hide, as on the sign-in page, so a mistyped password can
+                  be checked before it counts as a wrong try (tester report). */}
+              <div style={{ position: 'relative' }}>
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="off"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Your teacher gives you this"
+                  className="ak-input"
+                  style={{ width: '100%', padding: '11px 46px 11px 12px', fontSize: 15, border: `1px solid ${line}`, borderRadius: 10 }}
+                />
+                <EyeToggle shown={showPassword} onToggle={() => setShowPassword((s) => !s)} />
+              </div>
             </label>
           )}
           <button
@@ -1003,6 +1012,20 @@ export default function QuizPlayer() {
   }
 
   const open = openAttempt(attempts)
+  /* One device per sitting (tester report): an attempt opened on the phone is
+     finished on the phone. Turned away here rather than resumed, until it is
+     submitted there or a teacher discards it. */
+  const elsewhere = attemptOnOtherDevice(open, getDeviceId())
+  if (elsewhere) {
+    const where = elsewhere === 'mobile' ? 'the ActivKlass app on your phone'
+      : elsewhere === 'web' ? 'another browser' : 'another device'
+    return (
+      <Gate icon={<AlertCircle className="h-6 w-6" />} title="Open on Another Device" classId={classId}>
+        You started this quiz on {where}. Finish it there — a quiz can only be taken on one device at a
+        time. If you can&apos;t get back to that device, ask your teacher to reset your attempt.
+      </Gate>
+    )
+  }
   if (!open) {
     if (quiz.remediation_stage && (location.state?.remediationContext?.stage !== quiz.remediation_stage || !location.state?.remediationContext?.assignment_id)) {
       return <Gate icon={<AlertCircle className="h-6 w-6" />} title="Open from Learning Stages" classId={classId}>Start this assessment from its current stage on the Scaffolded Learning page.</Gate>
