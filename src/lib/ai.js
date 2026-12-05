@@ -16,6 +16,7 @@ import { api, ApiError } from './api'
 import { validateModuleStructure, validateSyllabusStructure } from './aiDrafts'
 import { shuffleGeneratedOptions } from './generatedOptionOrder'
 import { BLOOMS_ORDER, BLOOM_TYPE_GUIDANCE, validateBloomAllocation } from './bloomsAllocation'
+import { normalizeScope } from './syllabusScope'
 
 /**
  * Teacher-readable text for the failures these endpoints actually return.
@@ -619,20 +620,22 @@ function validateModuleDraft(draft, gradeLevel) {
 }
 
 /**
- * Draft a syllabus. The backend aligns topics to DepEd MELCs (K-12) or CHED
- * CMO (college) based on the subject details given.
+ * Draft a syllabus for any subject or learning area.
+ *
+ * The backend applies framework-specific instructions only when a framework is
+ * explicitly supplied. DepEd and CHED presets keep their existing behavior;
+ * an institution/TVET/international identifier is preserved as context and
+ * receives neutral instructions; no framework means framework-neutral
+ * generation. No framework is inferred from a subject code, grade or class.
  *
  * Requires at least one of subjectCode / subjectDescription; the API rejects
  * the request otherwise.
  *
  * Every topic comes back with a `melc_status`, and the draft with
- * `melcWarnings`. Nothing here confirms a code exists -- see MELC_STATUS.
- *
- * `curriculum` names the standard outright ('deped_k12' | 'ched_ge' |
- * 'ched_professional' | 'general'). Without it the backend guesses from the
- * shape of the subject code, and "Math 10" with a space guessed wrong -- to
- * "general", every code blank, nobody told. `quarter` (1-4) scopes a DepEd
- * year; `strand` and `program` are the SHS track and the college degree.
+ * `melcWarnings`. Nothing here confirms a code or official alignment -- see
+ * MELC_STATUS. `quarter` (1-4) scopes a DepEd year; `strand` and `program` are
+ * the SHS track and the college degree. The optional context fields are passed
+ * through to the prompt and the resulting draft scope.
  */
 export async function generateSyllabus({
   subjectCode = '',
@@ -641,29 +644,71 @@ export async function generateSyllabus({
   durationWeeks,
   notes,
   curriculum,
+  curriculumVersion,
+  curriculumFamily,
   quarter,
   strand,
   program,
+  courseCode,
+  educationLevel,
+  yearLevel,
+  trainingLevel,
+  qualificationLevel,
+  institutionId,
+  country,
+  jurisdiction,
 }) {
   const { draft } = await withAIErrors('generating the syllabus', () =>
     api('/api/syllabus/generate', {
       method: 'POST',
       body: {
-        subject_code: subjectCode.trim(),
-        subject_description: subjectDescription.trim(),
+        subject_code: subjectCode?.trim() || '',
+        subject_description: subjectDescription?.trim() || '',
         grade_level: gradeLevel?.trim() || undefined,
         duration_weeks: durationWeeks,
         notes: notes?.trim() || undefined,
-        curriculum: curriculum || undefined,
+        // Explicit only. No value means framework-neutral generation; an
+        // unknown identifier is preserved rather than treated as DepEd/CHED.
+        curriculum: curriculum?.trim() || undefined,
+        curriculum_version: curriculumVersion?.trim() || undefined,
+        curriculum_family: curriculumFamily?.trim() || undefined,
         quarter: quarter || undefined,
         strand: strand?.trim() || undefined,
         program: program?.trim() || undefined,
+        course_code: courseCode?.trim() || undefined,
+        education_level: educationLevel?.trim() || undefined,
+        year_level: yearLevel?.trim() || undefined,
+        training_level: trainingLevel?.trim() || undefined,
+        qualification_level: qualificationLevel?.trim() || undefined,
+        institution_id: institutionId?.trim() || undefined,
+        country: country?.trim() || undefined,
+        jurisdiction: jurisdiction?.trim() || undefined,
       },
     }),
   )
   const checked = validateSyllabusDraft(draft, gradeLevel)
+  const scope = normalizeScope({
+    subject: subjectDescription,
+    subject_code: subjectCode,
+    course_code: courseCode,
+    education_level: educationLevel,
+    grade_level: gradeLevel,
+    year_level: yearLevel,
+    program,
+    strand,
+    training_level: trainingLevel,
+    qualification_level: qualificationLevel,
+    institution_id: institutionId,
+    curriculum,
+    curriculum_version: curriculumVersion,
+    curriculum_family: curriculumFamily,
+    country,
+    jurisdiction,
+    quarter,
+  })
   return {
     ...checked,
+    scope,
     modules: checked.modules.map((m) => ({ ...m, topics: m.topics.map(withTopicMaterial) })),
   }
 }
@@ -702,15 +747,32 @@ export function withTopicMaterial(topic) {
  * replace modules the teacher has edited and change the topic ids that quizzes
  * and remediation point at. Adding a unit must not cost a term's work.
  *
- * `existingTitles` is what turns this from a guess into an insertion — without
- * the surrounding modules the model re-covers ground the class already did.
+ * `existingTitles`/`existingOutline` and the scope fields turn this from a
+ * guess into an insertion into the actual course. `curriculum` is forwarded
+ * only when selected; leaving it out asks for framework-neutral generation,
+ * never a guess from the subject-code shape.
  */
 export async function generateModule({
   brief,
   subjectCode = '',
   subjectDescription = '',
   gradeLevel,
+  curriculum,
+  curriculumVersion,
+  curriculumFamily,
+  strand,
+  program,
+  courseCode,
+  educationLevel,
+  trainingLevel,
+  qualificationLevel,
+  institutionId,
+  country,
+  jurisdiction,
+  syllabusTitle,
+  syllabusDescription,
   existingTitles = [],
+  existingOutline = [],
   topicCount = 4,
 }) {
   const { draft } = await withAIErrors('generating the module', () =>
@@ -718,10 +780,28 @@ export async function generateModule({
       method: 'POST',
       body: {
         module_brief: brief,
-        subject_code: subjectCode,
-        subject_description: subjectDescription,
+        subject_code: subjectCode?.trim() || '',
+        subject_description: subjectDescription?.trim() || '',
         grade_level: gradeLevel?.trim() || undefined,
+        // Only an explicit selection is sent. Omitting this field means the
+        // backend must use framework-neutral generation, not infer CHED/DepEd
+        // from the subject-code shape.
+        curriculum: curriculum || undefined,
+        curriculum_version: curriculumVersion?.trim() || undefined,
+        curriculum_family: curriculumFamily?.trim() || undefined,
+        strand: strand?.trim() || undefined,
+        program: program?.trim() || undefined,
+        course_code: courseCode?.trim() || undefined,
+        education_level: educationLevel?.trim() || undefined,
+        training_level: trainingLevel?.trim() || undefined,
+        qualification_level: qualificationLevel?.trim() || undefined,
+        institution_id: institutionId?.trim() || undefined,
+        country: country?.trim() || undefined,
+        jurisdiction: jurisdiction?.trim() || undefined,
+        syllabus_title: syllabusTitle?.trim() || undefined,
+        syllabus_description: syllabusDescription?.trim() || undefined,
         existing_titles: existingTitles,
+        existing_outline: existingOutline,
         topic_count: topicCount,
       },
     }),
