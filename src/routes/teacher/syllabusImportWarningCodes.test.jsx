@@ -127,12 +127,11 @@ describe('A5: rendered import review', () => {
         onCancel={() => {}}
       />,
     )
-    expect(html).toContain('Please check the draft.')
-    expect(html).toContain('A newer extractor note.')
-    expect(html).not.toContain('Some glyphs were skipped.')
-    expect(html).not.toContain('Some sections went to metadata.')
-    // The detailed lists those two warnings point at are still there (A3/A4 intact).
-    expect(html).toContain('3 text run(s) could not be read after extracted line 7.')
-    expect(html).toContain('references and readings (4 lines)')
+    // Warnings stay in the internal review (A1-A4 above); the editor shows one notice.
+    expect(html).toContain('Imported from PDF. Please review the extracted content before saving.')
+    for (const hidden of ['Please check the draft.', 'A newer extractor note.', 'Some glyphs were skipped.',
+      'could not be read after extracted line 7', 'references and readings']) {
+      expect(html).not.toContain(hidden)
+    }
   })
 })

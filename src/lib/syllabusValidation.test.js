@@ -262,3 +262,11 @@ describe('validateSyllabus', () => {
     expect(result.semantic.status).toBe('insufficient_reference')
   })
 })
+
+describe('declared language', () => {
+  it('reaches the validate request unchanged, so the server picks the model and never guesses', () => {
+    expect(validationRequest({ title: 'S', modules: [] }, { subject: 'Math', language: ' Tagalog ' }).scope.language).toBe('Tagalog')
+    // A value saved before English/Tagalog-only matching is sent as typed, never re-labelled.
+    expect(validationRequest({ title: 'S', modules: [] }, { subject: 'Math', language: 'Taglish' }).scope.language).toBe('Taglish')
+  })
+})

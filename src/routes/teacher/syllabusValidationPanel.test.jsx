@@ -6,8 +6,9 @@
  *   re-discover where the check belongs;
  * - the panel is present before anyone clicks, and the Save button it sits
  *   beside is not disabled by validation state;
- * - the summary reports structure, duplicates and the honest "not checked"
- *   state without pretending curriculum alignment ran.
+ * - the summary reports structure and duplicates, and curriculum matching only as
+ *   a small status or an optional review of VERIFIED references - never synthetic
+ *   references, ranks, raw scores, model names or disclaimers.
  */
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
@@ -54,123 +55,114 @@ const REPORT = {
   ],
 }
 
+// What the synthetic test corpus actually returns (labels from the backend's
+// tests/synthetic_curriculum.py), at several levels and subjects.
+const SYNTHETIC_TITLE = '[SYNTHETIC - NOT OFFICIAL CURRICULUM] Grade 4 Science'
+const SYNTHETIC_AUTHORITY = 'ActivKlass synthetic test fixture (not a real issuing authority)'
+const candidate = (overrides) => ({
+  reference_id: 'ref-1', version: 1, rank: 1, similarity: 0.87, margin: 0.12, tied_top: false,
+  source_locator: { page: 3, section: 'Unit 1' }, original_text: 'Describe the three states of matter.',
+  ...overrides,
+})
+const semanticWith = (candidates, model = { model_id: 'intfloat/multilingual-e5-small', languages: ['multilingual', 'en', 'tl'], language_coverage: { status: 'unverified', requested: ['fil'] } }) => ({
+  contract: 'activklass.semantic_matching',
+  status: 'ok',
+  calibration: { status: 'uncalibrated', thresholds: null },
+  model,
+  objectives: [{
+    module_index: 0, topic_index: 0, objective_index: 0,
+    text: 'Ilarawan ang tatlong anyo ng bagay.', semantic_status: 'candidates',
+    candidates, ambiguity: { status: 'not_assessed' },
+  }],
+})
+const editorTree = { modules: [{ topics: [{ curriculum_refs: [] }] }] }
+// Nothing technical may reach the normal syllabus view.
+const DIAGNOSTICS = [
+  'SYNTHETIC', 'synthetic', 'test fixture', 'Raw scores', 'cosine', '0.870', 'similarity', 'confidence',
+  'Ambiguity', 'ambiguity', 'uncalibrated', 'percentage', 'matching model', 'MiniLM', 'e5', 'multilingual',
+  'English-only', 'not listed by name', 'Curriculum candidates', '#1', '#2', 'keyword fallback',
+]
+const expectClean = (html) => { for (const word of DIAGNOSTICS) expect(html).not.toContain(word) }
+
 describe('ValidationSummary - what a teacher sees', () => {
-  it('shows the three Phase 1 counts', () => {
+  it('lists the findings without count chips or a technical "not checked" count', () => {
     const html = renderToStaticMarkup(<ValidationSummary report={REPORT} />)
-    expect(html).toContain('Structural')
-    expect(html).toContain('>1<')
-    expect(html).toContain('Duplicates')
-    expect(html).toContain('>2<')
-    expect(html).toContain('Not checked')
-    expect(html).toContain('>3<')
+    expect(html).toContain('Module has no title.')
+    expect(html).toContain('Same wording as another learning objective in this syllabus.')
+    for (const chip of ['Structural', 'Duplicates', 'Not checked']) expect(html).not.toContain(chip)
+    expect(html).not.toContain('Curriculum alignment is not configured')
   })
 
-  it('shows uncalibrated semantic candidates with provenance, never a percentage', () => {
-    const semantic = {
-      contract: 'activklass.semantic_matching',
-      status: 'ok',
-      calibration: { status: 'uncalibrated', thresholds: null },
-      reference: { status: 'available', reference_count: 1 },
-      objectives: [
-        {
-          module_index: 0,
-          topic_index: 0,
-          objective_index: 0,
-          text: 'Solve quadratic equations',
-          semantic_status: 'candidates',
-          candidates: [
-            {
-              reference_id: 'ref-1',
-              version: 1,
-              rank: 1,
-              similarity: 0.87,
-              margin: 0.12,
-              tied_top: false,
-              document_title: 'Synthetic Curriculum',
-              issuing_authority: 'Synthetic Authority',
-              source_locator: { page: 3, section: 'Algebra' },
-              original_text: 'Solve quadratic equations.',
-            },
-          ],
-          ambiguity: { status: 'not_assessed' },
-        },
-      ],
+  it('never shows synthetic references: one small status line instead, nothing to confirm', () => {
+    for (const [title, authority] of [
+      [SYNTHETIC_TITLE, SYNTHETIC_AUTHORITY],
+      ['[SYNTHETIC - NOT OFFICIAL CURRICULUM] Kindergarten Early Literacy', SYNTHETIC_AUTHORITY],
+      ['[SYNTHETIC - NOT OFFICIAL CURRICULUM] BS Information Technology - Introduction to Programming', SYNTHETIC_AUTHORITY],
+    ]) {
+      const semantic = semanticWith([
+        candidate({ document_title: title, issuing_authority: authority }),
+        candidate({ reference_id: 'ref-2', rank: 2, similarity: 0.85, document_title: title, issuing_authority: authority }),
+      ])
+      const html = renderToStaticMarkup(<ValidationSummary report={REPORT} semantic={semantic} tree={editorTree} onCurriculumChange={() => {}} />)
+      expect(html).toContain('no verified curriculum references are available for this subject and level yet')
+      expect(html).not.toContain('>Confirm<')
+      expect(html).not.toContain('Describe the three states of matter')
+      expectClean(html)
     }
-    const html = renderToStaticMarkup(<ValidationSummary report={REPORT} semantic={semantic} />)
-    expect(html).toContain('Curriculum candidates')
-    expect(html).toContain('Synthetic Curriculum')
-    expect(html).toContain('Synthetic Authority')
-    expect(html).toContain('p. 3')
-    expect(html).toContain('Raw cosine')
-    expect(html).toContain('not a correctness probability')
-    expect(html).not.toContain('%')
   })
 
-  it('explains unavailable semantic matching instead of inventing candidates', () => {
-    const html = renderToStaticMarkup(
-      <ValidationSummary
-        report={REPORT}
-        semantic={{
-          status: 'model_unavailable',
-          reason: 'A semantic model is not configured.',
-          objectives: [],
-        }}
-      />,
-    )
-    expect(html).toContain('Semantic curriculum matching is not configured yet')
-    expect(html).toContain('no keyword fallback')
-    expect(html).not.toContain('Raw cosine')
+  it('a verified reference is offered as one optional, collapsed suggestion with no rank, score or model', () => {
+    const semantic = semanticWith([
+      candidate({ document_title: 'Example Science Standards', issuing_authority: 'Example Authority' }),
+      candidate({ reference_id: 'ref-2', rank: 2, similarity: 0.85, document_title: 'Example Science Standards', original_text: 'Second suggestion.' }),
+    ])
+    const html = renderToStaticMarkup(<ValidationSummary report={REPORT} semantic={semantic} tree={editorTree} onCurriculumChange={() => {}} />)
+    expect(html).toContain('<details')
+    expect(html).not.toContain('<details open')
+    expect(html).toContain('Curriculum suggestions for 1 objective (optional)')
+    expect(html).toContain('Describe the three states of matter.')
+    expect(html).toContain('Example Science Standards')
+    expect(html).not.toContain('Second suggestion.')
+    expect(html.split('>Confirm<').length - 1).toBe(1)
+    expect(html).toContain('Nothing is linked until you confirm')
+    expectClean(html)
   })
 
-  it('explains missing references without pretending the check passed', () => {
-    const html = renderToStaticMarkup(
-      <ValidationSummary
-        report={REPORT}
-        semantic={{
-          status: 'insufficient_reference',
-          reason: 'No verified curriculum reference records are configured.',
-          objectives: [],
-        }}
-      />,
-    )
-    expect(html).toContain('No verified curriculum reference is available')
-    expect(html).toContain('no similarity scores')
+  it('an unset or unsupported language turns suggestions off in plain words, saving untouched', () => {
+    const html = renderToStaticMarkup(<ValidationSummary report={REPORT} semantic={{
+      status: 'language_not_supported', reason: 'Curriculum matching needs the Language of Instruction set to English or Tagalog.',
+      model: { model_id: null, language_coverage: { requested: ['taglish'] } }, objectives: [],
+    }} tree={editorTree} onCurriculumChange={() => {}} />)
+    expect(html).toContain('Curriculum suggestions are off until Language of Instruction is set to English or Tagalog. You can still edit and save the syllabus.')
+    expect(html).not.toContain('>Confirm<')
+    expect(html).not.toContain('Taglish')
+    expect(html).not.toContain('taglish')
+    expectClean(html)
   })
 
-  it('does not call a failed reference load a missing reference', () => {
-    const html = renderToStaticMarkup(
-      <ValidationSummary
-        report={REPORT}
-        semantic={{
-          status: 'reference_load_failed',
-          reason: 'The curriculum reference corpus could not be loaded.',
-          objectives: [],
-        }}
-      />,
-    )
-    expect(html).toContain('could not be completed')
-    expect(html).not.toContain('No verified curriculum reference is available')
+  it('an unavailable check is one small status line, with no reason text or model detail', () => {
+    for (const status of ['model_unavailable', 'semantic_unavailable', 'reference_load_failed', 'invalid_input']) {
+      const html = renderToStaticMarkup(<ValidationSummary report={REPORT} semantic={{
+        status, reason: 'the selected model does not declare: fil', model: { language_coverage: { requested: ['fil'] } }, objectives: [],
+      }} />)
+      expect(html).toContain('Curriculum suggestions are unavailable right now. You can still edit and save the syllabus.')
+      expect(html).not.toContain('does not declare')
+      expectClean(html)
+    }
   })
 
-  it('says curriculum alignment is not configured, rather than implying a pass', () => {
-    const html = renderToStaticMarkup(<ValidationSummary report={REPORT} />)
-    expect(html).toContain('Curriculum alignment is not configured yet')
+  it('missing references say so plainly and never invent a match', () => {
+    const html = renderToStaticMarkup(<ValidationSummary report={REPORT} semantic={{
+      status: 'insufficient_reference', reason: 'No verified curriculum reference records are configured.', objectives: [],
+    }} />)
+    expect(html).toContain('no verified curriculum references are available')
+    expect(html).not.toContain('records are configured')
+    expectClean(html)
   })
 
-  it('counts module and sub-module findings, not only objective statuses', () => {
-    const html = renderToStaticMarkup(
-      <ValidationSummary
-        report={{
-          ...REPORT,
-          summary: {
-            ...REPORT.summary,
-            structural_issues: 5,
-            by_status: { ...REPORT.summary.by_status, structural_issue: 0 },
-          },
-        }}
-      />,
-    )
-    expect(html).toContain('>5<')
+  it('a clean report is one short line', () => {
+    const html = renderToStaticMarkup(<ValidationSummary report={{ ...REPORT, warnings: [], modules: [] }} />)
+    expect(html).toContain('No structure problems or repeated wording found.')
   })
 
   it('lists actionable findings and skips objectives with no finding', () => {
@@ -232,86 +224,39 @@ describe('SyllabusEditor integration', () => {
     expect(tag).not.toContain('disabled')
   })
 
-  it('shows an imported draft banner and its source locations before Save', () => {
+  function uploaded(extraction) {
     const initial = {
       ...toDraftState(
-        {
-          title: 'Imported Mathematics',
-          modules: [
-            {
-              title: 'Algebra',
-              topics: [{ title: 'Quadratics', objectives: ['Solve quadratic equations'] }],
-            },
-          ],
-        },
+        { title: 'Imported Mathematics', modules: [{ title: 'Algebra', topics: [{ title: 'Quadratics', objectives: ['Solve quadratic equations'] }] }] },
         'manual',
       ),
       teacher_id: 'T1',
     }
-    const html = renderToStaticMarkup(
-      <SyllabusEditor
-        syllabusId="uploaded-1"
-        initial={initial}
-        isAiDraft={false}
-        isNewDraft
-        isUploadedDraft
-        autoCheck
-        extraction={{
-          source: { filename: 'Syllabus.pdf', pages: 1 },
-          source_locations: [
-            { module_index: 0, topic_index: 0, objective_index: 0, locator: { page: 1, line: 4 } },
-          ],
-          warnings: ['2 text run(s) use an embedded font encoding that cannot be read and were left out.'],
-        }}
-        classes={[]}
-        onSaved={() => {}}
-        onCancel={() => {}}
-      />,
+    return renderToStaticMarkup(
+      <SyllabusEditor syllabusId="uploaded-1" initial={initial} isAiDraft={false} isNewDraft isUploadedDraft autoCheck
+        extraction={extraction} classes={[]} onSaved={() => {}} onCancel={() => {}} />,
     )
-    expect(html).toContain('Imported draft')
-    expect(html).toContain('Syllabus.pdf')
-    expect(html).toContain('Source locations for 1 extracted objectives')
-    expect(html).toContain('page 1, line 4')
-    expect(html).toContain('2 text run(s) use an embedded font encoding')
+  }
+
+  it('an imported draft shows one compact notice, with no line numbers or parser detail', () => {
+    const html = uploaded({
+      source: { filename: 'Syllabus.pdf', pages: 1 },
+      source_locations: [{ module_index: 0, topic_index: 0, objective_index: 0, locator: { page: 1, line: 4 } }],
+      warnings: ['2 text run(s) use an embedded font encoding that cannot be read and were left out.'],
+    })
+    expect(html).toContain('Imported from PDF. Please review the extracted content before saving.')
+    expect(html).toContain('Solve quadratic equations')
+    for (const hidden of ['Imported draft', 'Source locations', 'page 1, line 4', 'line 4', 'Source:', 'embedded font encoding']) {
+      expect(html).not.toContain(hidden)
+    }
   })
 
-  it('does not show a page count when extraction reports it unknown', () => {
-    const initial = {
-      ...toDraftState(
-        {
-          title: 'Imported Mathematics',
-          modules: [
-            {
-              title: 'Algebra',
-              topics: [{ title: 'Quadratics', objectives: ['Solve quadratic equations'] }],
-            },
-          ],
-        },
-        'manual',
-      ),
-      teacher_id: 'T1',
+  it('keeps the main syllabus information visible and the optional details collapsed', () => {
+    const html = uploaded({ source: { filename: 'Syllabus.pdf' } })
+    const fold = html.indexOf('More details')
+    for (const key of ['subject', 'education_level', 'grade_level', 'year_level', 'program', 'language']) {
+      expect(html.indexOf(`data-scope-field="${key}"`)).toBeLessThan(fold)
     }
-    const html = renderToStaticMarkup(
-      <SyllabusEditor
-        syllabusId="uploaded-unknown-pages"
-        initial={initial}
-        isAiDraft={false}
-        isNewDraft
-        isUploadedDraft
-        autoCheck
-        extraction={{
-          source: { filename: 'ObjectStream.pdf', pages: null },
-          source_locations: [
-            { module_index: 0, topic_index: 0, objective_index: 0, locator: { line: 4 } },
-          ],
-        }}
-        classes={[]}
-        onSaved={() => {}}
-        onCancel={() => {}}
-      />,
-    )
-    expect(html).toContain('Imported draft')
-    expect(html).not.toContain('Source:')
-    expect(html).toContain('line 4')
+    expect(html).not.toContain('Syllabus Context')
   })
 })
