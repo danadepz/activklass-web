@@ -73,71 +73,40 @@ const PARTLY = {
   excluded_sections: { course_information: 1, references: 3 },
 }
 
-describe('import status display (ASIS S3)', () => {
-  it('shows each of the three statuses', () => {
-    expect(render({ ...INCOMPLETE, import_status: 'complete', missing: [] })).toContain('Import status: Complete.')
-    expect(render(INCOMPLETE, { ...COMPLETE_TREE, modules: [{ title: 'Algebra', topics: [{ title: 'Quadratics', objectives: [] }] }] }))
-      .toContain('Import status: Incomplete.')
-    expect(render(PARTLY)).toContain('Import status: Partly readable.')
+describe('import notice (ASIS S3, simplified)', () => {
+  const missingObjectives = { ...COMPLETE_TREE, modules: [{ title: 'Algebra', topics: [{ title: 'Quadratics', objectives: [] }] }] }
+  const NOTICE = 'Please review the extracted content before saving.'
+
+  it('is one compact notice naming the file type', () => {
+    expect(render({ ...PARTLY, import_status: 'complete', unreadable: [] })).toContain(`Imported from PDF. ${NOTICE}`)
+    expect(render({ ...INCOMPLETE, import_status: 'complete', missing: [] })).toContain(`Imported from DOCX. ${NOTICE}`)
+    expect(render({ source: { filename: 'Old.txt' }, warnings: ['Old warning'] })).toContain(`Imported from a file. ${NOTICE}`)
   })
 
-  it('separates required from recommended items', () => {
-    const html = render(INCOMPLETE, { ...COMPLETE_TREE, modules: [{ title: 'Algebra', topics: [{ title: 'Quadratics', objectives: [] }] }] })
-    expect(html).toContain('Required — not found in the file')
+  it('lists only the required parts still missing, never the recommended ones or a status label', () => {
+    const html = render(INCOMPLETE, missingObjectives)
     expect(html).toContain('No learning objectives were found in &quot;Quadratics&quot;.')
-    expect(html).toContain('Recommended — you may want to add')
-    expect(html).toContain('No course description was found.')
+    expect(html).not.toContain('No course description was found.')
+    expect(html).not.toContain('Import status')
     const review = importReview(INCOMPLETE)
     expect(review.required.map((m) => m.field)).toEqual(['learning_objectives'])
     expect(review.recommended.map((m) => m.field)).toEqual(['description'])
   })
 
-  it('lists unreadable content with its location and does not repeat the general warning', () => {
+  it('a partly readable file gets one short line, with no line numbers or parser detail', () => {
     const html = render(PARTLY)
-    expect(html).toContain('Text that could not be read')
-    expect(html).toContain('after extracted line 7, in &quot;Quadratics&quot;')
-    expect(html).not.toContain('use an embedded font encoding that cannot be read')
-  })
-
-  it('names placeholders and explains excluded sections without the duplicate warning', () => {
-    const extraction = {
-      ...PARTLY,
-      import_status: 'incomplete',
-      unreadable: [],
-      placeholders: [{ field: 'topic_title', module_index: 0, topic_index: 0, value: 'Extracted Objectives' }],
+    expect(html).toContain('Some text in the file could not be read.')
+    for (const hidden of ['after extracted line 7', 'embedded font encoding', 'Statistics and Probability',
+      'references and readings', 'Source:', 'page 1, line 2', 'Text that could not be read']) {
+      expect(html).not.toContain(hidden)
     }
-    const html = render(extraction, {
-      ...COMPLETE_TREE,
-      modules: [{ title: 'Algebra', topics: [{ title: 'Extracted Objectives', objectives: ['Solve'] }] }],
-    })
-    expect(html).toContain('Placeholder names to replace')
-    expect(html).toContain('Module 1, sub-module 1 title: &quot;Extracted Objectives&quot;')
-    expect(html).toContain('Sections left out of the modules')
-    expect(html).toContain('references and readings (3 lines)')
-    expect(html).toContain('course information (1 line)')
-    expect(html).not.toContain('They are listed as document metadata')
+    // Found metadata never fills the scope inputs.
+    expect(html).not.toMatch(/value="Statistics and Probability"/)
   })
 
-  it('keeps the general warnings when there is no detailed list for them', () => {
+  it('keeps the general warnings internally when there is no detailed list for them', () => {
     const review = importReview({ ...PARTLY, unreadable: [], excluded_sections: {} })
     expect(review.warnings).toEqual([UNREADABLE_WARNING, EXCLUDED_WARNING])
-  })
-
-  it('shows found metadata for reference without filling scope', () => {
-    const frozen = JSON.parse(JSON.stringify(PARTLY))
-    const html = render(PARTLY)
-    expect(html).toContain('Details found in the file (1)')
-    expect(html).toContain('Subject: Statistics and Probability (page 1, line 2)')
-    expect(html).toContain('not copied into the syllabus context fields')
-    // The scope inputs stay empty: no input carries the metadata value.
-    expect(html).not.toMatch(/value="Statistics and Probability"/)
-    expect(PARTLY).toEqual(frozen)
-  })
-
-  it('renders nothing new for an extraction without an S2 report', () => {
-    const html = render({ source: { filename: 'Old.pdf' }, warnings: ['Old warning'] })
-    expect(html).toContain('Old warning')
-    expect(html).not.toContain('Import status')
   })
 })
 
@@ -177,9 +146,8 @@ describe('save acknowledgement (ASIS S3)', () => {
     expect(effectiveImportStatus(INCOMPLETE, complete)).toBe('complete')
     expect(needsImportAcknowledgement({ isUploadedDraft: true, extraction: INCOMPLETE, tree: complete, acknowledged: false })).toBe(false)
     const html = render(INCOMPLETE)
-    expect(html).toContain('Import status: Complete.')
-    expect(html).toContain('have now been filled in')
-    expect(html).not.toContain('Required — not found in the file')
+    expect(html).toContain('Imported from DOCX.')
+    expect(html).not.toContain('No learning objectives were found')
 
     const withPlaceholder = { ...INCOMPLETE, placeholders: [{ field: 'module_title', module_index: 0, value: 'Imported Content' }] }
     const stillPlaceholder = editorTree({ ...COMPLETE_TREE, modules: [{ ...COMPLETE_TREE.modules[0], title: 'Imported Content' }] })

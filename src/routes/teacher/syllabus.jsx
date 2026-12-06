@@ -17,13 +17,13 @@ import SyllabusValidationPanel from './SyllabusValidationPanel'
 import GenerationProgress from '@/components/ui/GenerationProgress'
 import { uploadAttachment, isSafeLink } from '@/lib/attachments'
 import { extractSyllabusFile, validateSyllabusFile } from '@/lib/syllabusExtraction'
+import { toSavedModules } from '@/lib/syllabusSave'
+import { setTopicLink } from '@/lib/topicRelations'
 import {
-  IMPORT_STATUS_TEXT,
   confirmImportBeforeSave,
   effectiveImportStatus,
   importReview,
   needsImportAcknowledgement,
-  placeholderWhere,
 } from '@/lib/syllabusImportReview'
 import AttachmentField from '@/components/AttachmentField'
 import { confirmDialog } from '@/components/ui/dialogs'
@@ -76,6 +76,12 @@ export function toDraftState(tree, source) {
         melc_code: t.melc_code ?? '',
         melc_status: t.melc_status ?? null,
         objectivesText: (t.learning_objectives ?? t.objectives ?? []).join('\n'),
+        // Teacher-decided curriculum matches (lib/topicCurriculum.js). Carried
+        // through untouched; stale rows are dropped at save, not here.
+        curriculum_refs: Array.isArray(t.curriculum_refs) ? t.curriculum_refs : [],
+        // Teacher-confirmed links to other sub-modules (lib/topicRelations.js).
+        related_topic_ids: Array.isArray(t.related_topic_ids) ? t.related_topic_ids : [],
+        related_topic_links: Array.isArray(t.related_topic_links) ? t.related_topic_links : [],
         resources: (t.resources ?? []).map((r) => ({
           _key: newKey(),
           id: r.id ?? null,
@@ -933,133 +939,10 @@ async function quizzesLinkedTo(topicIds) {
   return snaps.flatMap((snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() })))
 }
 
-/** A short, human-readable source location for an extracted objective. */
-/**
- * A long diagnostic list: the first `limit` entries, then every remaining one
- * behind a "Show N more" disclosure, so nothing the extractor reported is lost.
- */
-function ExpandableList({ items, limit, renderItem, className }) {
-  const shown = items.slice(0, limit)
-  const hidden = items.slice(limit)
-  return (
-    <>
-      <ul className={className}>{shown.map((item, i) => renderItem(item, i))}</ul>
-      {hidden.length > 0 && (
-        <details className="mt-0.5">
-          <summary className="cursor-pointer font-semibold">
-            Show {hidden.length} more ({items.length} in total)
-          </summary>
-          <ul className={className}>{hidden.map((item, i) => renderItem(item, i + limit))}</ul>
-        </details>
-      )}
-    </>
-  )
-}
-
-const UNREADABLE_PREVIEW = 5
-const SOURCE_LOCATIONS_PREVIEW = 8
-
-/** The S2 import report inside the Imported draft box. Read-only. */
-function ImportReviewDetails({ review, status }) {
-  const resolved = status === 'complete' && review.status !== 'complete'
-  const text = IMPORT_STATUS_TEXT[status] ?? IMPORT_STATUS_TEXT[review.status]
-  const tone = status === 'complete' ? 'text-emerald-800' : 'text-amber-800'
-  return (
-    <div className="mt-2 space-y-1.5 text-xs">
-      <p className={tone}>
-        <strong>Import status: {text.label}.</strong>{' '}
-        {resolved
-          ? 'The parts that were missing from the file have now been filled in.'
-          : text.summary}
-      </p>
-      {!resolved && review.required.length > 0 && (
-        <div>
-          <p className="font-semibold text-amber-900">Required — not found in the file</p>
-          <ul className="list-disc space-y-0.5 pl-4 text-amber-900">
-            {review.required.map((item, i) => (
-              <li key={`r${i}`}>{item.message}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {review.recommended.length > 0 && (
-        <div>
-          <p className="font-semibold text-sky-900">Recommended — you may want to add</p>
-          <ul className="list-disc space-y-0.5 pl-4 text-sky-800">
-            {review.recommended.map((item, i) => (
-              <li key={`c${i}`}>{item.message}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {review.unreadable.length > 0 && (
-        <div>
-          <p className="font-semibold text-amber-900">Text that could not be read</p>
-          <ExpandableList
-            items={review.unreadable}
-            limit={UNREADABLE_PREVIEW}
-            className="list-disc space-y-0.5 pl-4 text-amber-900"
-            renderItem={(item, i) => <li key={`u${i}`}>{item.message}</li>}
-          />
-          <p className="text-sky-800">Compare these places with the original file, or upload the DOCX version.</p>
-        </div>
-      )}
-      {!resolved && review.placeholders.length > 0 && (
-        <div>
-          <p className="font-semibold text-amber-900">Placeholder names to replace</p>
-          <ul className="list-disc space-y-0.5 pl-4 text-amber-900">
-            {review.placeholders.map((item, i) => (
-              <li key={`p${i}`}>
-                {placeholderWhere(item)}: "{item.value}" was added because the file had no heading here.
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {review.excluded.length > 0 && (
-        <div>
-          <p className="font-semibold text-sky-900">Sections left out of the modules</p>
-          <p className="text-sky-800">
-            These sections are not learning objectives, so their lines were not added to any module:
-          </p>
-          <ul className="list-disc space-y-0.5 pl-4 text-sky-800">
-            {review.excluded.map((item) => (
-              <li key={item.kind}>
-                {item.label} ({item.count} line{item.count === 1 ? '' : 's'})
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {review.metadata.length > 0 && (
-        <details>
-          <summary className="cursor-pointer font-semibold text-sky-800">
-            Details found in the file ({review.metadata.length}) — for your reference, not applied
-          </summary>
-          <ul className="mt-1 space-y-0.5 text-sky-800">
-            {review.metadata.map((item, i) => (
-              <li key={`m${i}`}>
-                {item.label ? `${item.label}: ` : ''}{item.value}
-                {item.locator ? ` (${sourceLocationText(item.locator)})` : ''}
-              </li>
-            ))}
-          </ul>
-          <p className="mt-1 text-sky-700">
-            These were not copied into the syllabus context fields. Enter them there yourself if they apply.
-          </p>
-        </details>
-      )}
-    </div>
-  )
-}
-
-function sourceLocationText(locator) {
-  if (!locator || typeof locator !== 'object') return 'source location unavailable'
-  const parts = []
-  if (locator.page != null) parts.push(`page ${locator.page}`)
-  if (locator.paragraph != null) parts.push(`paragraph ${locator.paragraph}`)
-  if (locator.line != null) parts.push(`line ${locator.line}`)
-  return parts.join(', ') || 'source location unavailable'
+/** "PDF", "DOCX" or "a file", from the uploaded file's name. */
+function importedKind(extraction) {
+  const ext = (extraction?.source?.filename ?? '').split('.').pop()?.toLowerCase()
+  return ext === 'pdf' || ext === 'docx' ? ext.toUpperCase() : 'a file'
 }
 
 /** What a warning says about n linked quizzes. Grades are untouched, and it says so. */
@@ -1130,6 +1013,21 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
       topics: tree.modules[mIdx].topics.map((t, i) => (i === tIdx ? { ...t, ...patch } : t)),
     })
 
+  // A Confirm/Reject on a curriculum candidate (SyllabusValidationPanel).
+  // Functional update: two quick clicks must not overwrite each other.
+  const updateCurriculumRefs = (mIdx, tIdx, change) =>
+    setTree((t) => ({
+      ...t,
+      modules: t.modules.map((m, i) => (i !== mIdx ? m : {
+        ...m,
+        topics: m.topics.map((tp, j) => (j !== tIdx ? tp : { ...tp, curriculum_refs: change(tp.curriculum_refs ?? []) })),
+      })),
+    }))
+
+  // Confirm/Undo on a suggested sub-module link. Never moves anything.
+  const updateTopicLink = (a, b, linked, objective = null) =>
+    setTree((t) => ({ ...t, modules: setTopicLink(t.modules, a, b, linked, newId, objective) }))
+
   const toggleClass = (classId) => {
     if (assignedClassIds.includes(classId)) {
       setAssignedClassIds(assignedClassIds.filter((id) => id !== classId))
@@ -1151,31 +1049,7 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
     setSaving(true)
     setError(null)
     try {
-      const modules = tree.modules.map((m) => ({
-        id: m.id || newId(),
-        title: m.title,
-        description: m.description,
-        // Per-module release. Defaults to published so existing syllabi do not
-        // silently vanish from students the first time one is re-saved.
-        published: m.published !== false,
-        topics: m.topics.map((t) => ({
-          id: t.id || newId(),
-          title: t.title,
-          melc_code: t.melc_code ?? '',
-          melc_status: t.melc_status ?? null,
-          learning_objectives: t.objectivesText
-            .split('\n')
-            .map((line) => line.trim())
-            .filter(Boolean),
-          resources: (t.resources ?? []).map((r) => ({
-            id: r.id || newId(),
-            title: r.title,
-            resource_type: r.resource_type,
-            url: r.url ?? '',
-            content_markdown: r.content_markdown ?? '',
-          })),
-        })),
-      }))
+      const modules = toSavedModules(tree.modules, newId)
 
       // Persist only teacher-owned/explicit scope. Do not write
       // `resolvedScope`: a class-derived value must never become a saved
@@ -1259,9 +1133,7 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
           {isAiDraft && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2">
               <p className="text-sm text-indigo-800">
-                <strong>Not saved yet</strong> — this AI-generated draft lives on this screen
-                only. Review it below and check competency codes against your own MELC copy,
-                then save.
+                <strong>Not saved yet.</strong> Review the AI draft below, then save.
               </p>
               <button
                 type="button"
@@ -1276,39 +1148,15 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
           )}
           {isUploadedDraft && (
             <div data-import-status={liveImportStatus ?? undefined} className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900">
-              <strong>Imported draft</strong> — this syllabus was extracted from{' '}
-              {extraction?.source?.filename || 'your file'} and is not saved yet. Check the
-              module and objective boundaries against the original before saving.
-              {extraction?.source?.pages != null && (
-                <span> Source: {extraction.source.pages} page{extraction.source.pages === 1 ? '' : 's'}.</span>
-              )}
-              {(review ? review.warnings : extraction?.warnings ?? []).length > 0 && (
-                <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-xs text-sky-800">
-                  {(review ? review.warnings : extraction.warnings).map((warning) => (
-                    <li key={warning}>{warning}</li>
-                  ))}
+              Imported from {importedKind(extraction)}. Please review the extracted content before saving.
+              {/* The full import report stays internal; only what the teacher must act on shows here. */}
+              {liveImportStatus === 'incomplete' && review?.required.length > 0 && (
+                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-amber-900">
+                  {review.required.map((item, i) => <li key={`r${i}`}>{item.message}</li>)}
                 </ul>
               )}
-              {review && <ImportReviewDetails review={review} status={liveImportStatus} />}
-              {extraction?.source_locations?.length > 0 && (
-                <details className="mt-1.5">
-                  <summary className="cursor-pointer text-xs font-semibold text-sky-800">
-                    Source locations for {extraction.source_locations.length} extracted objectives
-                  </summary>
-                  <div className="mt-1 text-xs text-sky-800">
-                    <ExpandableList
-                      items={extraction.source_locations}
-                      limit={SOURCE_LOCATIONS_PREVIEW}
-                      className="space-y-0.5"
-                      renderItem={(item, index) => (
-                        <li key={`${item.module_index}:${item.topic_index}:${item.objective_index}:${index}`}>
-                          Module {(item.module_index ?? 0) + 1}, sub-module {(item.topic_index ?? 0) + 1},
-                          objective {(item.objective_index ?? 0) + 1}: {sourceLocationText(item.locator)}
-                        </li>
-                      )}
-                    />
-                  </div>
-                </details>
+              {liveImportStatus === 'partially_readable' && (
+                <p className="mt-1 text-xs text-amber-900">Some text in the file could not be read. Compare the draft with the original.</p>
               )}
             </div>
           )}
@@ -1335,11 +1183,10 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
           </label>
+          <SyllabusScopeFields scope={scope} onChange={setScope} />
         </div>
 
-        <SyllabusScopeFields scope={scope} onChange={setScope} />
-
-        <SyllabusValidationPanel tree={tree} scope={resolvedScope} autoCheck={autoCheck} />
+        <SyllabusValidationPanel tree={tree} scope={resolvedScope} autoCheck={autoCheck} onCurriculumChange={updateCurriculumRefs} onTopicLinkChange={updateTopicLink} />
 
         {tree.modules.map((module, mIdx) => (
           <div key={module._key} className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">

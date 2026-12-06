@@ -150,6 +150,8 @@ export async function validateSyllabusFull({ tree, scope = {} } = {}) {
   return {
     validation: response?.validation ?? null,
     semantic: response?.semantic ?? null,
+    // Syllabus-internal mapping (objective placement, related sub-modules).
+    internal: response?.internal ?? null,
   }
 }
 

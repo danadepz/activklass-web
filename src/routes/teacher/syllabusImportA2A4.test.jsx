@@ -80,29 +80,18 @@ describe('A2: an uploaded syllabus keeps its source', () => {
   })
 })
 
-describe('A3: long extraction diagnostics', () => {
-  it('shows the first five unreadable entries, then the rest behind a count', () => {
-    const html = render(partly({ unreadable: unreadable(30) }))
-    const visible = html.slice(0, html.indexOf('Show 25 more'))
-    expect(html).toContain('Show 25 more (30 in total)')
-    for (let i = 1; i <= 5; i += 1) expect(visible).toContain(`Unreadable text number ${i}.`)
-    expect(visible).not.toContain('Unreadable text number 6.')
-    // Nothing is lost: every entry is still in the page, inside the disclosure.
-    for (let i = 1; i <= 30; i += 1) expect(html).toContain(`Unreadable text number ${i}.`)
-    expect(html.indexOf('<details', html.indexOf('Unreadable text number 5.'))).toBeLessThan(html.indexOf('Unreadable text number 6.'))
-  })
-
-  it('adds no disclosure for a short list', () => {
-    const html = render(partly({ unreadable: unreadable(5) }))
-    expect(html).toContain('Unreadable text number 5.')
-    expect(html).not.toContain('more (')
-  })
-
-  it('keeps every source location reachable instead of dropping all but eight', () => {
-    const html = render(partly({ unreadable: unreadable(1), source_locations: locations(20) }))
-    expect(html).toContain('Show 12 more (20 in total)')
-    expect(html).toContain('objective 20: page 20')
-    expect(html).not.toContain('.and ')
+describe('A3: long extraction diagnostics stay internal', () => {
+  // The import report still carries every entry (nothing is dropped); the normal
+  // editor shows only the compact notice and a one-line hint, never the lists.
+  it('keeps all thirty unreadable entries in the review, and none of them on the page', () => {
+    const extraction = partly({ unreadable: unreadable(30), source_locations: locations(20) })
+    expect(importReview(extraction).unreadable).toHaveLength(30)
+    const html = render(extraction)
+    expect(html).toContain('Imported from PDF. Please review the extracted content before saving.')
+    expect(html).toContain('Some text in the file could not be read.')
+    for (const hidden of ['Unreadable text number', 'Show 25 more', 'objective 20: page 20', 'Source locations']) {
+      expect(html).not.toContain(hidden)
+    }
   })
 })
 
@@ -112,9 +101,9 @@ describe('A4: front_matter wording', () => {
     expect(review.excluded).toEqual([{ kind: 'front_matter', label: 'opening lines before the course title', count: 3 }])
   })
 
-  it('renders that label in the import review', () => {
+  it('is not rendered in the normal editor', () => {
     const html = render(partly({ import_status: 'complete', unreadable: [], excluded_sections: { front_matter: 2 } }))
-    expect(html).toContain('opening lines before the course title (2 lines)')
+    expect(html).not.toContain('opening lines before the course title')
     expect(html).not.toContain('front matter')
   })
 })

@@ -14,6 +14,10 @@ export const SYLLABUS_SCOPE_FIELDS = [
   { key: 'subject', label: 'Subject / Learning Area', group: 'identity', max: 200, placeholder: 'e.g. Science, Filipino, Philosophy, Bread and Pastry' },
   { key: 'subject_code', label: 'Subject Code', group: 'identity', max: 80, placeholder: 'Optional code' },
   { key: 'course_code', label: 'Course Code', group: 'identity', max: 80, placeholder: 'Optional course code' },
+  // Picks the curriculum-matching model: English or Tagalog. A saved Filipino is
+  // shown as Tagalog (the server routes it the same) but stored as it was; any
+  // other saved value (e.g. Taglish) is kept as-is and matching stays off.
+  { key: 'language', label: 'Language of Instruction', group: 'identity', max: 40, options: ['English', 'Tagalog'], aliases: { filipino: 'Tagalog', fil: 'Tagalog' } },
   { key: 'education_level', label: 'Education Level', group: 'level', max: 60, placeholder: 'e.g. High School, College, TVET' },
   { key: 'grade_level', label: 'Grade Level', group: 'level', max: 60, placeholder: 'e.g. Grade 8' },
   { key: 'year_level', label: 'Year Level', group: 'level', max: 60, placeholder: 'e.g. 2nd Year' },

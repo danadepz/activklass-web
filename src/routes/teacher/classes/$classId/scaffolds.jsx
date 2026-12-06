@@ -5,6 +5,8 @@ import { collection, doc, getDoc, getDocs, query, serverTimestamp, where } from 
 import { loadQuizWithKey } from '@/lib/quizAnswerKey'
 import { db } from '@/lib/firebase'
 import { draftToQuestions, generateQuiz, generateScaffoldMaterials } from '@/lib/ai'
+import { curriculumFor, curriculumLabel } from '@/lib/topicCurriculum'
+import { confirmedRelatedTopics } from '@/lib/topicRelations'
 import { classEducationalContext } from '@/lib/classForm'
 import { scaffoldRecipients } from '@/features/classes/scaffoldInitiation'
 import { scaffoldMaterialRequest } from '@/features/classes/scaffoldMaterialRequest'
@@ -86,6 +88,9 @@ async function loadScaffolds(classId) {
           title: t.title,
           moduleTitle: m.title,
           objectives: (t.learning_objectives ?? t.objectives ?? []).filter((o) => typeof o === 'string' && o.trim()),
+          curriculum_refs: t.curriculum_refs,
+          related_topic_ids: t.related_topic_ids,
+          related_topic_links: t.related_topic_links,
         })),
       )
     }
@@ -96,6 +101,7 @@ async function loadScaffolds(classId) {
     ...(syl?.modules ?? []).flatMap((m) => (m.topics ?? []).map((t) => ({ ...t, moduleTitle: m.title }))),
     ...extraTopics,
   ]
+  const topicPool = { modules: [{ topics: allTopicSources }] }
   for (const t of allTopicSources) {
     if (t.id && !knownTopicIds.has(t.id)) {
       knownTopicIds.add(t.id)
@@ -104,6 +110,10 @@ async function loadScaffolds(classId) {
         title: t.title,
         moduleTitle: t.moduleTitle,
         objectives: (t.learning_objectives ?? t.objectives ?? []).filter((o) => typeof o === 'string' && o.trim()),
+        // Teacher-confirmed curriculum matches; stale ones never come back.
+        curriculum: curriculumFor(t),
+        // Teacher-confirmed related sub-modules only (lib/topicRelations.js).
+        relatedTopics: confirmedRelatedTopics(topicPool, t.id),
       })
     }
   }
@@ -1027,6 +1037,7 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
           </button>
           <span style={{ fontSize: 11.5, color: muted }}>{plan.mastery_at_creation == null ? 'Teacher-selected support; no assessment evidence is used.' : targetedEvidence.hasScoredEvidence ? 'Recorded results guide this draft; pending work is excluded.' : 'No finalized scored evidence is available; this draft will use the selected topic and objectives.'} Generated content is for your review and editing.</span>
         </div>
+        {curriculumLabel(plan.curriculum_refs) && <p className="mt-3" style={{ fontSize: 12, color: muted }}>Curriculum (confirmed on the syllabus when this plan was made): {curriculumLabel(plan.curriculum_refs)}</p>}
         {(syllabusTopics.find((item) => item.id === plan.topic_id)?.objectives ?? []).length > 0 && <fieldset className="mt-3 rounded-lg border p-3" style={{ borderColor: 'rgba(14,42,92,0.14)' }}><legend style={{ fontSize: 12, fontWeight: 700, color: muted }}>Learning objectives (optional)</legend>{syllabusTopics.find((item) => item.id === plan.topic_id).objectives.map((objective) => <label key={objective} className="flex items-start gap-2 py-1" style={{ fontSize: 12, color: ink }}><input type="checkbox" checked={selectedObjectives.includes(objective)} onChange={() => setSelectedObjectives((old) => old.includes(objective) ? old.filter((x) => x !== objective) : [...old, objective])} />{objective}</label>)}</fieldset>}
         {materialsSaved && <p role="status" aria-live="polite" style={{ fontSize: 11.5, color: green, margin: '6px 0 0' }}>Private draft saved automatically.</p>}
         {materialsError && <p role="alert" style={{ fontSize: 12, color: red, margin: '6px 0 0' }}>{materialsError}</p>}
@@ -1319,6 +1330,7 @@ export default function ScaffoldTopicsPage() {
         topicTitle: topic.title,
         targetStudentIds: targets,
         mastery: mode === 'teacher' ? null : recordedMastery,
+        curriculumRefs: topic.curriculum ?? [],
       })
       await refresh()
       setEditingPlan(newRemediationPlanEditorState(ref.id, {
@@ -1328,6 +1340,7 @@ export default function ScaffoldTopicsPage() {
         topicTitle: topic.title,
         targetStudentIds: targets,
         mastery: mode === 'teacher' ? null : recordedMastery,
+        curriculumRefs: topic.curriculum ?? [],
       }))
     } catch (err) {
       setError(err.message)
@@ -1460,7 +1473,12 @@ export default function ScaffoldTopicsPage() {
     setBusy(`materials:${plan.id}`)
     setError(null)
     try {
-      return await generateScaffoldMaterials(scaffoldMaterialRequest({ plan, evidence, objectives, clazz: data?.clazz }))
+      // The plan's snapshot first; an older plan without one uses the topic's current matches.
+      const curriculumRefs = plan.curriculum_refs?.length
+        ? plan.curriculum_refs
+        : (data?.topics ?? []).find((t) => t.id === plan.topic_id)?.curriculum ?? []
+      const relatedTopics = (data?.topics ?? []).find((t) => t.id === plan.topic_id)?.relatedTopics ?? []
+      return await generateScaffoldMaterials(scaffoldMaterialRequest({ plan, evidence, objectives, clazz: data?.clazz, curriculumRefs, relatedTopics }))
     } catch (err) {
       setError(err.message)
       throw err
@@ -1611,6 +1629,7 @@ export default function ScaffoldTopicsPage() {
                 <div className="mb-3.5 flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <div style={{ fontSize: 16, fontWeight: 700, color: ink }}>{t.title}</div>
+                    {curriculumLabel(t.curriculum) && <div style={{ fontSize: 11.5, color: muted, marginTop: 3 }}>Curriculum: {curriculumLabel(t.curriculum)}</div>}
                     <div className="mt-1 flex items-center gap-2.5" style={{ fontSize: 12, color: muted }}>
                       <span style={{ ...mono, color: blueText, fontWeight: 600 }}>{t.moduleTitle}</span>
                       <span>·</span>
@@ -1686,7 +1705,7 @@ export default function ScaffoldTopicsPage() {
           <div className="overflow-x-auto" style={{ background: '#FFFFFF', border: `1px solid ${line}`, borderRadius: 16 }}>
             {developing.map((t) => (
               <div key={t.id} className="grid items-center gap-4 min-w-[720px]" style={{ gridTemplateColumns: '1fr 160px 120px 80px 120px', padding: '14px 22px', borderBottom: '1px solid rgba(14,42,92,0.05)' }}>
-                <div style={{ fontSize: 14, fontWeight: 700, color: ink }}>{t.title}</div>
+                <div style={{ fontSize: 14, fontWeight: 700, color: ink }}>{t.title}{curriculumLabel(t.curriculum) && <div style={{ fontSize: 11.5, color: muted, marginTop: 2, fontWeight: 400 }}>Curriculum: {curriculumLabel(t.curriculum)}</div>}</div>
                 <div style={{ ...mono, fontSize: 12, color: blueText, fontWeight: 600 }}>{t.moduleTitle}</div>
                 <div style={{ fontSize: 12, color: muted }}>{t.studentsAffected} need help</div>
                 <div style={{ ...mono, fontSize: 13, fontWeight: 700, color: goldDeep, textAlign: 'right' }}>{t.mastery}%</div>
@@ -1709,6 +1728,7 @@ export default function ScaffoldTopicsPage() {
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div>
                     <div style={{ fontSize: 16, fontWeight: 700, color: ink }}>{t.title}</div>
+                    {curriculumLabel(t.curriculum) && <div style={{ fontSize: 11.5, color: muted, marginTop: 3 }}>Curriculum: {curriculumLabel(t.curriculum)}</div>}
                     <div className="mt-1 flex items-center gap-2.5" style={{ fontSize: 12, color: muted }}>
                       <span style={{ ...mono, color: blueText, fontWeight: 600 }}>{t.moduleTitle}</span>
                       <span>·</span>
@@ -1873,7 +1893,7 @@ export default function ScaffoldTopicsPage() {
           <div className="overflow-x-auto" style={{ background: '#FFFFFF', border: `1px solid ${line}`, borderRadius: 16 }}>
             {mastered.map((t) => (
               <div key={t.id} className="grid items-center gap-4 min-w-[720px]" style={{ gridTemplateColumns: '1fr 180px 80px 120px 90px', padding: '14px 22px', borderBottom: '1px solid rgba(14,42,92,0.05)' }}>
-                <div style={{ fontSize: 14, fontWeight: 700, color: ink }}>{t.title}</div>
+                <div style={{ fontSize: 14, fontWeight: 700, color: ink }}>{t.title}{curriculumLabel(t.curriculum) && <div style={{ fontSize: 11.5, color: muted, marginTop: 2, fontWeight: 400 }}>Curriculum: {curriculumLabel(t.curriculum)}</div>}</div>
                 <div style={{ ...mono, fontSize: 12, color: blueText, fontWeight: 600 }}>{t.moduleTitle}</div>
                 <div style={{ ...mono, fontSize: 13, fontWeight: 700, color: green, textAlign: 'right' }}>{t.mastery}%</div>
                 <div style={{ height: 6, background: 'rgba(14,42,92,0.07)', borderRadius: 999, overflow: 'hidden' }}>

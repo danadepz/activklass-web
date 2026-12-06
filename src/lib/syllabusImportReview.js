@@ -158,7 +158,7 @@ export function importAcknowledgementPrompt(status) {
     title: partly ? 'Save a partly readable import?' : 'Save an incomplete import?',
     message: partly
       ? 'Some text in the original file could not be read, so this draft may be missing parts of it. Save only if you have compared it with the original. You will not be asked again for this draft.'
-      : 'Some required parts (listed in the Imported draft box) are still missing. You can save now and finish them later. You will not be asked again for this draft.',
+      : 'Some required parts (listed in the import notice at the top) are still missing. You can save now and finish them later. You will not be asked again for this draft.',
     confirmLabel: 'Save anyway',
     cancelLabel: 'Keep editing',
   }

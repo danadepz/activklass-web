@@ -12,6 +12,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { toDraftState } from './syllabus'
 import SyllabusScopeFields from './SyllabusScopeFields'
+import { normalizeScope } from '@/lib/syllabusScope'
 
 const read = (rel) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
 
@@ -82,8 +83,58 @@ describe('teacher scope editor', () => {
       expect(html).toContain(`data-scope-field="${key}"`)
     }
     expect(html).not.toMatch(/data-scope-field="[^"]+"[^>]*required/)
-    expect(html).toContain('No subject, grade, code or institution is used to')
-    expect(html).toContain('guess a curriculum')
+    // The main syllabus information is on the page; the rest is under a collapsed "More details".
+    const fold = html.indexOf('<details')
+    expect(html).not.toContain('<details open')
+    expect(html.slice(fold)).toContain('More details')
+    for (const key of ['subject', 'education_level', 'grade_level', 'year_level', 'program', 'language']) {
+      expect(html.indexOf(`data-scope-field="${key}"`)).toBeLessThan(fold)
+    }
+    for (const key of ['subject_code', 'course_code', 'strand', 'training_level', 'qualification_level',
+      'institution_id', 'curriculum', 'country', 'jurisdiction', 'semester', 'quarter']) {
+      expect(html.indexOf(`data-scope-field="${key}"`)).toBeGreaterThan(fold)
+    }
+  })
+
+  const languageSelect = (scope) => {
+    const html = renderToStaticMarkup(createElement(SyllabusScopeFields, { scope, onChange: () => {} }))
+    return html.slice(html.indexOf('<select data-scope-field="language"'), html.indexOf('</select>') + 9)
+  }
+  const optionValues = (select) => [...select.matchAll(/<option value="([^"]*)"/g)].map((m) => m[1])
+
+  it('offers exactly two languages, English and Tagalog', () => {
+    const select = languageSelect({})
+    expect(optionValues(select)).toEqual(['', 'English', 'Tagalog'])
+    expect(select).not.toMatch(/filipino|taglish|mixed/i)
+  })
+
+  it('shows a saved Filipino as Tagalog without writing anything, and keeps it stored as Filipino', () => {
+    for (const saved of ['Filipino', 'filipino', ' fil ']) {
+      const select = languageSelect({ language: saved })
+      expect(optionValues(select)).toEqual(['', 'English', 'Tagalog'])
+      expect(select).toContain('<option value="Tagalog" selected="">Tagalog</option>')
+      expect(select).not.toMatch(/filipino|not supported/i)
+    }
+    const changes = []
+    renderToStaticMarkup(createElement(SyllabusScopeFields, { scope: { language: 'Filipino' }, onChange: (s) => changes.push(s) }))
+    expect(changes).toEqual([])
+    expect(normalizeScope({ language: 'Filipino' })).toEqual({ language: 'Filipino' })
+  })
+
+  it('keeps a Taglish value saved earlier, selected and labelled, instead of erasing or re-labelling it', () => {
+    const select = languageSelect({ language: 'Taglish' })
+    expect(optionValues(select)).toEqual(['', 'English', 'Tagalog', 'Taglish'])
+    expect(select).toContain('<option value="Taglish" disabled="" selected="">Taglish (not supported - choose English or Tagalog)</option>')
+    expect(normalizeScope({ language: 'Taglish' })).toEqual({ language: 'Taglish' })
+  })
+
+  it('shows how many hidden details are filled in, keeping their saved values', () => {
+    const html = renderToStaticMarkup(
+      createElement(SyllabusScopeFields, { scope: { subject_code: 'IT101', strand: '  ', curriculum: 'CHED' }, onChange: () => {} }),
+    )
+    expect(html).toContain('More details (2 filled in)')
+    expect(html).toContain('value="IT101"')
+    expect(html).toContain('value="CHED"')
   })
 })
 
