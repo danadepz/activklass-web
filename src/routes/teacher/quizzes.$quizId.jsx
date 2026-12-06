@@ -16,6 +16,7 @@ import { describeBankResult } from '@/lib/questionBank'
 import { SCORING_POLICIES, describePostScoresLine, describeSyncResult, quizzesToAutoPost } from '@/lib/quizToRecord'
 import { describeWindow, fromQuiz } from '@/lib/deliverables'
 import { topicOptions, topicPatch } from '@/lib/quizTopics'
+import { curriculumForAny, curriculumLabel } from '@/lib/topicCurriculum'
 import { LAB, componentTrack, hasLab } from '@/lib/grading'
 import {
   DETAIL_OPTIONS,
@@ -273,7 +274,9 @@ export function toPayload(q) {
   return base
 }
 
-export function QuestionCard({ q, index, update, remove, moveUp, moveDown, saveToBank, showBankAction = true, showStructureActions = true }) {
+export function QuestionCard({ q, index, update, remove, moveUp, moveDown, saveToBank, showBankAction = true, showStructureActions = true, curriculumRefs = [] }) {
+  // The teacher-confirmed curriculum match for the objective this question names.
+  const objectiveCurriculum = q.objective ? curriculumLabel(curriculumRefs.filter((row) => row.objective === q.objective.trim())) : ''
   const [bankIt, banking] = useAsyncAction(saveToBank)
   const setOptions = (options) => update({ options })
   return (
@@ -318,6 +321,11 @@ export function QuestionCard({ q, index, update, remove, moveUp, moveDown, saveT
       {q.ai_generated && !q.off_objective && q.objective && (
         <p style={{ margin: '8px 0 0', fontSize: 11.5, color: faint, lineHeight: 1.5 }}>
           Assesses: {q.objective}
+        </p>
+      )}
+      {objectiveCurriculum && (
+        <p style={{ margin: '4px 0 0', fontSize: 11.5, color: faint, lineHeight: 1.5 }}>
+          Curriculum (teacher-confirmed): {objectiveCurriculum}
         </p>
       )}
 
@@ -1852,6 +1860,8 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
   // from is not ticked. Shown as its own row, kept on save, so unticking a
   // class does not silently unfile the quiz.
   const topicOrphaned = !!settings.topic_id && !topicChoices.some((t) => t.id === settings.topic_id)
+  // Confirmed curriculum matches of the picked sub-module (lib/topicCurriculum.js).
+  const topicCurriculum = curriculumForAny(Object.values(syllabusByClass).map((s) => s?.data), settings.topic_id)
 
   /* Everything below exists because the most expensive thing this screen can
      do is lose questions a teacher typed by hand. Authoring a quiz is twenty
@@ -2186,6 +2196,11 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
                 ? 'The assigned class has no syllabus yet, so there is nothing to file this under.'
                 : 'Files the quiz under this sub-module on the Modules tab and Scaffold Topics, and in the student’s review guide. Any quiz — generated or written by hand — can be moved here.'}
           </p>
+          {topicCurriculum.length > 0 && (
+            <p style={{ fontSize: 12, color: muted, margin: '4px 0 0', lineHeight: 1.5 }}>
+              Curriculum (teacher-confirmed on the syllabus): {curriculumLabel(topicCurriculum)}
+            </p>
+          )}
         </div>
         <div>
           <label style={labelStyle}>Instructions (Optional)</label>
@@ -2378,6 +2393,7 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
           moveUp={() => i > 0 && setQuestions(questions.map((x, j) => (j === i - 1 ? questions[i] : j === i ? questions[i - 1] : x)))}
           moveDown={() => i < questions.length - 1 && setQuestions(questions.map((x, j) => (j === i ? questions[i + 1] : j === i + 1 ? questions[i] : x)))}
           saveToBank={() => handleSaveToBank(q)}
+          curriculumRefs={topicCurriculum}
         />
       ))}
 

@@ -122,9 +122,10 @@ export function createRemediationPlan({
   quizId = null,
   targetStudentIds = [],
   mastery = null,
+  curriculumRefs = [],
 }) {
   return addDoc(collection(db, 'remediations'), newRemediationPlanData({
-    classId, teacherId, topicId, topicTitle, guidance, quizId, targetStudentIds, mastery,
+    classId, teacherId, topicId, topicTitle, guidance, quizId, targetStudentIds, mastery, curriculumRefs,
   }))
 }
 
@@ -138,6 +139,7 @@ export function newRemediationPlanData({
   quizId = null,
   targetStudentIds = [],
   mastery = null,
+  curriculumRefs = [],
 }) {
   return {
     kind: PARENT_KIND,
@@ -161,6 +163,11 @@ export function newRemediationPlanData({
     independent_practice_quiz_id: null,
     target_student_ids: targetStudentIds,
     mastery_at_creation: mastery,
+    // Snapshot of the topic's teacher-confirmed curriculum matches when the
+    // plan was made (lib/topicCurriculum.js), so a later syllabus edit does
+    // not rewrite what this plan was aimed at. Teacher-only: not copied onto
+    // student assignments.
+    curriculum_refs: (curriculumRefs ?? []).filter((row) => row?.decision === 'confirmed'),
     status: REMEDIATION_DRAFT,
     created_at: serverTimestamp(),
     updated_at: serverTimestamp(),

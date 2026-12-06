@@ -25,3 +25,24 @@ describe('scaffold material generation request', () => {
     expect(scaffoldMaterialRequest({ plan: { topic: 'Place value', mastery_at_creation: 45 }, evidence }).learningEvidence).toEqual(evidence.aiEvidence)
   })
 })
+
+describe('teacher-confirmed curriculum competencies reach scaffold generation', () => {
+  const row = (reference_id, decision, original_text) => ({ objective: 'Count to twenty', decision, reference_id, original_text })
+
+  it('sends confirmed competencies, once each, after the objectives', () => {
+    const request = scaffoldMaterialRequest({
+      plan: { topic: 'Counting', mastery_at_creation: null },
+      objectives: ['Count to twenty'],
+      curriculumRefs: [row('syn-a', 'confirmed', 'Count objects up to twenty.'), row('syn-a', 'confirmed', 'Count objects up to twenty.')],
+    })
+    expect(request.topic).toBe('Counting\n\nSelected learning objectives:\n- Count to twenty\n\nTeacher-confirmed curriculum competencies:\n- Count objects up to twenty.')
+  })
+
+  it('never sends a rejected candidate, and adds nothing when none is confirmed', () => {
+    const request = scaffoldMaterialRequest({
+      plan: { topic: 'Counting', mastery_at_creation: null },
+      curriculumRefs: [row('syn-b', 'rejected', 'Describe motion.')],
+    })
+    expect(request.topic).toBe('Counting')
+  })
+})
