@@ -1,4 +1,5 @@
 import { pruneCurriculumRefs } from './topicCurriculum'
+import { pruneRelatedTopicIds } from './topicRelations'
 
 /**
  * The `modules` a save writes, from editor state. One function for every
@@ -7,7 +8,8 @@ import { pruneCurriculumRefs } from './topicCurriculum'
  * was a decision about wording that no longer exists.
  */
 export function toSavedModules(modules, makeId) {
-  return (modules ?? []).map((m) => ({
+  // Links to a deleted topic are dropped once every topic has its final id.
+  return pruneRelatedTopicIds((modules ?? []).map((m) => ({
     id: m.id || makeId(),
     title: m.title,
     description: m.description,
@@ -26,6 +28,8 @@ export function toSavedModules(modules, makeId) {
         melc_status: t.melc_status ?? null,
         learning_objectives,
         curriculum_refs: pruneCurriculumRefs(t.curriculum_refs, learning_objectives),
+        related_topic_ids: t.related_topic_ids ?? [],
+        related_topic_links: t.related_topic_links ?? [],
         resources: (t.resources ?? []).map((r) => ({
           id: r.id || makeId(),
           title: r.title,
@@ -35,5 +39,5 @@ export function toSavedModules(modules, makeId) {
         })),
       }
     }),
-  }))
+  })))
 }

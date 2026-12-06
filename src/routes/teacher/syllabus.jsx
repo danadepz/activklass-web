@@ -18,6 +18,7 @@ import GenerationProgress from '@/components/ui/GenerationProgress'
 import { uploadAttachment, isSafeLink } from '@/lib/attachments'
 import { extractSyllabusFile, validateSyllabusFile } from '@/lib/syllabusExtraction'
 import { toSavedModules } from '@/lib/syllabusSave'
+import { setTopicLink } from '@/lib/topicRelations'
 import {
   confirmImportBeforeSave,
   effectiveImportStatus,
@@ -78,6 +79,9 @@ export function toDraftState(tree, source) {
         // Teacher-decided curriculum matches (lib/topicCurriculum.js). Carried
         // through untouched; stale rows are dropped at save, not here.
         curriculum_refs: Array.isArray(t.curriculum_refs) ? t.curriculum_refs : [],
+        // Teacher-confirmed links to other sub-modules (lib/topicRelations.js).
+        related_topic_ids: Array.isArray(t.related_topic_ids) ? t.related_topic_ids : [],
+        related_topic_links: Array.isArray(t.related_topic_links) ? t.related_topic_links : [],
         resources: (t.resources ?? []).map((r) => ({
           _key: newKey(),
           id: r.id ?? null,
@@ -1020,6 +1024,10 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
       })),
     }))
 
+  // Confirm/Undo on a suggested sub-module link. Never moves anything.
+  const updateTopicLink = (a, b, linked, objective = null) =>
+    setTree((t) => ({ ...t, modules: setTopicLink(t.modules, a, b, linked, newId, objective) }))
+
   const toggleClass = (classId) => {
     if (assignedClassIds.includes(classId)) {
       setAssignedClassIds(assignedClassIds.filter((id) => id !== classId))
@@ -1178,7 +1186,7 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
           <SyllabusScopeFields scope={scope} onChange={setScope} />
         </div>
 
-        <SyllabusValidationPanel tree={tree} scope={resolvedScope} autoCheck={autoCheck} onCurriculumChange={updateCurriculumRefs} />
+        <SyllabusValidationPanel tree={tree} scope={resolvedScope} autoCheck={autoCheck} onCurriculumChange={updateCurriculumRefs} onTopicLinkChange={updateTopicLink} />
 
         {tree.modules.map((module, mIdx) => (
           <div key={module._key} className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">

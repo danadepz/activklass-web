@@ -6,6 +6,7 @@ import { loadQuizWithKey } from '@/lib/quizAnswerKey'
 import { db } from '@/lib/firebase'
 import { draftToQuestions, generateQuiz, generateScaffoldMaterials } from '@/lib/ai'
 import { curriculumFor, curriculumLabel } from '@/lib/topicCurriculum'
+import { confirmedRelatedTopics } from '@/lib/topicRelations'
 import { classEducationalContext } from '@/lib/classForm'
 import { scaffoldRecipients } from '@/features/classes/scaffoldInitiation'
 import { scaffoldMaterialRequest } from '@/features/classes/scaffoldMaterialRequest'
@@ -88,6 +89,8 @@ async function loadScaffolds(classId) {
           moduleTitle: m.title,
           objectives: (t.learning_objectives ?? t.objectives ?? []).filter((o) => typeof o === 'string' && o.trim()),
           curriculum_refs: t.curriculum_refs,
+          related_topic_ids: t.related_topic_ids,
+          related_topic_links: t.related_topic_links,
         })),
       )
     }
@@ -98,6 +101,7 @@ async function loadScaffolds(classId) {
     ...(syl?.modules ?? []).flatMap((m) => (m.topics ?? []).map((t) => ({ ...t, moduleTitle: m.title }))),
     ...extraTopics,
   ]
+  const topicPool = { modules: [{ topics: allTopicSources }] }
   for (const t of allTopicSources) {
     if (t.id && !knownTopicIds.has(t.id)) {
       knownTopicIds.add(t.id)
@@ -108,6 +112,8 @@ async function loadScaffolds(classId) {
         objectives: (t.learning_objectives ?? t.objectives ?? []).filter((o) => typeof o === 'string' && o.trim()),
         // Teacher-confirmed curriculum matches; stale ones never come back.
         curriculum: curriculumFor(t),
+        // Teacher-confirmed related sub-modules only (lib/topicRelations.js).
+        relatedTopics: confirmedRelatedTopics(topicPool, t.id),
       })
     }
   }
@@ -1471,7 +1477,8 @@ export default function ScaffoldTopicsPage() {
       const curriculumRefs = plan.curriculum_refs?.length
         ? plan.curriculum_refs
         : (data?.topics ?? []).find((t) => t.id === plan.topic_id)?.curriculum ?? []
-      return await generateScaffoldMaterials(scaffoldMaterialRequest({ plan, evidence, objectives, clazz: data?.clazz, curriculumRefs }))
+      const relatedTopics = (data?.topics ?? []).find((t) => t.id === plan.topic_id)?.relatedTopics ?? []
+      return await generateScaffoldMaterials(scaffoldMaterialRequest({ plan, evidence, objectives, clazz: data?.clazz, curriculumRefs, relatedTopics }))
     } catch (err) {
       setError(err.message)
       throw err

@@ -46,3 +46,15 @@ describe('teacher-confirmed curriculum competencies reach scaffold generation', 
     expect(request.topic).toBe('Counting')
   })
 })
+
+describe('only teacher-linked related sub-modules reach scaffold generation', () => {
+  const plan = { topic: 'Decimals', mastery_at_creation: null }
+  it('adds confirmed related sub-modules as prerequisite context', () => {
+    const request = scaffoldMaterialRequest({ plan, relatedTopics: [{ id: 't1', title: 'Fractions', objectives: ['Add fractions', 'Compare fractions'] }] })
+    expect(request.topic).toContain('Related sub-modules the teacher linked (prerequisite context, not new content):\n- Fractions: Add fractions; Compare fractions')
+  })
+  it('sends nothing extra when no link was confirmed', () => {
+    expect(scaffoldMaterialRequest({ plan }).topic).toBe('Decimals')
+    expect(scaffoldMaterialRequest({ plan, relatedTopics: [{ title: '  ' }] }).topic).toBe('Decimals')
+  })
+})

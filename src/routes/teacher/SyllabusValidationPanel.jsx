@@ -18,6 +18,7 @@ import {
   curriculumDecisionChange,
   decisionFor,
 } from '@/lib/topicCurriculum'
+import { topicsLinked } from '@/lib/topicRelations'
 
 function scopeKey(scope) {
   const clean = scope && typeof scope === 'object' ? scope : {}
@@ -142,8 +143,107 @@ export function SemanticSummary({ semantic, tree = null, onCurriculumChange = nu
   return <Status>Curriculum suggestions are unavailable right now. You can still edit and save the syllabus.</Status>
 }
 
+const position = (item) => ({ moduleIndex: item.module_index, topicIndex: item.topic_index })
+const pairKey = (a, b) => [`${a.module_index}:${a.topic_index}`, `${b.module_index}:${b.topic_index}`].sort().join('|')
+
+function topicName(tree, item) {
+  return tree?.modules?.[item.module_index]?.topics?.[item.topic_index]?.title || item.title || 'Untitled sub-module'
+}
+
+function LinkControls({ linked, onLink, onDismiss }) {
+  const button = 'rounded border px-2 py-0.5 text-[11px] font-semibold transition'
+  if (linked) {
+    return (
+      <span className="ml-1 inline-flex items-center gap-1">
+        <span className="font-semibold text-emerald-700">Linked by you</span>
+        <button type="button" className={`${button} border-slate-200 text-slate-600 hover:bg-slate-50`} onClick={() => onLink(false)}>Undo</button>
+      </span>
+    )
+  }
+  return (
+    <span className="ml-1 inline-flex flex-wrap items-center gap-1">
+      <button type="button" className={`${button} border-emerald-200 text-emerald-700 hover:bg-emerald-50`} onClick={() => onLink(true)}>Confirm</button>
+      <button type="button" className={`${button} border-slate-200 text-slate-600 hover:bg-slate-50`} onClick={onDismiss}>Dismiss</button>
+    </span>
+  )
+}
+
+/**
+ * Suggestions from comparing the syllabus with itself: an objective that may
+ * fit another sub-module, and sub-modules in different modules that look
+ * related. Collapsed and optional. Confirm only LINKS two sub-modules (used as
+ * prerequisite context for scaffolds); nothing is moved. Dismiss hides a
+ * suggestion for this session and stores nothing. No scores or model names.
+ */
+export function InternalSummary({ internal, tree = null, onTopicLinkChange = null }) {
+  const [dismissed, setDismissed] = useState(() => new Set())
+  if (internal?.status !== 'ok') return null
+  const hide = (key) => setDismissed((d) => new Set(d).add(key))
+  const linked = (a, b) => topicsLinked(tree?.modules, position(a), position(b))
+  const link = (a, b, objective = null) => (on) => onTopicLinkChange?.(position(a), position(b), on, objective)
+
+  const placements = (internal.placements ?? []).filter((p) => p.alternative_ranks_higher && p.alternative
+    && !dismissed.has(`p:${p.module_index}:${p.topic_index}:${p.objective_index}`))
+  const seen = new Set()
+  const related = []
+  for (const topic of internal.related ?? []) {
+    const other = topic.related?.[0]
+    if (!other) continue
+    const key = pairKey(topic, other)
+    if (seen.has(key) || dismissed.has(`r:${key}`)) continue
+    seen.add(key)
+    related.push({ topic, other, key })
+  }
+  if (!placements.length && !related.length) return null
+  const actions = Boolean(onTopicLinkChange)
+  const box = 'rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600'
+  const row = 'rounded border border-slate-200 bg-white px-2.5 py-2'
+
+  return (
+    <div className="space-y-2">
+      {placements.length > 0 && (
+        <details className={box}>
+          <summary className="cursor-pointer font-medium text-slate-700">
+            Objective placement: {placements.length} to review (optional)
+          </summary>
+          <p className="mt-1.5">These objectives read closer to another sub-module. Nothing is moved; edit the syllabus yourself if you agree.{actions ? ' Confirm links the two sub-modules for scaffolds.' : ''}</p>
+          <ul className="mt-2 space-y-2">
+            {placements.map((p) => (
+              <li key={`${p.module_index}:${p.topic_index}:${p.objective_index}`} className={row}>
+                <p className="font-semibold text-slate-800">{p.text}</p>
+                <p className="mt-1">
+                  In <span className="text-slate-700">{topicName(tree, p)}</span>; may also fit <span className="text-slate-700">{topicName(tree, p.alternative)}</span>.
+                  {actions && <LinkControls linked={linked(p, p.alternative)} onLink={link(p, p.alternative, p.text)} onDismiss={() => hide(`p:${p.module_index}:${p.topic_index}:${p.objective_index}`)} />}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {related.length > 0 && (
+        <details className={box}>
+          <summary className="cursor-pointer font-medium text-slate-700">
+            Related topics: {related.length} to review (optional)
+          </summary>
+          <p className="mt-1.5">Sub-modules in different modules that look related.{actions ? ' Confirm links them, so a scaffold on one can draw on the other. Nothing is linked until you confirm.' : ''}</p>
+          <ul className="mt-2 space-y-2">
+            {related.map(({ topic, other, key }) => (
+              <li key={key} className={row}>
+                <span className="font-semibold text-slate-800">{topicName(tree, topic)}</span>
+                <span className="mx-1 text-slate-500">and</span>
+                <span className="font-semibold text-slate-800">{topicName(tree, other)}</span>
+                {actions && <LinkControls linked={linked(topic, other)} onLink={link(topic, other)} onDismiss={() => hide(`r:${key}`)} />}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  )
+}
+
 /** The result summary, exported so its contract can be tested without a click. */
-export function ValidationSummary({ report, semantic = null, tree = null, onCurriculumChange = null }) {
+export function ValidationSummary({ report, semantic = null, internal = null, tree = null, onCurriculumChange = null, onTopicLinkChange = null }) {
   if (!report) return null
   const findings = validationFindings(report)
 
@@ -179,13 +279,15 @@ export function ValidationSummary({ report, semantic = null, tree = null, onCurr
       )}
 
       <SemanticSummary semantic={semantic} tree={tree} onCurriculumChange={onCurriculumChange} />
+      <InternalSummary internal={internal} tree={tree} onTopicLinkChange={onTopicLinkChange} />
     </div>
   )
 }
 
-export default function SyllabusValidationPanel({ tree, scope = {}, autoCheck = false, onCurriculumChange = null }) {
+export default function SyllabusValidationPanel({ tree, scope = {}, autoCheck = false, onCurriculumChange = null, onTopicLinkChange = null }) {
   const [report, setReport] = useState(null)
   const [semantic, setSemantic] = useState(null)
+  const [internal, setInternal] = useState(null)
   const [checkedKey, setCheckedKey] = useState(null)
   const autoAttempted = useRef(false)
   const [error, setError] = useState(null)
@@ -203,6 +305,7 @@ export default function SyllabusValidationPanel({ tree, scope = {}, autoCheck = 
       if (!result.validation) throw new Error('The server returned no validation report.')
       setReport(result.validation)
       setSemantic(result.semantic)
+      setInternal(result.internal ?? null)
       setCheckedKey(requestKey)
     } catch (err) {
       // Deliberately not a toast and deliberately not a block: this panel is
@@ -210,6 +313,7 @@ export default function SyllabusValidationPanel({ tree, scope = {}, autoCheck = 
       setError(err?.message || 'The check could not be completed.')
       setReport(null)
       setSemantic(null)
+      setInternal(null)
       setCheckedKey(null)
     } finally {
       setBusy(false)
@@ -265,7 +369,7 @@ export default function SyllabusValidationPanel({ tree, scope = {}, autoCheck = 
         </p>
       )}
 
-      {report && !stale && <ValidationSummary report={report} semantic={semantic} tree={tree} onCurriculumChange={onCurriculumChange} />}
+      {report && !stale && <ValidationSummary report={report} semantic={semantic} internal={internal} tree={tree} onCurriculumChange={onCurriculumChange} onTopicLinkChange={onTopicLinkChange} />}
     </section>
   )
 }
