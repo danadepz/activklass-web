@@ -5,7 +5,7 @@ import SubscriptionCostBreakdown from '@/components/subscription/SubscriptionCos
 import PaymentConfirmModal from '@/components/subscription/PaymentConfirmModal'
 import PaymentOptionPicker from '@/components/subscription/PaymentOptionPicker'
 import { fetchSubscriptionQuote } from '@/lib/subscription'
-import { confirmPayment, legacyQuoteToCosting } from '@/lib/subscriptionPayment'
+import { confirmPayment, legacyQuoteToCosting, paidNow } from '@/lib/subscriptionPayment'
 import { ink, muted, line, red } from '@/theme'
 
 /**
@@ -16,16 +16,47 @@ import { ink, muted, line, red } from '@/theme'
  * When the server requires approved Terms that are not configured yet,
  * checkout stays closed (the backend refuses it too) and the page says so
  * in plain words.
+ *
+ * `initialOption` starts the picker on the option chosen at registration (an
+ * approved school's pay page); `onOptionChange` lets that page save a change
+ * before paying. A failed save puts the picker back and says why.
  */
-export default function SubscriptionQuoteReview({ ownerId, disabled = false, onContinue }) {
+export default function SubscriptionQuoteReview({ ownerId, disabled = false, onContinue, initialOption = 'full', onOptionChange }) {
   const [confirming, setConfirming] = useState(false)
   const [openCount, setOpenCount] = useState(0)
-  const [option, setOption] = useState('full')
-  // Pay Now keeps the popup open until the browser leaves for checkout: a
-  // refusal is shown beside the button, not rendered off-screen behind a
-  // popup that already closed (which read as "Pay Now does nothing").
+  const [option, setOption] = useState(initialOption === 'half' ? 'half' : 'full')
+  const [optionError, setOptionError] = useState('')
+  const [savingOption, setSavingOption] = useState(false)
+  // Pay Now keeps the popup open while the payment runs: a refusal is shown
+  // beside the button, not rendered off-screen behind a popup that already
+  // closed (which read as "Pay Now does nothing"). A confirmed payment closes
+  // it, and the page shows "Payment Confirmed".
   const [paying, setPaying] = useState(false)
   const [payError, setPayError] = useState('')
+
+  async function chooseOption(next) {
+    const previous = option
+    setOption(next)
+    setOptionError('')
+    if (!onOptionChange || next === previous) return
+    setSavingOption(true)
+    try {
+      await onOptionChange(next)
+    } catch (e) {
+      setOption(previous)
+      setOptionError(e?.message || 'We could not save the payment option. Try again.')
+    } finally {
+      setSavingOption(false)
+    }
+  }
+
+  async function payNow(quote, optionB) {
+    const res = await confirmPayment(() => onContinue(quote, optionB ? option : undefined), { setPaying, setPayError })
+    if (paidNow(res)) {
+      setPaying(false)
+      setConfirming(false)
+    }
+  }
   // Read once: the real deadline is set from the verified payment time.
   const [openedAt] = useState(() => Date.now() / 1000)
 
@@ -76,7 +107,8 @@ export default function SubscriptionQuoteReview({ ownerId, disabled = false, onC
         <>
           {optionB ? (
             <div style={{ margin: '0 0 20px' }}>
-              <PaymentOptionPicker value={option} onChange={setOption} disabled={disabled || balanceOwed} paymentOptions={quote.payment_options} />
+              <PaymentOptionPicker value={option} onChange={chooseOption} disabled={disabled || balanceOwed || savingOption} paymentOptions={quote.payment_options} />
+              {optionError ? <p role="alert" style={{ margin: '8px 0 0', fontSize: 13, color: red }}>{optionError}</p> : null}
             </div>
           ) : null}
 
@@ -108,7 +140,7 @@ export default function SubscriptionQuoteReview({ ownerId, disabled = false, onC
             busy={paying}
             error={payError}
             onBack={() => setConfirming(false)}
-            onConfirm={() => confirmPayment(() => onContinue(quote, optionB ? option : undefined), { setPaying, setPayError })}
+            onConfirm={() => payNow(quote, optionB)}
           />
         </>
       ) : null}
@@ -118,9 +150,9 @@ export default function SubscriptionQuoteReview({ ownerId, disabled = false, onC
           block
           style={{ padding: '13px 20px', fontSize: 14 }}
           onClick={() => { setOpenCount((n) => n + 1); setPayError(''); setConfirming(true) }}
-          disabled={!quote || paymentClosed || disabled || isFetching}
+          disabled={!quote || paymentClosed || disabled || isFetching || savingOption}
         >
-          {disabled ? 'Opening checkout…' : 'Proceed to Payment'}
+          {disabled ? 'Confirming payment…' : 'Proceed to Payment'}
         </Button>
       </div>
     </section>

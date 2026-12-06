@@ -30,19 +30,40 @@ export const ACK_COSTS = 'I have reviewed and understood the subscription costs 
 export const canConfirm = (costsReviewed, termsAccepted, busy) => costsReviewed === true && termsAccepted === true && !busy
 
 /**
- * Pay Now: start the checkout and keep the popup locked while it runs. A
- * refusal is reported back for the popup to show; success leaves it locked,
- * because the caller is sending the browser to checkout.
+ * Pay Now: make the payment and keep the popup locked while it runs. A
+ * refusal is reported back for the popup to show and resolves undefined.
+ * Success resolves the server's answer and leaves the popup locked: the
+ * caller either closes it for the "Payment Confirmed" popup, or the browser
+ * is already on its way to a hosted checkout page.
  */
 export async function confirmPayment(start, { setPaying, setPayError }) {
   setPayError('')
   setPaying(true)
   try {
-    await start()
+    return await start()
   } catch (e) {
-    setPayError(e?.message || 'Could not open checkout. Try again.')
+    setPayError(e?.message || 'Could not confirm the payment. Try again.')
     setPaying(false)
+    return undefined
   }
+}
+
+/** The server recorded and applied the payment (no payment gateway). */
+export const paidNow = (res) => res?.status === 'paid'
+
+/**
+ * What to do with a payment route's answer. Since 2026-12-06 the server
+ * applies the payment itself and answers `{ status: 'paid', payment }`;
+ * `onPaid` gets that answer, for the "Payment Confirmed" popup. If the
+ * payment gateway is switched back on server-side the answer is a
+ * `checkout_url` instead, and the browser goes there as it used to.
+ */
+export function followPayment(res, onPaid) {
+  if (res?.checkout_url) {
+    window.location.href = res.checkout_url
+    return
+  }
+  if (paidNow(res)) onPaid(res)
 }
 
 export const PLAN_LABEL = { individual: 'Individual Teacher', institution: 'Institution' }

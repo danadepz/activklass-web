@@ -6,7 +6,11 @@ import PaymentOptionPicker from './PaymentOptionPicker'
 import SubscriptionStatusPanel from './SubscriptionStatusPanel'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import InstallmentStatus from './InstallmentStatus'
-import { ACK_COSTS, canConfirm, confirmPayment, formatCentavos, installmentToView, legacyQuoteToCosting } from '@/lib/subscriptionPayment'
+import PaymentSuccessModal from './PaymentSuccessModal'
+import RegistrationPaymentModal from './RegistrationPaymentModal'
+import {
+  ACK_COSTS, canConfirm, confirmPayment, followPayment, formatCentavos, installmentToView, legacyQuoteToCosting, paidNow,
+} from '@/lib/subscriptionPayment'
 
 // Shapes as the backend returns them (app/services/installments.py).
 const institution = {
@@ -154,9 +158,18 @@ describe('PaymentConfirmModal', () => {
     expect(t).toContain('Pay Now')
   })
 
-  it('locks the button while checkout opens', () => {
+  it('locks the button while the payment is being confirmed', () => {
     const html = renderToStaticMarkup(<PaymentConfirmModal open busy costing={institution} schedule={half} onBack={() => {}} onConfirm={() => {}} />)
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Opening checkout…/)
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Confirming payment…/)
+  })
+
+  // 2026-12-06: the popup was a narrow phone-width column; it is a wide
+  // dialog now, with the payment summary beside the cost list.
+  it('opens at the wide size with the summary and the costs side by side', () => {
+    const html = renderToStaticMarkup(<PaymentConfirmModal open costing={institution} schedule={half} onBack={() => {}} onConfirm={() => {}} />)
+    expect(html).toContain('max-width:720px')
+    expect(html).toContain('grid-template-columns:repeat(auto-fit, minmax(min(100%, 280px), 1fr))')
+    expect(text(html)).toContain('Check the details below, then confirm your payment.')
   })
 })
 
@@ -184,7 +197,121 @@ describe('confirmPayment — what Pay Now does', () => {
   it('never shows an empty error', async () => {
     const s = spies()
     await confirmPayment(() => Promise.reject(new Error('')), s)
-    expect(s.setPayError).toHaveBeenLastCalledWith('Could not open checkout. Try again.')
+    expect(s.setPayError).toHaveBeenLastCalledWith('Could not confirm the payment. Try again.')
+  })
+
+  it('hands back the server answer so the caller can show "Payment Confirmed"', async () => {
+    const s = spies()
+    const answer = { status: 'paid', reference: 'ref-1', payment: { kind: 'subscription', amount_centavos: 1350000 } }
+    await expect(confirmPayment(() => Promise.resolve(answer), s)).resolves.toBe(answer)
+    expect(paidNow(answer)).toBe(true)
+  })
+})
+
+/* 2026-12-06: no payment gateway by default. A confirmed payment is shown in
+   the app; only a checkout URL (gateway switched back on) leaves the page. */
+describe('followPayment — where the answer goes', () => {
+  it('shows a confirmed payment and never redirects for it', () => {
+    const onPaid = vi.fn()
+    const answer = { status: 'paid', reference: 'ref-1', payment: { kind: 'seat_increase' } }
+    followPayment(answer, onPaid)
+    expect(onPaid).toHaveBeenCalledWith(answer)
+  })
+
+  it('does nothing for an answer that is neither paid nor a checkout', () => {
+    const onPaid = vi.fn()
+    followPayment({ status: 'pending' }, onPaid)
+    followPayment(undefined, onPaid)
+    expect(onPaid).not.toHaveBeenCalled()
+    expect(paidNow({ checkout_url: 'https://x.test' })).toBe(false)
+  })
+})
+
+describe('PaymentSuccessModal', () => {
+  const firstPayment = {
+    reference: 'NG-REF-1', kind: 'subscription', amount_centavos: 1350000, payment_option: 'half',
+    remaining_balance_centavos: 1350000, balance_due_at: 1802592000, receipt_sent_to: 'admin@school.edu.ph',
+  }
+
+  it('says the payment went through, with the amount, the balance and its due date', () => {
+    const t = text(renderToStaticMarkup(<PaymentSuccessModal open payment={firstPayment} onConfirm={() => {}} />))
+    expect(t).toContain('Payment Confirmed')
+    expect(t).toContain('Your subscription is now active.')
+    expect(t).toContain('₱13,500')
+    expect(t).toContain('50% Down Payment')
+    expect(t).toContain('Remaining Balance')
+    expect(t).toContain('Due ')
+    expect(t).toContain('A receipt was sent to admin@school.edu.ph.')
+    expect(t).toContain('NG-REF-1')
+    expect(t).toContain('Done')
+  })
+
+  it("an approved school's first payment asks the admin to sign in again", () => {
+    const t = text(renderToStaticMarkup(<PaymentSuccessModal open signOutAfter payment={firstPayment} onConfirm={() => {}} />))
+    expect(t).toContain('Click Confirm to sign out, then sign in again to open your dashboard.')
+    expect(t).toMatch(/Confirm\s*$/)
+    expect(t).not.toContain('Done')
+  })
+
+  it('reports the new seats after a seat increase', () => {
+    const t = text(renderToStaticMarkup(<PaymentSuccessModal open payment={{
+      kind: 'seat_increase', amount_centavos: 90000, new_limits: { teacher_seats: 8, student_seats: 350 },
+    }} onConfirm={() => {}} />))
+    expect(t).toContain('Your new seats are ready to use.')
+    expect(t).toContain('8 teachers · 350 students')
+  })
+
+  it('never names a payment vendor', () => {
+    const html = renderToStaticMarkup(<PaymentSuccessModal open signOutAfter payment={firstPayment} onConfirm={() => {}} />)
+    expect(html).not.toMatch(/paymongo/i)
+  })
+
+  it('renders nothing without a payment', () => {
+    expect(renderToStaticMarkup(<PaymentSuccessModal open payment={null} onConfirm={() => {}} />)).toBe('')
+  })
+})
+
+/* Owner decision 2026-12-06: an Institution picks Full or 50% in a popup at
+   the end of registration, and Confirm Registration sends the request. */
+describe('RegistrationPaymentModal', () => {
+  const optionBQuote = {
+    costing: institution,
+    payment_options: {
+      full: { option: 'full', due_now_centavos: 2700000, remaining_centavos: 0 },
+      half: { option: 'half', due_now_centavos: 1350000, remaining_centavos: 1350000 },
+    },
+  }
+
+  it('offers both options with the breakdown, says nothing is charged, and confirms the registration', () => {
+    const t = text(renderToStaticMarkup(<RegistrationPaymentModal open quote={optionBQuote} value="half" onChange={() => {}} onBack={() => {}} onConfirm={() => {}} />))
+    expect(t).toContain('Full Payment')
+    expect(t).toContain('50% Down Payment')
+    expect(t).toContain('Amount Due Now')
+    expect(t).toContain('Remaining Balance')
+    expect(t).toContain('Nothing is charged now.')
+    expect(t).toContain('Confirm Registration')
+    expect(t).not.toContain('Request access')
+  })
+
+  it('shows only Full Payment when the price list offers only that', () => {
+    const legacy = {
+      subscription_type: 'institution', teacher_seats: 20, student_capacity: 600, term_days: 365,
+      total_contract_php: 48000, payment_due_php: 48000,
+      line_items: [
+        { key: 'teacher_seats', unit_price_php: 1200, subtotal_php: 24000 },
+        { key: 'student_capacity', unit_price_php: 40, subtotal_php: 24000 },
+      ],
+      payment_options: { full: { option: 'full', due_now_centavos: 4800000, remaining_centavos: 0 } },
+    }
+    const html = renderToStaticMarkup(<RegistrationPaymentModal open quote={legacy} value="half" onChange={() => {}} onBack={() => {}} onConfirm={() => {}} />)
+    expect(html).toMatch(/<input[^>]*checked=""[^>]*value="full"/)
+    expect(html).not.toContain('value="half"')
+    expect(text(html)).toContain('₱48,000')
+  })
+
+  it('locks while the request is being sent', () => {
+    const html = renderToStaticMarkup(<RegistrationPaymentModal open busy quote={optionBQuote} value="full" onChange={() => {}} onBack={() => {}} onConfirm={() => {}} />)
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Sending…/)
   })
 })
 

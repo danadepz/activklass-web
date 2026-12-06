@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import { api } from './api'
-import { accountKind, describeSubscription, fetchRegistrationPolicy, fetchRegistrationQuote, fetchSeatIncreaseQuote, formatDecimalBytes, formatExpirationCountdown, recordTermsAcceptance, toMillis } from './subscription'
+import { confirmDialog } from '../components/ui/dialogs'
+import { accountKind, confirmSeatIncrease, describeSubscription, fetchRegistrationPolicy, fetchRegistrationQuote, fetchSeatIncreaseQuote, formatDecimalBytes, formatExpirationCountdown, recordTermsAcceptance, toMillis } from './subscription'
 
 vi.mock('./api', () => ({ api: vi.fn() }))
+vi.mock('../components/ui/dialogs', () => ({ confirmDialog: vi.fn() }))
 
 const NOW = Date.parse('2026-08-29T08:00:00Z')
 const days = (n) => new Date(NOW + n * 24 * 60 * 60 * 1000)
@@ -32,6 +34,45 @@ describe('backend registration pricing contract', () => {
       method: 'POST', body: { teacher_seats: 11, student_seats: 1000 },
     })
     expect(result.quote.payment_due_php).toBe(600)
+  })
+})
+
+describe('confirmSeatIncrease', () => {
+  // A solo plan's one teacher seat is fixed and the page never passes it.
+  // Before this, the helper filled the gap with 0 and asked the server to
+  // quote "0 teachers", which it refuses ("A solo plan is always one teacher
+  // seat"), so a solo teacher could never add a student seat.
+  it('leaves the teacher seat out of a solo teacher\'s quote', async () => {
+    api.mockReset()
+    api.mockResolvedValueOnce({
+      quote: { requested_limits: { teacher_seats: 1, student_seats: 80 }, payment_due_php: 1200, pricing_version: 'v1' },
+    })
+    confirmDialog.mockResolvedValueOnce(true)
+    const onError = vi.fn()
+    const next = await confirmSeatIncrease({
+      ownerId: 'solo-1', current: { studentSeats: 40 }, next: { studentSeats: 80 }, onError,
+    })
+    expect(api).toHaveBeenCalledWith('/api/subscription/solo-1/seats/quote', {
+      method: 'POST', body: { student_seats: 80 },
+    })
+    expect(onError).not.toHaveBeenCalled()
+    expect(confirmDialog.mock.calls[0][0].title).toBe('Add 40 student seats?')
+    expect(next).toEqual({ studentSeats: 80, amount: 1200, pricingVersion: 'v1' })
+  })
+
+  it('still sends both seat counts for a school', async () => {
+    api.mockReset()
+    api.mockResolvedValueOnce({
+      quote: { requested_limits: { teacher_seats: 7, student_seats: 280 }, payment_due_php: 3600, pricing_version: 'v1' },
+    })
+    confirmDialog.mockResolvedValueOnce(true)
+    const next = await confirmSeatIncrease({
+      ownerId: 'school-1', current: { teacherSeats: 6, studentSeats: 240 }, next: { teacherSeats: 7, studentSeats: 280 }, onError: vi.fn(),
+    })
+    expect(api).toHaveBeenCalledWith('/api/subscription/school-1/seats/quote', {
+      method: 'POST', body: { teacher_seats: 7, student_seats: 280 },
+    })
+    expect(next).toEqual({ teacherSeats: 7, studentSeats: 280, amount: 3600, pricingVersion: 'v1' })
   })
 })
 
