@@ -37,6 +37,7 @@ function n(v) {
  * @param {number} p.teacherSeats
  * @param {number} p.studentSeats
  * @param {Date|{toDate:Function}|string|null} [p.trialEndsAt]
+ * @param {string} [p.status]       the subscription's status
  * @param {string} p.signInUrl
  * @returns {{ subject: string, body: string }}
  */
@@ -48,13 +49,21 @@ export function approvalMessage({
   teacherSeats,
   studentSeats,
   trialEndsAt,
+  status,
   signInUrl,
 }) {
   const school = campus ? `${schoolName}, ${campus}` : schoolName
   const until = fmtDate(trialEndsAt)
+  /* Owner decision 2026-12-06: an institution has no free trial. Approval
+     leaves the school `approved_unpaid` with no trial end, and the admin pays
+     after signing in -- the same thing the server's own approval email says.
+     Only a school approved before that, which really carries a trial end,
+     is still told about its trial. */
   const trialLine = until
     ? `Your first 30 days are free, until ${until}. We will send the invoice for the school year before then; nothing is due today.`
-    : 'Your first 30 days are free. We will send the invoice for the school year before then; nothing is due today.'
+    : status === 'active'
+      ? 'Your payment for the school year is on file.'
+      : 'There is no free trial. Sign in to check your seats and the payment option you chose (you can still change either one), then confirm the payment to activate your school. Nothing is charged until you do.'
 
   const subject = `Your ActivKlass school account is ready — ${schoolName}`
   const body = [
