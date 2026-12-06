@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import InstallmentStatus from '@/components/subscription/InstallmentStatus'
+import PaymentSuccessModal from '@/components/subscription/PaymentSuccessModal'
 import SubscriptionExpiry from '@/components/SubscriptionExpiry'
+import { followPayment } from '@/lib/subscriptionPayment'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   confirmSeatIncrease, fetchMyOwnerId, fetchPlans, fetchStorageUsage, fetchSubscription,
@@ -341,7 +343,7 @@ function SeatCheckoutBanner({ state, receipt, dismiss }) {
  * change -- so `PlanChangeNotice` above picks it up and renders the mailto
  * link without any new detection logic here.
  */
-function SeatIncreaseCard({ ownerId, sub }) {
+function SeatIncreaseCard({ ownerId, sub, onPaid }) {
   const curTeacher = sub.limits?.teacher_seats ?? 0
   const curStudent = sub.limits?.student_seats ?? 0
   const [teacherSeats, setTeacherSeats] = useState(String(curTeacher))
@@ -352,7 +354,9 @@ function SeatIncreaseCard({ ownerId, sub }) {
     mutationFn: ({ teacherSeats: t, studentSeats: s, amount, pricingVersion }) => startSeatIncreaseCheckout(ownerId, {
       teacherSeats: t, studentSeats: s, quoteTotalPhp: amount, pricingVersion,
     }),
-    onSuccess: (res) => { window.location.href = res.checkout_url },
+    // No gateway since 2026-12-06: the seats are added once the popup's Pay is
+    // pressed, and the tab shows "Payment Confirmed".
+    onSuccess: (res) => followPayment(res, (answer) => onPaid(answer.payment)),
     onError: (e) => setError(e.message),
   })
 
@@ -376,7 +380,7 @@ function SeatIncreaseCard({ ownerId, sub }) {
         icon={<Layers className="w-5 h-5" style={{ color: goldDeep }} />}
         tint="rgba(245,197,24,0.15)"
         title="Add Seats"
-        sub="Seats can only be increased here — to reduce seats, contact ActivKlass support. New seats are billed only for the months left until your plan renews, and renew on that same date. They're available as soon as payment is confirmed."
+        sub="Seats can only be increased here — to reduce seats, contact ActivKlass support. New seats are billed only for the months left until your plan renews, and renew on that same date. They're available as soon as you confirm the payment."
         style={{ marginBottom: 16 }}
       />
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-end' }}>
@@ -403,7 +407,7 @@ function SeatIncreaseCard({ ownerId, sub }) {
           />
         </div>
         <Button disabled={mut.isPending} onClick={submit}>
-          {mut.isPending ? 'Starting payment…' : 'Add seats'}
+          {mut.isPending ? 'Confirming payment…' : 'Add seats'}
         </Button>
       </div>
       {error && <div style={{ marginTop: 14 }}><PlanChangeNotice error={error} /></div>}
@@ -612,6 +616,15 @@ export default function SubscriptionTab() {
     qc.invalidateQueries({ queryKey: ['admin-storage'] })
   }
 
+  // "Payment Confirmed" for a seat increase or the 50% balance. Held here, not
+  // in the card that paid: the balance panel disappears once nothing is owed.
+  const [paid, setPaid] = useState(null)
+  function showPaid(payment) {
+    setPaid(payment)
+    qc.invalidateQueries({ queryKey: ['subscription'] })
+    qc.invalidateQueries({ queryKey: ['subscription-quote'] })
+  }
+
   if (resolving) return <p style={{ color: faint }}>Loading subscription…</p>
   if (resolveFailed) {
     return (
@@ -639,7 +652,8 @@ export default function SubscriptionTab() {
     <div style={{ display: 'grid', gap: 22 }}>
       <SeatCheckoutBanner {...checkout} />
 
-      <InstallmentStatus ownerId={ownerId} subscription={subscription} installment={data.installment} />
+      <InstallmentStatus ownerId={ownerId} subscription={subscription} installment={data.installment} onPaid={showPaid} />
+      <PaymentSuccessModal open={Boolean(paid)} payment={paid} onConfirm={() => setPaid(null)} />
 
       <PlanCard ownerId={ownerId} sub={subscription} usage={usage} resourceUsage={data?.resource_usage} />
 
@@ -649,7 +663,7 @@ export default function SubscriptionTab() {
           on a narrow screen they stack. */}
       <div style={{ display: 'grid', gap: 22, gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 440px), 1fr))', alignItems: 'stretch' }}>
         {subscription.type === 'institution' && subscription.status === 'active' && (
-          <SeatIncreaseCard ownerId={ownerId} sub={subscription} />
+          <SeatIncreaseCard ownerId={ownerId} sub={subscription} onPaid={showPaid} />
         )}
 
         <TeacherSeatsCard onChanged={refresh} />

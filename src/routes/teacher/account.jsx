@@ -11,6 +11,8 @@ import {
 } from '@/lib/subscription'
 import SubscriptionQuoteReview from '@/components/SubscriptionQuoteReview'
 import InstallmentStatus from '@/components/subscription/InstallmentStatus'
+import PaymentSuccessModal from '@/components/subscription/PaymentSuccessModal'
+import { followPayment } from '@/lib/subscriptionPayment'
 import SubscriptionExpiry from '@/components/SubscriptionExpiry'
 import { acceptInvite, declineInvite, fetchMyInvites, isAbsorbed } from '@/lib/institution'
 import { linkError, nameError, verificationIdError } from '@/lib/validation'
@@ -286,13 +288,16 @@ function PlanType({ label, detail }) {
 }
 
 /**
- * "Pay for this school year" -- sends the browser to PayMongo's own hosted
- * Checkout page (T-68, test mode: test card numbers, nothing real is ever
- * charged) and back. Only rendered for a subscription this teacher owns and
- * pays for themselves, on a trial or expired -- never a school's plan, which
- * their admin pays for, and never one already active.
+ * "Pay for this school year". Only rendered for a subscription this teacher
+ * owns and pays for themselves, on a trial or expired -- never a school's
+ * plan, which their admin pays for, and never one already active.
+ *
+ * Since 2026-12-06 there is no payment gateway: Pay Now in the confirm popup
+ * records the payment and applies it at once, and `onPaid` hands it to the
+ * card, which shows "Payment Confirmed". (If the gateway is ever switched back
+ * on server-side, the answer is a checkout URL and the browser goes there.)
  */
-function PayButton({ ownerId }) {
+function PayButton({ ownerId, onPaid }) {
   const { isSuperAdmin } = useAuth()
   const mut = useMutation({
     mutationFn: async ({ pricingVersion, totalPhp, termsVersion, paymentOption }) => {
@@ -307,7 +312,7 @@ function PayButton({ ownerId }) {
       })
     },
     // A refusal is shown inside the confirm popup (SubscriptionQuoteReview).
-    onSuccess: (res) => { window.location.href = res.checkout_url },
+    onSuccess: (res) => followPayment(res, (answer) => onPaid(answer.payment)),
   })
   return (
     <div style={{ marginTop: 12 }}>
@@ -324,14 +329,16 @@ function PayButton({ ownerId }) {
  * ActivKlass support, the same rule `change_plan` already enforces for a
  * full plan change.
  */
-function AddStudentSeatsControl({ ownerId, currentSeats, paidThroughMs }) {
+function AddStudentSeatsControl({ ownerId, currentSeats, paidThroughMs, onPaid }) {
   const inputId = useId()
   const floor = currentSeats ?? 0
   const [value, setValue] = useState(String(floor))
   const [err, setErr] = useState('')
   const mut = useMutation({
     mutationFn: ({ studentSeats, amount, pricingVersion }) => startSeatIncreaseCheckout(ownerId, { studentSeats, quoteTotalPhp: amount, pricingVersion }),
-    onSuccess: (res) => { window.location.href = res.checkout_url },
+    // No gateway since 2026-12-06: the seats are added once the popup's Pay is
+    // pressed, and the card shows "Payment Confirmed".
+    onSuccess: (res) => followPayment(res, (answer) => onPaid(answer.payment)),
     onError: (e) => setErr(e.message),
   })
 
@@ -363,13 +370,13 @@ function AddStudentSeatsControl({ ownerId, currentSeats, paidThroughMs }) {
           style={{ ...field, width: 140, fontVariantNumeric: 'tabular-nums' }}
         />
         <Button disabled={mut.isPending} onClick={submit}>
-          {mut.isPending ? 'Starting payment…' : 'Add Seats'}
+          {mut.isPending ? 'Confirming payment…' : 'Add Seats'}
         </Button>
       </div>
       <p style={{ fontSize: 12, color: faint, margin: '8px 0 0', lineHeight: 1.5 }}>
         Enter your new total capacity. Additional seats are billed for the months remaining in
-        your subscription and renew on the same date. They become available after payment is
-        confirmed. To reduce seats, contact ActivKlass support.
+        your subscription and renew on the same date. They become available as soon as you
+        confirm the payment. To reduce seats, contact ActivKlass support.
       </p>
       <Notice>{err}</Notice>
     </div>
@@ -526,7 +533,30 @@ function PaymentLocked({ profile }) {
   )
 }
 
+/**
+ * The subscription card, plus the "Payment Confirmed" popup for anything paid
+ * on it (the year, a 50% balance, more student seats). The popup lives out
+ * here because the button that paid usually disappears once the payment is
+ * applied -- the card re-reads the subscription straight away, so a popup
+ * inside that button would vanish with it.
+ */
 function SubscriptionCard() {
+  const qc = useQueryClient()
+  const [paid, setPaid] = useState(null)
+  function showPaid(payment) {
+    setPaid(payment)
+    qc.invalidateQueries({ queryKey: ['subscription'] })
+    qc.invalidateQueries({ queryKey: ['subscription-quote'] })
+  }
+  return (
+    <>
+      <SubscriptionCardBody onPaid={showPaid} />
+      <PaymentSuccessModal open={Boolean(paid)} payment={paid} onConfirm={() => setPaid(null)} />
+    </>
+  )
+}
+
+function SubscriptionCardBody({ onPaid }) {
   const { profile, school, isSuperAdmin } = useAuth()
   const verified = profile.verification_status === 'approved'
   const qc = useQueryClient()
@@ -589,7 +619,7 @@ function SubscriptionCard() {
             {/* No subscriptions doc exists yet -- the self-registered solo
                 path, until the first payment creates one (T-68). */}
             {(view.kind === 'trial' || view.kind === 'expired') &&
-              (verified ? <PayButton ownerId={profile.id} /> : <PaymentLocked profile={profile} />)}
+              (verified ? <PayButton ownerId={profile.id} onPaid={onPaid} /> : <PaymentLocked profile={profile} />)}
           </>
         )}
       </div>
@@ -635,7 +665,7 @@ function SubscriptionCard() {
       <CheckoutBanner {...checkout} />
       {sub.type !== 'institution' && data.installment ? (
         <div style={{ marginBottom: 18 }}>
-          <InstallmentStatus ownerId={profile.id} subscription={sub} installment={data.installment} />
+          <InstallmentStatus ownerId={profile.id} subscription={sub} installment={data.installment} onPaid={onPaid} />
         </div>
       ) : null}
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
@@ -667,7 +697,7 @@ function SubscriptionCard() {
               completed (T-68). Never for an institution: the school's admin
               pays for it, not this teacher's own screen. */}
           {sub.type !== 'institution' && (sub.status === 'trial' || sub.status === 'expired') && (
-            verified ? <PayButton ownerId={profile.id} /> : <PaymentLocked profile={profile} />
+            verified ? <PayButton ownerId={profile.id} onPaid={onPaid} /> : <PaymentLocked profile={profile} />
           )}
         </div>
         <div style={{ textAlign: 'right' }}>
@@ -722,6 +752,7 @@ function SubscriptionCard() {
           ownerId={profile.id}
           currentSeats={sub.limits?.student_seats}
           paidThroughMs={toMillis(sub.paid_through)}
+          onPaid={onPaid}
         />
       )}
 
