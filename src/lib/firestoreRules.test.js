@@ -1256,9 +1256,31 @@ describe('subscription_requests · the Institution path on /register', () => {
     teacher_seats: 20,
     students_per_teacher: 120,
     student_seats: 2400,
+    // 2026-12-06: chosen in the registration popup, sent on every request.
+    payment_option: 'full',
     status: 'pending',
     created_at: serverTimestamp(),
     ...overrides,
+  })
+
+  // 2026-12-06 (owner decision): Full Payment or 50% Down Payment is picked
+  // at registration and saved on the request. Nothing is charged there.
+  it('takes either payment option, and refuses anything else', async () => {
+    await assertSucceeds(
+      setDoc(doc(collection(ctx(TEACHER), 'subscription_requests')), request({ payment_option: 'half' })),
+    )
+    await assertFails(
+      setDoc(doc(collection(ctx(TEACHER), 'subscription_requests')), request({ payment_option: 'quarter' })),
+    )
+    await assertFails(
+      setDoc(doc(collection(ctx(TEACHER), 'subscription_requests')), request({ payment_option: 50 })),
+    )
+  })
+
+  it('still files a request with no payment option — the shape before 2026-12-06', async () => {
+    const older = request()
+    delete older.payment_option
+    await assertSucceeds(setDoc(doc(collection(ctx(TEACHER), 'subscription_requests')), older))
   })
 
   it('lets a signed-in requester file their own request — the exact shape register.jsx sends', async () => {
