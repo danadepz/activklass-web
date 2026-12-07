@@ -16,7 +16,7 @@ import SyllabusScopeFields from './SyllabusScopeFields'
 import SyllabusValidationPanel from './SyllabusValidationPanel'
 import GenerationProgress from '@/components/ui/GenerationProgress'
 import { uploadAttachment, isSafeLink } from '@/lib/attachments'
-import { extractSyllabusFile, validateSyllabusFile } from '@/lib/syllabusExtraction'
+import { extractSyllabusFile, syllabusTemplateUrl, validateSyllabusFile } from '@/lib/syllabusExtraction'
 import { toSavedModules } from '@/lib/syllabusSave'
 import { setTopicLink } from '@/lib/topicRelations'
 import {
@@ -1690,7 +1690,7 @@ export default function SyllabusIndexPage() {
           <input
             ref={uploadInputRef}
             type="file"
-            accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             className="hidden"
             onChange={handleSyllabusUpload}
           />
@@ -1699,8 +1699,15 @@ export default function SyllabusIndexPage() {
             disabled={uploading}
             className="flex items-center gap-1.5 rounded-lg border border-sky-200 text-sky-700 bg-white px-4 py-2 text-sm font-medium hover:bg-sky-50 disabled:opacity-50"
           >
-            {uploading ? 'Reading file...' : 'Upload PDF/DOCX'}
+            {uploading ? 'Reading template...' : 'Upload Syllabus Template'}
           </button>
+          <a
+            href={syllabusTemplateUrl()}
+            download
+            className="flex items-center gap-1.5 rounded-lg border border-sky-200 text-sky-700 bg-white px-4 py-2 text-sm font-medium hover:bg-sky-50"
+          >
+            Download Template
+          </a>
           <button
             onClick={() => {
               setUploadError(null)
@@ -1735,7 +1742,7 @@ export default function SyllabusIndexPage() {
 
       {uploadError && (
         <p role="status" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-          {uploadError} You can still type a syllabus or upload a different file.
+          {uploadError} You can still type a syllabus, generate one, or upload a completed template.
         </p>
       )}
 

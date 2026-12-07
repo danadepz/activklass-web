@@ -15,7 +15,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const fs = vi.hoisted(() => ({ writes: [], committed: 0, keyDoc: undefined, docs: {}, throwOnGet: false }))
+const fs = vi.hoisted(() => ({ writes: [], reads: [], committed: 0, keyDoc: undefined, docs: {}, throwOnGet: false }))
 const apiMock = vi.hoisted(() => vi.fn(async () => ({ ok: true })))
 
 vi.mock('@/lib/firebase', () => ({ db: {} }))
@@ -24,6 +24,7 @@ vi.mock('firebase/firestore', () => ({
   doc: (_db, coll, id) => ({ coll, id }),
   serverTimestamp: () => 'SERVER_TS',
   getDoc: async (ref) => {
+    fs.reads.push(`${ref.coll}/${ref.id}`)
     if (fs.throwOnGet) throw new Error('permission-denied')
     const data = ref.coll === 'quiz_keys' ? fs.keyDoc : fs.docs[`${ref.coll}/${ref.id}`]
     return { exists: () => data !== undefined, id: ref.id, data: () => data }
@@ -75,6 +76,7 @@ function questions() {
 
 beforeEach(() => {
   fs.writes = []
+  fs.reads = []
   fs.committed = 0
   fs.keyDoc = undefined
   fs.docs = {}
@@ -318,13 +320,52 @@ describe('writeQuizWithKey — two documents, one batch', () => {
   })
 })
 
+/**
+ * The mock above does not run firestore.rules, which is how this broke
+ * unnoticed (2026-11-29 to 2026-12-07). Against the real rules, a teacher's
+ * get() of a MISSING `remediation_assessments/{id}` and a delete of a MISSING
+ * `quiz_stage_content/{id}` are both refused -- each rule reads
+ * `resource.data`, and a missing document has none -- so every delete of an
+ * ordinary quiz failed with "Missing or insufficient permissions." These pin
+ * that an ordinary quiz touches neither.
+ */
 describe('deleteQuizWithKey', () => {
-  it('deletes the quiz, answer key, and private stage content in one batch', async () => {
+  const ordinary = () => ({ title: 'Quiz', teacher_id: 't1', questions: splitQuestions(questions()).questions })
+
+  it('deletes an ordinary quiz and its answer key in one batch, and nothing else', async () => {
+    fs.docs['quizzes/qz'] = ordinary()
     await deleteQuizWithKey('qz')
-    expect(fs.writes.map((w) => `${w.op}:${w.coll}`)).toEqual([
-      'delete:quizzes', 'delete:quiz_keys', 'delete:quiz_stage_content',
-    ])
+    expect(fs.writes.map((w) => `${w.op}:${w.coll}`)).toEqual(['delete:quizzes', 'delete:quiz_keys'])
     expect(fs.committed).toBe(1)
+  })
+
+  it('reads only the quiz itself -- never a remediation document it does not have', async () => {
+    fs.docs['quizzes/qz'] = ordinary()
+    await deleteQuizWithKey('qz')
+    expect(fs.reads).toEqual(['quizzes/qz'])
+  })
+
+  it('leaves the key alone for a legacy quiz that still carries its answers inline', async () => {
+    fs.docs['quizzes/legacy'] = { ...ordinary(), questions: questions() }
+    await deleteQuizWithKey('legacy')
+    expect(fs.writes.map((w) => `${w.op}:${w.coll}`)).toEqual(['delete:quizzes'])
+  })
+
+  it('refuses a remediation stage shell in quizzes, writing nothing', async () => {
+    fs.docs['quizzes/shell'] = { ...ordinary(), remediation_plan_id: 'plan-a', remediation_stage: 'guided_practice' }
+    await expect(deleteQuizWithKey('shell')).rejects.toThrow(/remediation assessment/i)
+    expect(fs.writes).toHaveLength(0)
+  })
+
+  it('refuses a protected remediation assessment, writing nothing', async () => {
+    fs.docs['remediation_assessments/protected'] = { teacher_id: 't1', class_id: 'c1' }
+    await expect(deleteQuizWithKey('protected')).rejects.toThrow(/remediation assessment/i)
+    expect(fs.writes).toHaveLength(0)
+  })
+
+  it('says so when the quiz is already gone, writing nothing', async () => {
+    await expect(deleteQuizWithKey('gone')).rejects.toThrow(/no longer available/i)
+    expect(fs.writes).toHaveLength(0)
   })
 })
 

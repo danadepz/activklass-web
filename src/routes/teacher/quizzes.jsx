@@ -8,13 +8,13 @@ import { classEducationalContext } from '@/lib/classForm'
 import GenerationProgress from '@/components/ui/GenerationProgress'
 import { deleteQuizWithKey, writeQuizWithKey } from '@/lib/quizAnswerKey'
 import {
-  bankQuestions,
   deleteBankedQuestion,
   filterBankedQuestions,
   saveBankedQuestion,
   useBankedQuestions,
 } from '@/hooks/useBankedQuestions'
-import { describeBankResult, withQuestionTopic } from '@/lib/questionBank'
+import { withQuestionTopic } from '@/lib/questionBank'
+import { newQuizState } from './quizLeaveGuard'
 import { LIFECYCLE_TABS, lifecycleOf } from '@/lib/quizAttempts'
 import { describeWindow, fromQuiz } from '@/lib/deliverables'
 import { useAuth } from '@/context/useAuth'
@@ -359,26 +359,18 @@ export function GenerateQuizModal({ classes, onClose, initialClassId = '', initi
         { teacherId: profile.id, schoolId: profile.school_id ?? null },
       )
 
-      // After the quiz doc, never before: the quiz is what the teacher asked
-      // for, and a bank write that fails must not cost them the generation.
-      if (form.save_to_bank && !locks.quizBank) {
-        try {
-          const result = await bankQuestions({
-            teacherId: profile.id,
-            questions,
+      // The Quiz Bank copy waits until the teacher keeps the quiz: the editor
+      // opens it as a new quiz (quizLeaveGuard.js), and leaving it asks Save
+      // as Draft or Discard. Banking here would leave a discarded quiz's
+      // questions behind in the bank.
+      const bank = form.save_to_bank && !locks.quizBank
+        ? {
             topicId: picked?.id ?? null,
             topicLabel: picked?.label ?? topicText,
             syllabusId: selectedClassMeta?.syllabus_id || null,
-            origin: 'ai_generated',
-            sourceQuizId: quizId,
-          })
-          toast.success(describeBankResult(result))
-        } catch (err) {
-          toast.error(`Quiz created, but the Quiz Bank save failed: ${err.message}`)
-        }
-      }
-
-      navigate(`/teacher/quizzes/${quizId}`)
+          }
+        : null
+      navigate(`/teacher/quizzes/${quizId}`, { state: newQuizState(bank) })
     } catch (err) {
       setError(err.message)
       setGenerating(false)
@@ -628,7 +620,7 @@ export function GenerateQuizModal({ classes, onClose, initialClassId = '', initi
                 Also save these to my Quiz Bank
               </span>
               <span style={{ display: 'block', fontSize: 11.5, color: faint, marginTop: 2 }}>
-                Filed under this topic, ready to reuse. Questions already in your bank are skipped.
+                Filed under this topic once you save the quiz. Questions already in your bank are skipped.
               </span>
             </span>
           </label>
@@ -706,7 +698,7 @@ export function CreateQuizModal({ classes, onClose }) {
         { teacherId: profile.id, schoolId: profile.school_id ?? null },
       )
 
-      navigate(`/teacher/quizzes/${quizId}`)
+      navigate(`/teacher/quizzes/${quizId}`, { state: newQuizState() })
     } catch (err) {
       setError(err.message)
       setSaving(false)

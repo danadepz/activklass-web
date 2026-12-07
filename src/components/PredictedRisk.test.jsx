@@ -19,8 +19,8 @@ describe('teacher predicted-risk status handling', () => {
     // evidence is insufficient.
     riskState.data = { s1: { status: 'insufficient_data', atRisk: true, score: 0.75, missing: ['quiz_trend'] } }
     const html = renderToStaticMarkup(<PredictedRisk classId="c1" rows={[row]} />)
-    expect(html).toContain('insufficient recorded evidence')
-    expect(html).not.toContain('A Student')
+    expect(html).toContain('Not scored yet (1): not enough recorded evidence')
+    expect(html).not.toContain('High risk')
     expect(html).not.toContain('score 75')
     expect(html).not.toContain('No student is flagged')
     expect(html).not.toContain('On track')
@@ -42,15 +42,15 @@ describe('teacher predicted-risk status handling', () => {
       },
     }
     const html = renderToStaticMarkup(<PredictedRisk classId="c1" rows={[row]} />)
-    expect(html).toContain('Insufficient Data — not scored (1)')
+    expect(html).toContain('Not scored yet (1)')
     expect(html).toContain('Student, A')
-    expect(html).toContain('Not yet available: quiz trend, prior average grade')
+    expect(html).toContain('Not yet available: quiz score trend, period grade')
     expect(html).toContain('Record: 4 attendance marks of 5 held sessions (1 not recorded)')
     expect(html).toContain('they are not a prediction')
     expect(html).not.toContain('uncalibrated score')
   })
 
-  it('labels a valid result as an uncalibrated score, not a likelihood', () => {
+  it('leads with a High risk label and keeps the score as an uncalibrated ranking, not a likelihood', () => {
     riskState.data = {
       s1: {
         status: 'scored', atRisk: true, score: 0.73, coverage: 1,
@@ -58,13 +58,15 @@ describe('teacher predicted-risk status handling', () => {
       },
     }
     const html = renderToStaticMarkup(<PredictedRisk classId="c1" rows={[row]} />)
-    expect(html).toContain('uncalibrated score')
-    expect(html).toContain('73')
-    expect(html).toContain('Risk is an early guide only.')
+    expect(html).toContain('High risk')
+    expect(html).toContain('Model score 73.00% (uncalibrated')
+    expect(html).toContain('it is not a probability')
+    expect(html).toContain('Synthetic development model.')
+    expect(html).toContain('No single indicator stands out')
     expect(html).not.toContain('likelihood')
   })
 
-  it('shows recorded model inputs separately from review cues and global importance', () => {
+  it('gives plain reasons first and keeps the inputs and the global weights behind a click', () => {
     riskState.data = { s1: {
       status: 'scored', atRisk: true, score: 0.7345, coverage: 1, missing: [],
       inputs: { prior_average_grade: 72.4, attendance_rate: 0.935, quiz_average: 68.25, attendance_trend: -0.125, quiz_trend: 7.75, missing_work_rate: 0.19 },
@@ -72,15 +74,20 @@ describe('teacher predicted-risk status handling', () => {
     } }
     const html = renderToStaticMarkup(<PredictedRisk classId="c1" rows={[row]} />)
     expect(html).toContain('73.45%')
-    expect(html).toContain('period grade')
+    expect(html).toContain('Why: attendance 80%')
+    expect(html).toContain('Period grade')
     expect(html).toContain('72.4')
     expect(html).toContain('93.50%')
     expect(html).toContain('19.00%')
     expect(html).toContain('-12.50 pp')
     expect(html).toContain('+7.75 pp')
-    expect(html).toContain('Recorded-indicator review cues')
-    expect(html).toContain('Global model feature importance')
-    expect(html).toContain('not this student’s contribution')
+    expect(html).toContain('Show the data behind this')
+    expect(html).toContain('Across all students, the model leans most on: quiz average (best attempt each).')
+    // The reasons come before the numbers a teacher has to decode.
+    expect(html.indexOf('Why:')).toBeLessThan(html.indexOf('Show the data behind this'))
+    // No raw feature keys or importance weights reach the teacher.
+    expect(html).not.toContain('quiz_average')
+    expect(html).not.toContain('0.4')
   })
 })
 

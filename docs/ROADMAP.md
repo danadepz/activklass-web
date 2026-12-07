@@ -854,6 +854,23 @@ Still open at this altitude:
   login; deploy. **Known limit:** a solo teacher can still enroll another solo teacher's student
   (no creator field to tell them apart).
 
+- [~] **At-risk card simplified; topic mastery measured against the class pass mark** —
+  2026-12-07, branch `feat/at-risk-clarity` (mobile `feat/mastery-threshold`), not merged.
+  The Performance page's risk card leads with the flagged students and a plain "Why:" line;
+  the score, inputs and caveats sit behind "Show the data behind this" / "About this score",
+  and the lost failure message and Not-scored list are back. Topic mastery uses one threshold,
+  the class pass mark (`lib/mastery.js`, DepEd 75); Developing is the 15 points below it.
+  Scaffold Topics shows "x / y mastered" per topic and each student on request; a topic is
+  Mastered when 75% of the students with a score reach the threshold.
+  **Known limits, not decided:** (1) the Needs scaffolding / Developing line for a topic —
+  under 50% of students mastered — is a working placeholder (`CLASS_DEVELOPING_SHARE`), not an
+  owner decision; (2) the mobile app bands every class against 75 because no mobile screen
+  passes the class pass mark yet (`activklass-mobile/src/lib/scaffolding.ts`), so a CHED class
+  with another pass mark can read differently on mobile and web.
+  *Verified:* `npm run test` (no new failures), build clean; browser against isolated
+  emulators (demo project, fictional class passing at 60): risk card collapsed/expanded,
+  Scaffold Topics bands and student lists, focus banner, two student accounts' topic bands.
+
 ## Phase 8 — After the defense `[ ]` not started
 Deliberately not built now. Recorded so it does not get started early:
 ~~deployment and a real host~~ (**pulled forward 2026-09-14 — the defense requires a
@@ -954,3 +971,18 @@ now, and RA 10173 erasure is the reason it will not stay the answer).
   `syllabusViewAndDrafts.test.jsx` (38); `npm run test` has the same 22 failures as `main`
   and none new; lint has no new errors; build clean. Browser, by the owner on localhost:
   the Syllabi / Drafts tabs, View on each card and the Save This Syllabus? popup.
+## Performance tab opens in about 3 seconds, not 20 — 2026-12-07 (branch `fix/performance-tab-load`, web only, not merged)
+- [x] The automatic quiz-score post (`useAutoPostScores`) ran `syncQuizToClassRecord` once
+  per quiz, in sequence: each re-read the gradebook, class and roster, rewrote its column
+  even when nothing had changed and re-ran `syncEntries` — about 17 round trips per quiz,
+  on every visit. `syncClassQuizScores` now does one pass per class: shared reads once,
+  quizzes posted side by side, an up-to-date column left alone, `syncEntries` once and only
+  if something was written, and no repeat for the same class within 2 minutes
+  (`AUTO_POST_FRESH_MS`). Performance reads its data in two parallel rounds, starts the
+  quiz list at once and has its own cache key under `['fs-record', classId]`;
+  `fetchUsersByIds` sends its 10-id chunks together and `fetchQuizzes` reads quizzes and
+  classes together. The Post scores button is unchanged. Record's "N posted just now"
+  now counts changed scores only.
+- Verified: 20 new tests, each seen failing first; `npm run test` has the same 22 failures
+  as `main` and none new; lint clean on the changed files; build clean. Browser, by the
+  owner on localhost: MATH101 · 3A's Performance tab loaded in about 3 s (it took 20–22 s).

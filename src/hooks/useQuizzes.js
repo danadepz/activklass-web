@@ -17,8 +17,11 @@ import { useAuth } from '@/context/useAuth'
 export const quizzesKey = (teacherId) => ['fs-quizzes', teacherId]
 
 export async function fetchQuizzes(teacherId) {
-  const snap = await getDocs(query(collection(db, 'quizzes'), where('teacher_id', '==', teacherId)))
-  const classSnap = await getDocs(query(collection(db, 'classes'), where('teacher_id', '==', teacherId)))
+  // Independent reads, so they go out together.
+  const [snap, classSnap] = await Promise.all([
+    getDocs(query(collection(db, 'quizzes'), where('teacher_id', '==', teacherId))),
+    getDocs(query(collection(db, 'classes'), where('teacher_id', '==', teacherId))),
+  ])
   const protectedReads = await Promise.all(classSnap.docs.flatMap((classDoc) => [
     getDocs(query(collection(db, 'remediation_assessment_drafts'),
       where('teacher_id', '==', teacherId), where('class_id', '==', classDoc.id))),
