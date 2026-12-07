@@ -72,6 +72,7 @@ async function loadPerf(classId) {
     overrides: gb.overrides ?? {},
     students,
     assessments,
+    subject: classSnap.data().subject ?? null,
   }
 }
 
@@ -431,7 +432,7 @@ export default function PerformancePage() {
               record of marked work, the other a forecast. Merging them would
               let a teacher read a prediction as a result. */}
           <div className="mt-4">
-            <PredictedRisk classId={classId} periodId={period.id} rows={riskRows} />
+            <PredictedRisk classId={classId} periodId={period.id} rows={riskRows} subject={bundle.subject} />
           </div>
         </>
       )}

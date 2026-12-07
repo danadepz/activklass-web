@@ -1013,3 +1013,23 @@ now, and RA 10173 erasure is the reason it will not stay the answer).
 - Verified: 20 new tests, each seen failing first; `npm run test` has the same 22 failures
   as `main` and none new; lint clean on the changed files; build clean. Browser, by the
   owner on localhost: MATH101 · 3A's Performance tab loaded in about 3 s (it took 20–22 s).
+## At-risk panel: accuracy, subject, severity tiers, View details — 2026-12-08 (web only, owner-approved; replaces the 2026-12-07 "Students to check on" card above)
+- [x] The Performance tab's panel is **Predicted at risk · {subject}** with a **Model
+  accuracy: 87.25%** pill: held-out accuracy of `risk-rf-v1` on synthetic data, from
+  `C:\CAPSTONE\ACTIVKLASS_RISK_MODEL_ACCURACY_REPORT.md`, reproduced twice with identical
+  output by `scripts/evaluate_risk_model.py`. It is shown only while the backend reports that
+  model version and source; any other model reads "not measured". Students are listed as
+  **High risk** (≥ 0.50, the backend flag) in red or **Moderate risk** (0.35–0.50) in amber,
+  with the score at two decimals. **Why:** chips hold only the risk factors, grade and quiz
+  first; the record counts sit on a muted line under them. Each student links to Scaffold
+  Topics for their topic mastery (**View details →**). Not-scored students sit in a
+  collapsed list with what is missing. The plain error message (d49754c) is kept. The word
+  "provisional" is gone from the app: the Students page badges read High/Moderate/Low risk
+  and the Grade Config preview says "not final". No threshold or model change.
+- Verified: `PredictedRisk.test.jsx` 15/15 (10 fail against the old panel),
+  `studentsRiskBadge.test.jsx`, `PreviewPanel.test.jsx`; `npm run test` on origin/main
+  f76c580 has the same 36 failures with and without this change, none new; build clean;
+  lint has no new errors. Browser: the panel and badges rendered in headless Chrome with
+  synthetic students and the app's built CSS. **Not driven** on the live Performance tab,
+  because there the prediction call writes `student_performance` and can send real
+  guardians HIGH RISK notifications.
