@@ -957,6 +957,33 @@ now, and RA 10173 erasure is the reason it will not stay the answer).
   **Owed:** the owner's browser pass — note the local app calls the live API, so the
   server-side checks apply only once the backend branch is deployed.
 
+## Share to Teachers — 2026-12-07 (branch `feat/share-template-to-teachers` in web and backend, not merged)
+- [~] **Saved Templates' "Share with school" is replaced by Share to Teachers.** The old
+  button was refused for every account made through the app ("Only a teacher who belongs
+  to a school can share a template school-wide"): the server read the teacher's school
+  from the legacy SQL user, whose school is always the placeholder, never from the
+  Firestore profile. Now the owner of a template picks colleagues in a popup (the same
+  teachers the Account page's **Your School** card lists, `useSchoolColleagues`), and each
+  gets a **copy** as it is now, not a live link. The colleague sees it under **Shared with
+  you** on Grade Configuration, and in the teacher bell, with **Save Template** (becomes
+  their own private template; a name clash is saved as "Name (from Sender)") or **Decline &
+  Remove**. A template already marked school-wide keeps **Make private**. Server half
+  **(cross-repo)**: `POST /api/grading-templates/{id}/share`,
+  `GET /api/grading-templates/shares`, `POST …/shares/{id}/accept`,
+  `DELETE …/shares/{id}`, over a new server-only `grading_template_shares` collection
+  (closed to clients by the rules' catch-all, so no rules change); the recipients are
+  checked against the Your School rule from the Firestore profile, all or nothing; a
+  school purge removes shares sent by or to its staff.
+- Verified locally only: new `templateSharing.test.jsx` (15); `npm run test` 20 failures
+  in 11 files, the same files that fail on `main`, none touched here; build clean; lint 0
+  errors on the touched files. Backend: new `tests/smoke_template_sharing.py` (fails
+  against `main`'s `grading.py`), `tests/test_school_scope_purge.py` (+3 documents; fails
+  without the `school_scope.py` change), `smoke_grading_templates.py` and
+  `smoke_grading.py` unchanged and passing. Browser (owner, 2026-12-07): the popup opened
+  on a template and listed the school's teachers with the checkbox and "Share with 1".
+  **Owed:** pressing Share end to end — the local app reached the deployed API, which does
+  not have the new routes yet, and a local Flask needs the service-account key to verify
+  sign-ins. Test share → bell → Save / Decline once the backend branch is deployed.
 ## Syllabus: View, Drafts and a save-or-discard popup — 2026-12-07 (branch `feat/syllabus-view-and-drafts`, web only, not merged)
 - [x] Each syllabus card gains **View**, a read-only page (details, applied classes,
   modules, objectives, MELC codes, materials) with Edit and Delete. A new syllabus, or a
