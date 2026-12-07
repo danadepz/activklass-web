@@ -1,6 +1,6 @@
 import { Navigate, Outlet } from 'react-router-dom'
 import { useAuth } from '../context/useAuth'
-import { schoolApprovedUnpaid, schoolSuspended } from '../lib/schoolStatus'
+import { pendingSchoolAdmin, schoolApprovedUnpaid, schoolSuspended } from '../lib/schoolStatus'
 import RouteFallback from './RouteFallback'
 
 function FullScreenError({ children }) {
@@ -56,6 +56,7 @@ export default function ProtectedRoute({
   allowUnverified = false,
   allowSuspended = false,
   allowApprovedUnpaid = false,
+  allowPendingAdmin = false,
 }) {
   const { status, profile, school, errorDetail, isSuperAdmin } = useAuth()
 
@@ -105,6 +106,17 @@ export default function ProtectedRoute({
     return <Navigate to="/pay-to-activate" replace />
   }
   if (superAdmin && !isSuperAdmin) return <Navigate to="/portal" replace />
+  /* Fifth gate: a school's representative waiting for approval (see
+     pendingSchoolAdmin). Their profile is still a teacher, but the school
+     they registered is not theirs to run until it is approved, so they see
+     the admin console, view only, and not a teacher workspace. Only /admin
+     opts in (allowPendingAdmin). Workflow gate, not security -- the profile
+     is a teacher as far as the rules and the server are concerned, so
+     nothing they can click on that screen can write as an admin. */
+  if (pendingSchoolAdmin(profile)) {
+    if (allowPendingAdmin) return <Outlet />
+    if (roles?.includes('teacher')) return <Navigate to="/admin" replace />
+  }
   if (roles && !roles.includes(profile.role)) return <Navigate to="/portal" replace />
   return <Outlet />
 }
@@ -138,6 +150,8 @@ export function RoleHomeRedirect() {
   // Developers land in the ops console. Checked before role, since we hold a
   // normal role too — the claim is what distinguishes us.
   if (isSuperAdmin) return <Navigate to="/superadmin" replace />
+  // A school's representative waiting for approval: the admin console, view only.
+  if (pendingSchoolAdmin(profile)) return <Navigate to="/admin" replace />
   const home = {
     teacher: '/teacher',
     admin: '/admin',

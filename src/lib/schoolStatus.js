@@ -21,3 +21,15 @@ export function schoolSuspended(school, isSuperAdmin) {
 export function schoolApprovedUnpaid(school, isSuperAdmin) {
   return !isSuperAdmin && school?.subscription_status === 'approved_unpaid'
 }
+
+/* A school's representative who has registered (the Institution path on
+   /register) and is waiting for the ActivKlass team to approve the request.
+   Their profile is still role 'teacher' -- firestore.rules refuse a
+   self-assigned admin, and the approval is what promotes them (it sets
+   school_id and clears this flag in one batch) -- so the flag, not the role,
+   is what shows them the admin console, view only, instead of a teacher
+   workspace they never asked for. No school exists yet, which is also why
+   `school_id` is required to be absent. */
+export function pendingSchoolAdmin(profile) {
+  return profile?.role === 'teacher' && profile.school_request_pending === true && !profile.school_id
+}

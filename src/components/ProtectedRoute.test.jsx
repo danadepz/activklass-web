@@ -103,6 +103,40 @@ describe('RoleHomeRedirect — the same gate, so "/" agrees with every other rou
   })
 })
 
+/* A school's representative waiting for approval is shown the admin console,
+   view only, not a teacher workspace. Their profile is still role 'teacher'
+   (the rules refuse a self-assigned admin), so this is a routing rule keyed on
+   school_request_pending, not a role change. */
+describe('ProtectedRoute — a school representative waiting for approval', () => {
+  const requester = { profile: { role: 'teacher', is_temp_password: false, school_request_pending: true } }
+
+  it('is sent from the teacher routes to /admin', () => {
+    const html = protectedRoute({ roles: ['teacher'] }, requester)
+    expect(redirectTarget(html)).toBe('/admin')
+    expect(html).not.toContain('OUTLET')
+  })
+
+  it('is let into /admin, which opts in with allowPendingAdmin', () => {
+    expect(protectedRoute({ roles: ['admin'], allowPendingAdmin: true }, requester)).toContain('OUTLET')
+  })
+
+  it('is still refused an admin route that has not opted in', () => {
+    expect(protectedRoute({ roles: ['admin'] }, requester)).not.toContain('OUTLET')
+  })
+
+  it('does not change anything for an ordinary teacher or an approved admin', () => {
+    const teacher = { profile: { role: 'teacher', is_temp_password: false } }
+    expect(protectedRoute({ roles: ['teacher'] }, teacher)).toContain('OUTLET')
+    expect(protectedRoute({ roles: ['admin'], allowPendingAdmin: true }, teacher)).not.toContain('OUTLET')
+    const admin = { profile: { role: 'admin', is_temp_password: false, school_id: 's1' } }
+    expect(protectedRoute({ roles: ['admin'], allowPendingAdmin: true }, admin)).toContain('OUTLET')
+  })
+
+  it('"/" sends them to /admin, not /teacher', () => {
+    expect(redirectTarget(roleHomeRedirect(requester))).toBe('/admin')
+  })
+})
+
 describe('ProtectedRoute — an existing account verifying only to pay keeps its classes', () => {
   const teacher = (p) => ({ profile: { role: 'teacher', is_temp_password: false, ...p } })
 
