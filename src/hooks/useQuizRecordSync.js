@@ -70,62 +70,15 @@ export async function syncQuizToClassRecord({
 }) {
   const gbSnap = await getDoc(doc(firestore, 'gradebooks', classId))
   const gb = gbSnap.exists() ? gbSnap.data() : null
-  if (!gb?.configured) {
-    return { skipped: 'This class has no Grade Config yet.' }
-  }
-
-  const period = (gb.periods ?? []).find((p) => p.id === mapping?.grading_period_id)
-  const component = (gb.components ?? []).find((c) => c.id === mapping?.component_id)
-  if (!period || !component) {
-    return { skipped: 'The grading period or component no longer exists.' }
-  }
-  // Matches the record page's own rule, and the Flask endpoint's before it: a
-  // locked period is final. Writing into one would change a grade the teacher
-  // has already declared finished, from a screen that does not show it.
-  if (period.locked) {
-    return { skipped: `${period.name} is locked — unlock it to post these scores.` }
-  }
-
-  const totalPoints = quizTotalPoints(quiz)
-  const assessmentRef = doc(firestore, 'gradebooks', classId, 'assessments', assessmentIdForQuiz(quiz.id))
+  const problem = mappingProblem(gb, mapping)
+  if (problem) return { skipped: problem }
 
   const classSnap = await getDoc(doc(firestore, 'classes', classId))
   const studentIds = classSnap.exists() ? (classSnap.data().student_ids ?? []) : []
   const students = studentIds.length ? await loadStudents(studentIds) : []
 
-  // Read before writing: a score a teacher typed, or a recovery already
-  // applied, must never be recomputed from the attempt underneath it.
-  const existingSnap = await getDoc(assessmentRef)
-  const existing = existingSnap.exists() ? existingSnap.data() : null
-
-  const { scores, pendingEssays, notTaken, versionMismatch, kept } = quizScoreCells({
-    attemptsByStudent: await attemptsByStudentFor(quiz.id, classId, firestore),
-    students,
-    totalPoints,
-    // The teacher's choice, not this module's. It used to be hardcoded to the
-    // best attempt, which quietly turned every retake into score-farming.
-    scoringPolicy: quiz.scoring_attempt,
-    existingScores: existing?.scores ?? {},
-    existingRecovery: existing?.recovery ?? {},
-  })
-
-  await setDoc(
-    assessmentRef,
-    {
-      ...assessmentFromQuiz({ quiz, mapping, totalPoints }),
-      // Every student with evidence, plus every kept student's score carried
-      // forward unchanged (see quizScoreCells) -- Firestore's merge replaces
-      // this whole nested field when the object has no keys at all, so a
-      // kept-only sync still has to hand back a non-empty map to avoid
-      // wiping the scores it exists to protect. Publishing before anyone has
-      // taken the quiz is simply a row with an empty map, which is fine: the
-      // field does not exist yet, so there is nothing to wipe.
-      scores,
-      created_at: serverTimestamp(),
-      synced_at: serverTimestamp(),
-    },
-    { merge: true },
-  )
+  // The button always writes: pressing it is how a teacher re-posts on purpose.
+  const result = await postQuizScores({ quiz, classId, mapping, students, firestore })
 
   // `entries` is the only grade document the student can read, and it is
   // derived from the assessments above. Without this the teacher sees the
@@ -137,16 +90,179 @@ export async function syncQuizToClassRecord({
        whole post over this would lose scores that did land. */
   }
 
+  return result
+}
+
+/** Why a quiz cannot post into this gradebook, or null when it can. */
+function mappingProblem(gb, mapping) {
+  if (!gb?.configured) return 'This class has no Grade Config yet.'
+  const period = (gb.periods ?? []).find((p) => p.id === mapping?.grading_period_id)
+  const component = (gb.components ?? []).find((c) => c.id === mapping?.component_id)
+  if (!period || !component) return 'The grading period or component no longer exists.'
+  // Matches the record page's own rule, and the Flask endpoint's before it: a
+  // locked period is final. Writing into one would change a grade the teacher
+  // has already declared finished, from a screen that does not show it.
+  if (period.locked) return `${period.name} is locked — unlock it to post these scores.`
+  return null
+}
+
+/* A merge leaves fields the new cell does not name where they are, so a cell
+   is unchanged when every field it carries already holds that value. */
+function sameScore(next, current) {
+  return !!current && Object.entries(next).every(([k, v]) => current[k] === v)
+}
+
+/**
+ * One quiz's column, for a class whose gradebook and roster are already
+ * loaded. Shared by the Post scores button (one quiz) and the automatic post
+ * (every quiz in a class, `syncClassQuizScores`).
+ *
+ * With `onlyIfChanged`, a column that already holds exactly what this would
+ * write is left alone. The automatic post runs on every page open, and before
+ * this it rewrote every column -- and then every student's entry -- even when
+ * nothing had happened since the last visit.
+ */
+async function postQuizScores({ quiz, classId, mapping, students, firestore, onlyIfChanged = false }) {
+  const totalPoints = quizTotalPoints(quiz)
+  const assessmentRef = doc(firestore, 'gradebooks', classId, 'assessments', assessmentIdForQuiz(quiz.id))
+
+  // Read before writing: a score a teacher typed, or a recovery already
+  // applied, must never be recomputed from the attempt underneath it. The two
+  // reads do not depend on each other, so they go out together.
+  const [existingSnap, attemptsByStudent] = await Promise.all([
+    getDoc(assessmentRef),
+    attemptsByStudentFor(quiz.id, classId, firestore),
+  ])
+  const existing = existingSnap.exists() ? existingSnap.data() : null
+
+  const { scores, pendingEssays, notTaken, versionMismatch, kept } = quizScoreCells({
+    attemptsByStudent,
+    students,
+    totalPoints,
+    // The teacher's choice, not this module's. It used to be hardcoded to the
+    // best attempt, which quietly turned every retake into score-farming.
+    scoringPolicy: quiz.scoring_attempt,
+    existingScores: existing?.scores ?? {},
+    existingRecovery: existing?.recovery ?? {},
+  })
+
+  const fields = assessmentFromQuiz({ quiz, mapping, totalPoints })
+  const keptIds = new Set(kept)
+  const changed = Object.keys(scores)
+    .filter((id) => !keptIds.has(id) && !sameScore(scores[id], existing?.scores?.[id]))
+    .length
+  const upToDate = existing !== null && changed === 0
+    && Object.entries(fields).every(([k, v]) => existing[k] === v)
+  const wrote = !(onlyIfChanged && upToDate)
+
+  if (wrote) {
+    await setDoc(
+      assessmentRef,
+      {
+        ...fields,
+        // Every student with evidence, plus every kept student's score carried
+        // forward unchanged (see quizScoreCells) -- Firestore's merge replaces
+        // this whole nested field when the object has no keys at all, so a
+        // kept-only sync still has to hand back a non-empty map to avoid
+        // wiping the scores it exists to protect. Publishing before anyone has
+        // taken the quiz is simply a row with an empty map, which is fine: the
+        // field does not exist yet, so there is nothing to wipe.
+        scores,
+        created_at: serverTimestamp(),
+        synced_at: serverTimestamp(),
+      },
+      { merge: true },
+    )
+  }
+
   return {
     // `scores` also carries the kept students' unchanged values (see
     // quizScoreCells), so they have to be subtracted back out here --
     // otherwise a kept score would be reported as newly "posted".
     written: Object.keys(scores).length - kept.length,
+    // Of those, the ones that differ from what the record already held.
+    changed,
+    wrote,
     pendingEssays: pendingEssays.length,
     notTaken: notTaken.length,
     versionMismatch: versionMismatch.length,
     kept: kept.length,
   }
+}
+
+/**
+ * Post every given quiz's scores into one class's record, in one pass.
+ *
+ * This is what the automatic post runs when a teacher opens the class record,
+ * Performance or a quiz's results. It used to call `syncQuizToClassRecord`
+ * once per quiz, one after another: each call read the gradebook, the class
+ * and the roster again, wrote its column whether or not anything had changed,
+ * and re-synced every student's entry -- about 17 round trips per quiz, which
+ * is what kept the Performance tab on its loading screen for 20 seconds.
+ *
+ * Now the gradebook, class and roster are read once, the quizzes are posted
+ * side by side, a column that already matches is not rewritten, and `entries`
+ * is re-synced once at the end, only if a column was written. The rules are
+ * the same ones `syncQuizToClassRecord` applies -- locked periods, kept
+ * manual scores, the quiz's scoring policy -- and one quiz failing still
+ * leaves the others posted.
+ *
+ * `written` counts the scores that changed, so "N posted just now" means
+ * that; `wrote` says whether anything at all was written (a new column, a
+ * renamed quiz), which is what a caller should refresh its view on.
+ */
+export async function syncClassQuizScores({
+  classId, quizzes = [], firestore = db, loadStudents = fetchUsersByIds, updateEntries = syncEntries,
+}) {
+  const skipAll = (message) => ({
+    written: 0, kept: 0, wrote: false, skipped: quizzes.map((q) => `${q.title}: ${message}`),
+  })
+
+  let gb
+  let students
+  try {
+    const [gbSnap, classSnap] = await Promise.all([
+      getDoc(doc(firestore, 'gradebooks', classId)),
+      getDoc(doc(firestore, 'classes', classId)),
+    ])
+    gb = gbSnap.exists() ? gbSnap.data() : null
+    if (!gb?.configured) return skipAll('This class has no Grade Config yet.')
+    const studentIds = classSnap.exists() ? (classSnap.data().student_ids ?? []) : []
+    students = studentIds.length ? await loadStudents(studentIds) : []
+  } catch (err) {
+    return skipAll(err.message)
+  }
+
+  const outcomes = await Promise.all(quizzes.map(async (quiz) => {
+    const mapping = quiz.class_mappings?.[classId]
+    const problem = mappingProblem(gb, mapping)
+    if (problem) return { skipped: `${quiz.title}: ${problem}` }
+    try {
+      return await postQuizScores({ quiz, classId, mapping, students, firestore, onlyIfChanged: true })
+    } catch (err) {
+      return { skipped: `${quiz.title}: ${err.message}` }
+    }
+  }))
+
+  const result = { written: 0, kept: 0, wrote: false, skipped: [] }
+  for (const o of outcomes) {
+    if (o.skipped) {
+      result.skipped.push(o.skipped)
+      continue
+    }
+    result.written += o.changed
+    result.kept += o.kept
+    if (o.wrote) result.wrote = true
+  }
+
+  if (result.wrote) {
+    try {
+      await updateEntries(classId)
+    } catch {
+      /* Entries are derived; the next record save re-syncs them. */
+    }
+  }
+  return result
 }
 
 /**
@@ -307,6 +423,23 @@ export function useSweepOrphanedQuizzes({ classId, assessments = [], periods = [
   return state
 }
 
+/** How long a finished automatic post counts as current for its class. */
+export const AUTO_POST_FRESH_MS = 2 * 60 * 1000
+
+// Kept for the browser tab's lifetime; a reload starts over, which is fine --
+// the sync is safe to repeat, this only stops it repeating needlessly.
+const recentAutoPosts = new Map()
+
+/** The last automatic post for `key`, if it finished within the window. */
+export function recentAutoPost(key, now = Date.now()) {
+  const hit = recentAutoPosts.get(key)
+  return hit && now - hit.at < AUTO_POST_FRESH_MS ? hit.result : null
+}
+
+export function rememberAutoPost(key, result, now = Date.now()) {
+  recentAutoPosts.set(key, { at: now, result })
+}
+
 /**
  * Post a class's quiz scores on their own, the moment a teacher looks.
  *
@@ -324,6 +457,12 @@ export function useSweepOrphanedQuizzes({ classId, assessments = [], periods = [
  * is what makes the student read the new mark. Silent unless it wrote
  * something or had to skip a class -- both are returned for the caller to
  * show in a line, not a toast: the teacher did not press anything.
+ *
+ * And not again within `AUTO_POST_FRESH_MS` of the last run for the same
+ * class and quizzes, on any page: going from the class record to Performance
+ * and back used to post the same scores three times. The window is short on
+ * purpose -- a student who submits after the teacher looked is picked up on
+ * the next visit after it, and Post scores now posts at once.
  */
 export function useAutoPostScores({ classId, quizzes = [], enabled = true, onPosted }) {
   const [state, setState] = useState({ status: 'idle', written: 0, kept: 0, skipped: [] })
@@ -333,29 +472,28 @@ export function useAutoPostScores({ classId, quizzes = [], enabled = true, onPos
   useEffect(() => {
     if (!enabled || !classId || quizzes.length === 0 || ranFor.current === key) return
     ranFor.current = key
+    const recent = recentAutoPost(key)
     let cancelled = false
     setState({ status: 'posting', written: 0, kept: 0, skipped: [] })
     ;(async () => {
-      let written = 0
-      let kept = 0
-      const skipped = []
-      for (const quiz of quizzes) {
-        try {
-          const result = await syncQuizToClassRecord({ quiz, classId, mapping: quiz.class_mappings[classId] })
-          if (result.skipped) skipped.push(`${quiz.title}: ${result.skipped}`)
-          else {
-            written += result.written ?? 0
-            kept += result.kept ?? 0
-          }
-        } catch (err) {
-          skipped.push(`${quiz.title}: ${err.message}`)
-        }
+      if (recent) {
+        // Runs before the first await, in the same tick as the line above, so
+        // React batches the two and a class synced a moment ago never shows
+        // the loading state. Nothing was posted just now, but a skipped class
+        // is still worth saying.
+        setState({ status: 'done', written: 0, kept: recent.kept, skipped: recent.skipped })
+        return
       }
-      if (cancelled) return
+      const result = await syncClassQuizScores({ classId, quizzes })
+      rememberAutoPost(key, result)
+      const skipped = [...result.skipped]
       // A caller may invalidate/refetch its gradebook query here. Keep the
       // hook in `posting` until that refetch settles so Performance never
-      // renders its pre-sync snapshot as if it were current.
-      if (written > 0) {
+      // renders its pre-sync snapshot as if it were current. Called even if
+      // the page was left meanwhile: the run above is now remembered, so the
+      // next visit will not post again, and its cached view must not be the
+      // pre-sync one.
+      if (result.wrote) {
         try {
           await onPosted?.()
         } catch {
@@ -363,7 +501,7 @@ export function useAutoPostScores({ classId, quizzes = [], enabled = true, onPos
         }
       }
       if (cancelled) return
-      setState({ status: 'done', written, kept, skipped })
+      setState({ status: 'done', written: result.written, kept: result.kept, skipped })
     })()
     return () => {
       cancelled = true

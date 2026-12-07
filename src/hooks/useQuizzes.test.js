@@ -10,6 +10,7 @@ vi.mock('firebase/firestore', () => ({
   where: (field, operator, value) => ({ field, operator, value }),
   getDocs: async (ref) => {
     fs.reads.push(ref)
+    if (ref.name === 'quizzes' && fs.hold) await fs.hold
     if (ref.name === 'quizzes') return { docs: [
       { id: 'regular-q', data: () => ({ teacher_id: 'teacher-a' }) },
       { id: 'legacy-remediation', data: () => ({ teacher_id: 'teacher-a', remediation_plan_id: 'plan-a', remediation_stage: 'legacy' }) },
@@ -35,5 +36,20 @@ describe('fetchQuizzes', () => {
       expect(ref.filters).toContainEqual({ field: 'teacher_id', operator: '==', value: 'teacher-a' })
       expect(ref.filters).toContainEqual({ field: 'class_id', operator: '==', value: 'class-a' })
     }
+  })
+
+  it('asks for the quizzes and the classes at the same time', async () => {
+    // The two lists do not depend on each other; reading one after the other
+    // added a full round trip to every screen that waits on the quiz list.
+    fs.reads = []
+    let release
+    fs.hold = new Promise((resolve) => { release = resolve })
+    const pending = fetchQuizzes('teacher-a')
+    for (let i = 0; i < 10; i += 1) await Promise.resolve()
+    // The quiz read is still held open; the class read must already be out.
+    expect(fs.reads.map((ref) => ref.name)).toEqual(expect.arrayContaining(['quizzes', 'classes']))
+    release()
+    fs.hold = null
+    await pending
   })
 })
