@@ -956,3 +956,19 @@ now, and RA 10173 erasure is the reason it will not stay the answer).
   payload, the past-date rule and the blank-clears handling each turned a test red.
   **Owed:** the owner's browser pass — note the local app calls the live API, so the
   server-side checks apply only once the backend branch is deployed.
+
+## Performance tab opens in about 3 seconds, not 20 — 2026-12-07 (branch `fix/performance-tab-load`, web only, not merged)
+- [x] The automatic quiz-score post (`useAutoPostScores`) ran `syncQuizToClassRecord` once
+  per quiz, in sequence: each re-read the gradebook, class and roster, rewrote its column
+  even when nothing had changed and re-ran `syncEntries` — about 17 round trips per quiz,
+  on every visit. `syncClassQuizScores` now does one pass per class: shared reads once,
+  quizzes posted side by side, an up-to-date column left alone, `syncEntries` once and only
+  if something was written, and no repeat for the same class within 2 minutes
+  (`AUTO_POST_FRESH_MS`). Performance reads its data in two parallel rounds, starts the
+  quiz list at once and has its own cache key under `['fs-record', classId]`;
+  `fetchUsersByIds` sends its 10-id chunks together and `fetchQuizzes` reads quizzes and
+  classes together. The Post scores button is unchanged. Record's "N posted just now"
+  now counts changed scores only.
+- Verified: 20 new tests, each seen failing first; `npm run test` has the same 22 failures
+  as `main` and none new; lint clean on the changed files; build clean. Browser, by the
+  owner on localhost: MATH101 · 3A's Performance tab loaded in about 3 s (it took 20–22 s).

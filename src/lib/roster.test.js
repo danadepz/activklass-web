@@ -174,6 +174,31 @@ describe('fetchUsersByIds reads at most ten ids per query', () => {
     expect(sizes).toEqual([10, 10, 1])
     expect(IN_CHUNK).toBe(10)
   })
+
+  it('sends the chunks together, not one after another, and keeps the roster order', async () => {
+    // Every class screen waits on this read; a 40-student class was four
+    // round trips in a row. The chunk size stays at ten -- only the waiting
+    // changes.
+    const { getDocs } = await import('firebase/firestore')
+    const original = getDocs.getMockImplementation()
+    let release
+    const gate = new Promise((resolve) => { release = resolve })
+    getDocs.mockClear()
+    getDocs.mockImplementation(async (clause) => {
+      await gate
+      return original(clause)
+    })
+    const ids = Array.from({ length: 25 }, (_, i) => `s${i}`)
+
+    const pending = fetchUsersByIds(ids)
+    for (let i = 0; i < 10; i += 1) await Promise.resolve()
+    expect(getDocs).toHaveBeenCalledTimes(3)
+
+    release()
+    const users = await pending
+    getDocs.mockImplementation(original)
+    expect(users.map((u) => u.id)).toEqual(ids)
+  })
 })
 
 describe('isDroppedFromClass (T-70)', () => {
