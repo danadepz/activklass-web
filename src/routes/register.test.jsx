@@ -10,7 +10,7 @@
  * Individual covers a teacher whose school is not on ActivKlass yet. Wording
  * a tester read and misread is behaviour; it locks like any other.
  *
- * Static markup, the house pattern (PendingSchoolRequestNotice.test.jsx is
+ * Static markup, the house pattern (components/ProtectedRoute.test.jsx is
  * the model). Step 1 is the initial state, so no interaction is needed.
  *
  * The Faculty nudge that used to live on the school step (`WrongPathNudge`)
@@ -98,6 +98,22 @@ describe('institution trial disclosure', () => {
     expect(source).toContain('Institution requests are reviewed first. No institution trial starts at registration.')
     expect(source).toMatch(/<TrialLine institution \/>/)
     expect(source).toMatch(/institution\s*\?\s*'Institution requests are reviewed first/)
+  })
+})
+
+/* A school's representative is waiting for approval and then pays; nothing in
+   that path is a trial. The profile used to carry the individual teacher's
+   30-day trial too, which is what made the account look like a teacher on a
+   free trial rather than a school admin awaiting approval. */
+describe('institution requester profile', () => {
+  const source = readFileSync(fileURLToPath(new URL('./register.jsx', import.meta.url)), 'utf8')
+
+  it('stamps the free trial on an individual teacher only, never on an institution requester', () => {
+    expect(source).toMatch(
+      /kind === 'institution'\s*\?\s*\{\s*school_request_pending: true\s*\}\s*:\s*\{[\s\S]*?subscription_status: 'trial'[\s\S]*?trial_ends_at: Timestamp\.fromDate\(trialEndsFrom\(\)\)/,
+    )
+    // the old shape: the stamp written for both kinds, ahead of the branch
+    expect(source).not.toMatch(/trial_ends_at: Timestamp\.fromDate\(trialEndsFrom\(\)\),\s*\.\.\.\(kind === 'institution'/)
   })
 })
 
