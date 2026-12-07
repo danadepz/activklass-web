@@ -30,10 +30,10 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import {
   SyllabusEditor,
-  UNSAVED_DRAFT_LEAVE_PROMPT,
   draftLeaveTarget,
   toDraftState,
 } from './syllabus'
+import { syllabusLeaveChoice } from './syllabusLeave'
 
 vi.mock('@/lib/firebase', () => ({ db: {}, auth: {}, storage: {} }))
 
@@ -103,9 +103,11 @@ describe('T-102 exit guard arming — an unsaved AI draft, and only that, arms i
   })
 
   it('offers keeping the draft as well as discarding it, in the one prompt every exit path shows', () => {
-    expect(UNSAVED_DRAFT_LEAVE_PROMPT.title).toMatch(/isn't saved yet/i)
-    expect(UNSAVED_DRAFT_LEAVE_PROMPT.confirmLabel).toMatch(/discard/i)
-    expect(UNSAVED_DRAFT_LEAVE_PROMPT.cancelLabel).toMatch(/keep editing/i)
+    // 2026-12-07: "keeping" now also means saving it as a draft.
+    const choice = syllabusLeaveChoice({ isNew: true, dirty: false, hasContent: true })
+    expect(choice.saveLabel).toMatch(/save as draft/i)
+    expect(choice.discardLabel).toMatch(/discard/i)
+    expect(choice.stayLabel).toMatch(/keep editing/i)
   })
 })
 
