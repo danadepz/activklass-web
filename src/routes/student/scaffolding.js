@@ -13,16 +13,17 @@
  * back. It also means mastery can never drift out of sync with the attempts it
  * claims to summarise.
  *
- * The best-of rule and the thresholds mirror
- * `teacher/classes/$classId/scaffolds.jsx` exactly, so a student and their
- * teacher never read different numbers for the same topic. Change them together.
+ * The best-of rule mirrors `teacher/classes/$classId/scaffolds.jsx`, and the
+ * bands come from `lib/mastery.js`, which both pages read, so a student and
+ * their teacher never read different results for the same topic. The threshold
+ * is the class's pass mark; pass it in (from the student's grade entry) or the
+ * DepEd 75 is used.
  */
 import { green, goldDeep, red, faint } from '@/theme'
+import { studentBand } from '@/lib/mastery'
 
-/** An attempt at or above this counts as mastered for that student. */
+/** The default mastery threshold, when the class's pass mark is not at hand. */
 export const PASS = 75
-const NEEDS_BELOW = 60
-const DEVELOPING_BELOW = 80
 
 export function quizTotalPoints(quiz) {
   const summed = (quiz?.questions ?? []).reduce((s, q) => s + (Number(q.points) || 0), 0)
@@ -31,11 +32,8 @@ export function quizTotalPoints(quiz) {
   return summed || Number(quiz?.total_possible) || 0
 }
 
-export function bucketOf(pct) {
-  if (pct == null) return 'none'
-  if (pct < NEEDS_BELOW) return 'needs'
-  if (pct < DEVELOPING_BELOW) return 'developing'
-  return 'mastered'
+export function bucketOf(pct, threshold = PASS) {
+  return studentBand(pct, threshold)
 }
 
 export const BUCKETS = {
@@ -55,8 +53,8 @@ export function quizzesForTopic(topicId, quizzes = []) {
  * Returns pct = null when they have no scored attempt yet — which is different
  * from 0%, and is shown differently.
  */
-export function topicMastery(topicId, quizzes = [], attemptsByQuiz = {}) {
-  return masteryOf(quizzesForTopic(topicId, quizzes), attemptsByQuiz)
+export function topicMastery(topicId, quizzes = [], attemptsByQuiz = {}, threshold = PASS) {
+  return masteryOf(quizzesForTopic(topicId, quizzes), attemptsByQuiz, threshold)
 }
 
 /**
@@ -74,7 +72,7 @@ export function remediationQuizzes(r, quizzes = []) {
 }
 
 /** Mastery over an explicit set of quizzes. Best scored attempt wins. */
-export function masteryOf(linked = [], attemptsByQuiz = {}) {
+export function masteryOf(linked = [], attemptsByQuiz = {}, threshold = PASS) {
   let best = null
   let attempts = 0
 
@@ -90,7 +88,7 @@ export function masteryOf(linked = [], attemptsByQuiz = {}) {
   }
 
   const pct = best == null ? null : Math.round(best)
-  return { pct, attempts, bucket: bucketOf(pct), quizzes: linked }
+  return { pct, attempts, bucket: bucketOf(pct, threshold), quizzes: linked }
 }
 
 /**
