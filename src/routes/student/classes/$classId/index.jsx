@@ -839,7 +839,11 @@ function GradeContestModal({ classId, studentId, studentName, assessment, onClos
 
           <div style={{ margin: '16px 0 0' }}>
             <AttachmentField
-              storagePath={`contest_files/${classId}/${studentId}/${assessment.id}`}
+              /* One level under the uid: storage.rules matches
+                 contest_files/{classId}/{studentId}/{fileName} and no deeper,
+                 so the extra assessment folder this had made every upload a
+                 refusal. The contest stores the URL; the path is never read. */
+              storagePath={`contest_files/${classId}/${studentId}`}
               accept=".pdf,.doc,.docx,image/*"
               onAttached={(url) => setExcuseUrl(url)}
               label="Attach supporting evidence (optional)"
@@ -1074,7 +1078,9 @@ function ContestModal({ classId, studentId, studentName, day, onClose, onSubmitt
 
           <div style={{ margin: '16px 0 0' }}>
             <AttachmentField
-              storagePath={`excuse_letters/${classId}/${studentId}/${day.date}`}
+              /* One level under the uid, as storage.rules requires (see the
+                 score contest form above). */
+              storagePath={`excuse_letters/${classId}/${studentId}`}
               accept=".pdf,.doc,.docx,image/*"
               onAttached={(url) => setExcuseUrl(url)}
               label="Attach excuse document (optional)"

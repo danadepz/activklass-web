@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { collection, doc, getDocs, query, serverTimestamp, where, writeBatch } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
-import { notifyStudents } from '@/lib/notifications'
+import { notifyAnnouncement } from '@/lib/classNotifications'
 import { useAuth } from '@/context/useAuth'
 import { navy, line, sansUiFamily as sans, cream } from '@/theme'
 import { useTeacherClasses } from '@/hooks/useTeacherClasses'
@@ -250,8 +250,11 @@ export default function AnnouncementsPage() {
       if (!targets.length) throw new Error('You have no classes to post this to yet.')
       const broadcast_id = fields.class_id ? null : doc(collection(db, 'announcements')).id
       const batch = writeBatch(db)
+      const posted = []
       for (const c of targets) {
-        batch.set(doc(collection(db, 'announcements')), {
+        const ref = doc(collection(db, 'announcements'))
+        posted.push(ref.id)
+        batch.set(ref, {
           ...fields,
           class_id: c.id,
           broadcast_id,
@@ -260,18 +263,11 @@ export default function AnnouncementsPage() {
         })
       }
       await batch.commit()
-      // Best-effort: the announcement is posted even if the bell fails.
-      const prefix = announcementNotificationPrefix(fields.category)
-      await Promise.all(targets.map((c) =>
-        notifyStudents({
-          studentIds: c.student_ids ?? [],
-          classId: c.id,
-          createdBy: profile.id,
-          type: 'announcement',
-          message: `${prefix}: ${fields.title}`,
-          link: `/student/classes/${c.id}`,
-        }).catch(() => {}),
-      ))
+      // Best-effort: the announcement is posted even if the bell fails. One
+      // call per class's copy, through Flask -- the rules refuse a
+      // browser-written notification -- which words it the same way
+      // (announcementNotificationPrefix + title) and reaches that roster.
+      await Promise.all(posted.map((id) => notifyAnnouncement(id)))
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['fs-announcements'] })

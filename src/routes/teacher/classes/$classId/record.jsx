@@ -18,7 +18,8 @@ import {
 import { db } from '@/lib/firebase'
 import { useAuth } from '@/context/useAuth'
 import { fetchUsersByIds } from '@/lib/roster'
-import { notifyStudents } from '@/lib/notifications'
+import { notifyScoresPosted } from '@/lib/classNotifications'
+import { notifyContestResolved } from '@/lib/contestNotifications'
 import { buildPeriodRecord, buildSummary, loadBundle, syncEntries } from '@/lib/gradebook'
 import { describeSweepResult, quizzesToAutoPost } from '@/lib/quizToRecord'
 import { useQuizzes } from '@/hooks/useQuizzes'
@@ -569,16 +570,9 @@ export function RecordGrid({ classId, record, bundle, refetch, onDirtyChange }) 
       const affected = new Set()
       for (const cells of Object.values(savedDirty)) for (const sid of Object.keys(cells)) affected.add(sid)
       for (const sid of Object.keys(savedOverrides)) affected.add(sid)
-      if (affected.size) {
-        notifyStudents({
-          studentIds: [...affected],
-          classId,
-          createdBy: profile.id,
-          type: 'score',
-          message: `New scores were posted in ${record.period?.name ?? 'your class'}. Check your grades.`,
-          link: `/student/classes/${classId}`,
-        }).catch(() => {})
-      }
+      // Through Flask: the rules refuse a browser-written notification. The
+      // server words it from the period id and only reaches roster students.
+      if (affected.size) notifyScoresPosted(classId, [...affected], record.period?.id)
       setDirty((current) => {
         const next = { ...current }
         for (const [id, cells] of Object.entries(savedDirty)) {
@@ -1217,14 +1211,9 @@ function GradeContestsPanel({ classId, assessments = [] }) {
         resolved_at: serverTimestamp(),
         resolved_by: profile.id,
       })
-      await notifyStudents({
-        studentIds: [c.student_id],
-        classId,
-        createdBy: profile.id,
-        type: 'grade_contest',
-        message: `Your score contest for “${c.assessment_title}” was ${status === 'approved' ? 'accepted' : 'rejected'}.`,
-        link: `/student/classes/${classId}`,
-      }).catch(() => {})
+      // Through Flask: the rules refuse a client-written notification, so the
+      // direct write this used to make never reached the student.
+      await notifyContestResolved('grade', c.id)
       refetch()
       return true
     } catch (err) {

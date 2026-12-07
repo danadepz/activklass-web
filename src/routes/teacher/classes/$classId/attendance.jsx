@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { collection, doc, getDoc, getDocs, query, serverTimestamp, updateDoc, where } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
 import { fetchUsersByIds } from '@/lib/roster'
-import { notifyStudents } from '@/lib/notifications'
+import { notifyContestResolved } from '@/lib/contestNotifications'
 import { syncAttendanceSummaries } from '@/lib/attendanceMirror'
 import { scheduleMeetings } from '@/lib/schedule'
 import { downloadCsv, stampedName } from '@/lib/csv'
@@ -781,14 +781,9 @@ function ContestsPanel({ classId }) {
       } catch (mirrorErr) {
         console.error('attendance summary sync failed:', mirrorErr)
       }
-      await notifyStudents({
-        studentIds: [c.student_id],
-        classId,
-        createdBy: profile.id,
-        type: 'attendance_contest',
-        message: `Your attendance contest for ${formatAcademicDate(c.date)} was approved — it's now marked ${label}.`,
-        link: `/student/classes/${classId}`,
-      }).catch(() => {})
+      // Through Flask: the rules refuse a client-written notification, so the
+      // direct write this used to make never reached the student.
+      await notifyContestResolved('attendance', c.id)
       refetchOthers()
       beginLeave(c.id)
     } catch (err) {
@@ -820,14 +815,7 @@ function ContestsPanel({ classId }) {
         resolved_at: serverTimestamp(),
         resolved_by: profile.id,
       })
-      await notifyStudents({
-        studentIds: [c.student_id],
-        classId,
-        createdBy: profile.id,
-        type: 'attendance_contest',
-        message: `Your attendance contest for ${formatAcademicDate(c.date)} was declined.`,
-        link: `/student/classes/${classId}`,
-      }).catch(() => {})
+      await notifyContestResolved('attendance', c.id)
       refetchOthers()
       beginLeave(c.id)
     } catch (err) {
