@@ -882,3 +882,25 @@ now, and RA 10173 erasure is the reason it will not stay the answer).
   `npm run test:rules` 292/292 (17 new cases fail against the 88c6bca rules). No browser
   walk of these screens yet. Full report:
   `C:\CAPSTONE\ACTIVKLASS_FINAL_ACADEMIC_POLICY_IMPLEMENTATION_REPORT.md`.
+
+## A school's representative sees the admin console while waiting for approval — 2026-12-07 (branch `feat/pending-admin-view-only`, not merged)
+- [~] Someone who registers an institution used to land in an ordinary **teacher workspace**
+  (with a banner saying so) while the ActivKlass team reviewed the request, and carried the
+  individual teacher's 30-day trial. Now they are sent to `/admin`, **view only**: the same
+  Home, Users, Class Overview and Subscription sections, every action shown disabled, and a
+  banner saying the request is with the team and that they become the school's admin once it
+  is approved. The teacher portal is closed to them. Their profile stays `role: 'teacher'`
+  until the approval promotes them (the rules refuse a self-assigned admin, deliberately), so
+  this is a routing rule keyed on `school_request_pending` (`pendingSchoolAdmin`, a fifth gate
+  in `ProtectedRoute`), not a role change, and nothing on that screen can write as an admin.
+  The panels are static because the school does not exist until approval; the real tabs read
+  its users, classes and subscription. An institution requester's profile no longer gets
+  `subscription_status: 'trial'` / `trial_ends_at` at registration; profiles created before
+  this keep theirs (nothing reads them for a pending school).
+- Verified locally: new tests for the helper, the gate (including `/` and the unchanged
+  teacher and admin paths), the view-only panels (every button disabled) and the register
+  profile shape (each watched fail first); `npm run test` 29 failed, the same 29 that fail on
+  `main`; build clean; lint unchanged in the files touched. **Owed: the owner's browser test**
+  (register an institution, sign in before approval, then approve and sign in again).
+- Left as is: `teacher/account.jsx` still has a "request is still being reviewed" line for a
+  pending school on its payment card; a pending requester can no longer reach that page.
