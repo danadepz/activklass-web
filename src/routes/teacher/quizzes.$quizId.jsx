@@ -11,6 +11,7 @@ import { ArrowRight, Sparkles, BookOpen, Lock, Eye, EyeOff, Plus, ChevronLeft } 
 import { navy, navyDeep, ink, gold, goldDeep, muted, faint, green, blueText, red, line, serif, mono, sansFamily as sans } from '@/theme'
 import { useTeacherClasses } from '@/hooks/useTeacherClasses'
 import { useSyllabi } from '@/hooks/useSyllabi'
+import { publishedSyllabi } from '@/lib/syllabusStatus'
 import { bankQuestions, filterBankedQuestions, useBankedQuestions } from '@/hooks/useBankedQuestions'
 import { describeBankResult } from '@/lib/questionBank'
 import { SCORING_POLICIES, describePostScoresLine, describeSyncResult, quizzesToAutoPost } from '@/lib/quizToRecord'
@@ -3149,8 +3150,10 @@ export default function QuizBuilderPage() {
     },
   })
 
-  // Load all syllabi
-  const { data: syllabi } = useSyllabi()
+  // Load all syllabi, less the drafts (owner decision 2026-12-07): a draft is
+  // unfinished and applied to no class, so it offers no topics or bank folders.
+  const { data: syllabiData } = useSyllabi()
+  const syllabi = syllabiData && publishedSyllabi(syllabiData)
 
   // Load all teacher classes
   const { data: classes } = useTeacherClasses()
