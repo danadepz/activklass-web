@@ -24,6 +24,7 @@ import { useTeacherClasses } from '@/hooks/useTeacherClasses'
 import { useQuizzes } from '@/hooks/useQuizzes'
 import { removeQuizFromAllRecords } from '@/hooks/useQuizRecordSync'
 import { useSyllabi } from '@/hooks/useSyllabi'
+import { publishedSyllabi } from '@/lib/syllabusStatus'
 import { confirmDialog } from '@/components/ui/dialogs'
 import { toast } from '@/components/ui/toast'
 import { SkeletonList } from '@/components/ui/Skeleton'
@@ -1452,8 +1453,11 @@ export default function QuizzesIndexPage() {
   // Fetch quizzes
   const { data: sqliteQuizzes, isLoading, refetch } = useQuizzes()
 
-  // Fetch syllabi for the Quiz Bank structure
-  const { data: syllabi } = useSyllabi()
+  // Fetch syllabi for the Quiz Bank structure. A draft syllabus is not offered
+  // here (owner decision 2026-12-07): it is unfinished and applied to no class.
+  // Left undefined while loading -- presetsReady below waits on it.
+  const { data: syllabiData } = useSyllabi()
+  const syllabi = syllabiData && publishedSyllabi(syllabiData)
 
   // Which class the URL's topic belongs to: the syllabus that lists it, then
   // the class that points at that syllabus -- the first of them when several

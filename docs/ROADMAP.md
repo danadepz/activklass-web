@@ -957,6 +957,20 @@ now, and RA 10173 erasure is the reason it will not stay the answer).
   **Owed:** the owner's browser pass — note the local app calls the live API, so the
   server-side checks apply only once the backend branch is deployed.
 
+## Syllabus: View, Drafts and a save-or-discard popup — 2026-12-07 (branch `feat/syllabus-view-and-drafts`, web only, not merged)
+- [x] Each syllabus card gains **View**, a read-only page (details, applied classes,
+  modules, objectives, MELC codes, materials) with Edit and Delete. A new syllabus, or a
+  saved draft, can be kept with **Save as Draft** (`status: 'draft'` on `syllabi/{id}`; no
+  `status` reads as published, so nothing migrates). A draft needs no title, is applied to
+  no class (ticked classes are stored and applied on Save Syllabus), lists under a
+  **Drafts** tab, and is hidden from the Quizzes pages' syllabus lists. Leaving the editor
+  with something to lose (Back, Cancel, any link, tab close) asks Keep Editing / Discard /
+  Save as Draft, or Save Changes / Discard Changes on a published syllabus, which is never
+  offered as a draft. It replaces the T-102 prompt that only covered an unsaved AI draft.
+- Verified: `syllabusStatus.test.js`, `syllabusLeave.test.js`,
+  `syllabusViewAndDrafts.test.jsx` (38); `npm run test` has the same 22 failures as `main`
+  and none new; lint has no new errors; build clean. Browser, by the owner on localhost:
+  the Syllabi / Drafts tabs, View on each card and the Save This Syllabus? popup.
 ## Performance tab opens in about 3 seconds, not 20 — 2026-12-07 (branch `fix/performance-tab-load`, web only, not merged)
 - [x] The automatic quiz-score post (`useAutoPostScores`) ran `syncQuizToClassRecord` once
   per quiz, in sequence: each re-read the gradebook, class and roster, rewrote its column
