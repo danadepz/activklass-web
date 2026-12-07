@@ -6,6 +6,8 @@ import { db } from '@/lib/firebase'
 import { api } from '@/lib/api'
 import { setAccountDisabled } from '@/lib/admin'
 import { downloadCsv, stampedName } from '@/lib/csv'
+import { downloadXlsx, readXlsxRows } from '@/lib/xlsx'
+import { ROSTER_TEMPLATE_COLUMNS, entryLabel, findAccountByIds, parseRosterRows, rosterFileKind } from '@/lib/rosterUpload'
 import { listMyGuardians, revokeGuardianLink } from '@/lib/guardianCodes'
 import { emailError, nameError, yearLevelError, birthdateError, lrnError, BIRTHDATE_HINT, GRADE_LEVELS, YEAR_LEVELS } from '@/lib/validation'
 import { classEducationLevel } from '@/lib/classForm'
@@ -1268,23 +1270,28 @@ function adminSuffix(school) {
   return school?.contact_email ? ` (${school.contact_email})` : ''
 }
 
-/* CSV roster: matches each row against an EXISTING student account by
-   student_number, then lrn, then email, and enrolls the matches. Never
-   creates accounts — under the issued-login scheme the admin makes accounts,
-   and a typo'd ID must surface as "no account", not become a duplicate
-   student nobody can sign in as. Preview first, with unmatched rows named. */
+/* Roster file: matches each row against an EXISTING student account by its
+   Student Number/LRN and enrolls the matches. Never creates accounts — under
+   the issued-login scheme the admin makes accounts, and a typo'd ID must
+   surface as "no account", not become a duplicate student nobody can sign in
+   as. Preview first, with unmatched rows named.
+
+   2026-12-05: ONE column is all a file needs (lib/rosterUpload.js). The ID was
+   always the only thing that decided the match; the names were labels nothing
+   checked. The example below is that one column, and the Excel template is the
+   same column formatted as Text. Older multi-column files still work. */
 export const ROSTER_TEMPLATE_ROWS = [
-  ['student_number', 'first_name', 'middle_name', 'last_name', 'lrn'],
-  ['2024-00187', 'Juan', 'Reyes', 'Dela Cruz', '123456789012'],
-  ['2024-00212', 'Maria', '', 'Santos', '987654321098'],
+  ROSTER_TEMPLATE_COLUMNS,
+  ['2024-00187'],
+  ['123456789012'],
 ]
 
-/** Bulk-enroll from CSV (Class detail lane). Matches existing users; never
+/** Bulk-enroll from an Excel or CSV file (Class detail lane). Matches existing users; never
     creates accounts — under the issued-login scheme the admin makes accounts,
     and a typo'd ID must surface as "no account", not become a duplicate
     student nobody can sign in as. Preview first, with unmatched rows named. */
 export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, onClose, onDone }) {
-  const { overlayProps, panelProps } = useDialogBehavior(onClose, { label: 'Upload a roster CSV', closeOnBackdrop: false })
+  const { overlayProps, panelProps } = useDialogBehavior(onClose, { label: 'Upload a roster file', closeOnBackdrop: false })
   const { profile, school } = useAuth()
   const titleLabel = classTitle || classId
   // T-91: an issued teacher has an admin whose job it is to create student
@@ -1303,6 +1310,33 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
   // has something to prove it is moving rather than stalled -- see the note
   // at the loop itself for why that distinction matters here.
   const [matchProgress, setMatchProgress] = useState({ done: 0, total: 0 })
+  // A ref, not state: the spreadsheet writer is fetched on the first download,
+  // so the click can sit for a second -- long enough for a second click to
+  // save a second file. (Not state either so the tests that seed this modal's
+  // useState calls by position stay as they were.)
+  const preparingTemplate = useRef(false)
+
+  /* The template is the one ID column formatted as Text: Excel otherwise turns
+     an LRN typed into a General cell into 1.2E+11, and the original number is
+     gone. Headers only -- sample rows would be uploaded unedited by someone in
+     a hurry. */
+  async function downloadTemplate() {
+    if (preparingTemplate.current) return
+    preparingTemplate.current = true
+    fail(null)
+    try {
+      await downloadXlsx(
+        stampedName('roster-template', 'xlsx'),
+        ROSTER_TEMPLATE_COLUMNS,
+        [],
+        { sheetName: 'Roster', textColumns: [0] },
+      )
+    } catch {
+      fail('The template could not be prepared. Try that again in a moment.')
+    } finally {
+      preparingTemplate.current = false
+    }
+  }
 
   async function handleFile(file) {
     setBusy(true)
@@ -1310,27 +1344,9 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
     setPreview(null)
     setMatchProgress({ done: 0, total: 0 })
     try {
-      const rows = parseCsv(await file.text())
-      if (rows.length < 2) throw new Error('CSV needs a header row plus at least one student')
-      const header = rows[0].map((h) => h.trim().toLowerCase())
-      const col = (name) => header.indexOf(name)
-      if (col('student_number') === -1 && col('lrn') === -1) {
-        throw new Error('CSV must have a "student_number" or "lrn" column — that ID is how each row is matched to a student account')
-      }
-      const entries = []
-      for (const row of rows.slice(1)) {
-        const cell = (name) => (col(name) === -1 ? '' : row[col(name)]?.trim() ?? '')
-        const entry = {
-          student_number: cell('student_number'),
-          lrn: cell('lrn'),
-          email: cell('email').toLowerCase(),
-          first_name: cell('first_name'),
-          middle_name: cell('middle_name'),
-          last_name: cell('last_name'),
-        }
-        if (entry.student_number || entry.lrn || entry.email) entries.push(entry)
-      }
-      if (!entries.length) throw new Error('No rows with a student ID found under the header')
+      // Excel (the template) or CSV; either is read into the same rows.
+      const rows = rosterFileKind(file.name) === 'csv' ? parseCsv(await file.text()) : await readXlsxRows(file)
+      const { entries } = parseRosterRows(rows)
 
       const matched = []
       const already = []
@@ -1348,20 +1364,18 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
       // showing progress on. Still sequential: making it parallel is a
       // behaviour change to a Flask-backed path, not what this fixes.
       for (const entry of entries) {
-        const label =
-          `${entry.last_name}, ${entry.first_name}`.replace(/^, |, $/g, '').trim() ||
-          entry.student_number || entry.lrn || entry.email
-        const id = entry.student_number || entry.lrn
-        let account = null
-        let ambiguous = false
-        let teacherMatch = false
-        if (id) {
-          const res = await findStudentsByNumber(id)
-          teacherMatch = res.teacherMatch
-          const picked = pickMatch(res.students, profile?.school_id)
-          account = picked.match
-          ambiguous = picked.ambiguous
-        }
+        const label = entryLabel(entry)
+        // The ID shown beside a row the file named: its first ID (a row that
+        // filled both columns is matched on whichever one finds an account).
+        const id = entry.ids[0] || entry.garbled[0] || ''
+        // Each ID in the row is tried in turn; the server only returns
+        // students of this teacher's own school (api/classes.py).
+        const found = await findAccountByIds(
+          entry.ids,
+          findStudentsByNumber,
+          (students) => pickMatch(students, profile?.school_id),
+        )
+        let { account, ambiguous, teacherMatch } = found
         if (!account && !ambiguous && !teacherMatch && entry.email) {
           const res = await findStudentByEmail(entry.email)
           account = res.student
@@ -1371,6 +1385,11 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
           unmatched.push({ label, id: id || entry.email, reason: 'that ID belongs to a teacher account' })
         } else if (ambiguous) {
           unmatched.push({ label, id, reason: 'more than one account carries this ID' })
+        } else if (!account && entry.garbled.length && !entry.ids.length) {
+          // Excel turned the number into 1.2E+11 before it was saved: the
+          // original is gone, and "no student account" would send the teacher
+          // looking for a student who exists.
+          unmatched.push({ label, id, reason: 'Excel changed this number — format the column as Text and retype it' })
         } else if (!account) {
           unmatched.push({ label, id: id || entry.email, reason: 'no student account' })
         } else if (isDeactivated(account)) {
@@ -1490,7 +1509,7 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
           </div>
 
           <div className="space-y-1.5">
-            <p className="text-sm font-medium text-slate-700">Prepare your CSV file with these columns:</p>
+            <p className="text-sm font-medium text-slate-700">Prepare an Excel or CSV file with one column:</p>
             <div className="rounded-lg border border-slate-200 overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead>
@@ -1502,38 +1521,23 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-600">
                   <tr>
-                    <td className="px-3 py-1.5 font-mono text-slate-800 border-r border-slate-100">student_number</td>
-                    <td className="px-3 py-1.5 font-medium text-slate-700 border-r border-slate-100">Required*</td>
-                    <td className="px-3 py-1.5">Matches each row to the student's account (*either <code className="bg-slate-100 px-1 rounded text-[11px]">student_number</code> or <code className="bg-slate-100 px-1 rounded text-[11px]">lrn</code> required)</td>
-                  </tr>
-                  <tr>
-                    <td className="px-3 py-1.5 font-mono text-slate-800 border-r border-slate-100">lrn</td>
-                    <td className="px-3 py-1.5 font-medium text-slate-700 border-r border-slate-100">Required*</td>
-                    <td className="px-3 py-1.5">Learner Reference Number; alternative identifier</td>
-                  </tr>
-                  <tr>
-                    <td className="px-3 py-1.5 font-mono text-slate-800 border-r border-slate-100">first_name</td>
-                    <td className="px-3 py-1.5 text-slate-500 border-r border-slate-100">Recommended</td>
-                    <td className="px-3 py-1.5">So unmatched rows are readable in the preview</td>
-                  </tr>
-                  <tr>
-                    <td className="px-3 py-1.5 font-mono text-slate-800 border-r border-slate-100">last_name</td>
-                    <td className="px-3 py-1.5 text-slate-500 border-r border-slate-100">Recommended</td>
-                    <td className="px-3 py-1.5">So unmatched rows are readable in the preview</td>
-                  </tr>
-                  <tr>
-                    <td className="px-3 py-1.5 font-mono text-slate-800 border-r border-slate-100">middle_name</td>
-                    <td className="px-3 py-1.5 text-slate-500 border-r border-slate-100">Optional</td>
-                    <td className="px-3 py-1.5">Saved to a student's account only if it has none yet</td>
-                  </tr>
-                  <tr>
-                    <td className="px-3 py-1.5 font-mono text-slate-800 border-r border-slate-100">email</td>
-                    <td className="px-3 py-1.5 text-slate-500 border-r border-slate-100">Optional</td>
-                    <td className="px-3 py-1.5">Fallback for students who signed up themselves</td>
+                    <td className="px-3 py-1.5 font-mono text-slate-800 border-r border-slate-100">student_number/lrn</td>
+                    <td className="px-3 py-1.5 font-medium text-slate-700 border-r border-slate-100">Required</td>
+                    <td className="px-3 py-1.5">The student's Student Number or LRN, one per row. It matches each row to the student's account.</td>
                   </tr>
                 </tbody>
               </table>
             </div>
+            <p className="text-xs text-slate-500 leading-relaxed">
+              That is all the file needs.
+              {/* Only a teacher a school issued has an admin (T-91): a solo
+                  teacher's copy never mentions one. */}
+              {schoolIssued && ' Your school admin can download the list of your students’ numbers for you from the Users page.'}
+              {' '}Names are not read; the preview shows each student's name from their own account, so check it
+              before you add. Older files with separate{' '}
+              <code className="bg-slate-100 px-1 rounded text-[11px]">student_number</code> and{' '}
+              <code className="bg-slate-100 px-1 rounded text-[11px]">lrn</code> columns still work.
+            </p>
           </div>
 
           <div className="space-y-1.5">
@@ -1541,15 +1545,15 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
               <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">Example</span>
               <button
                 type="button"
-                onClick={() => downloadCsv('roster_template.csv', ROSTER_TEMPLATE_ROWS)}
+                onClick={downloadTemplate}
                 className="text-xs font-semibold text-blue-700 hover:text-blue-900 underline inline-flex items-center gap-1 cursor-pointer"
               >
                 <FileText className="w-3.5 h-3.5" />
-                Download CSV template
+                Download Excel template
               </button>
             </div>
             <div className="rounded-lg border border-slate-200 overflow-x-auto">
-              <table className="w-full min-w-[500px] text-xs">
+              <table className="w-full text-xs">
                 <thead>
                   <tr className="bg-slate-50 text-left text-slate-500">
                     {ROSTER_TEMPLATE_ROWS[0].map((h, i) => (
@@ -1587,7 +1591,7 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
           <input
             ref={fileRef}
             type="file"
-            accept=".csv,text/csv"
+            accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.csv,text/csv"
             onChange={(e) => e.target.files?.[0] && handleFile(e.target.files[0])}
             className="block w-full text-sm text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-800 file:text-white file:px-4 file:py-2 file:font-medium hover:file:opacity-90 cursor-pointer"
           />
@@ -1637,18 +1641,25 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
                   )
                 })}
                 {preview.already.map((a, idx) => (
-                  <div key={`a${idx}`} className="flex justify-between" style={{ padding: '10px 14px', borderBottom: `1px solid ${line}`, fontSize: 13 }}>
-                    <span style={{ color: muted }}>{a.label}</span>
-                    <span style={{ color: muted, fontWeight: 600 }}>{a.reason || 'already in class'}</span>
+                  <div key={`a${idx}`} className="flex justify-between gap-3" style={{ padding: '10px 14px', borderBottom: `1px solid ${line}`, fontSize: 13 }}>
+                    {/* A file of IDs only labels the row by its ID, so name the
+                        student from their account, as the "will be added" rows do. */}
+                    <span style={{ color: muted }}>
+                      {a.account?.last_name || a.account?.first_name
+                        ? `${a.account.last_name ?? ''}, ${a.account.first_name ?? ''}`.replace(/^, |, $/g, '')
+                        : a.label}
+                    </span>
+                    <span style={{ color: muted, fontWeight: 600, textAlign: 'right' }}>{a.reason || 'already in class'}</span>
                   </div>
                 ))}
                 {preview.unmatched.map((u, idx) => (
-                  <div key={`u${idx}`} className="flex justify-between" style={{ padding: '10px 14px', borderBottom: `1px solid ${line}`, fontSize: 13 }}>
+                  <div key={`u${idx}`} className="flex justify-between gap-3" style={{ padding: '10px 14px', borderBottom: `1px solid ${line}`, fontSize: 13 }}>
                     <span style={{ color: ink }}>
                       {u.label}
-                      {u.id ? <span style={{ color: faint }}> · {u.id}</span> : null}
+                      {/* A file of IDs only labels the row by its ID: say it once. */}
+                      {u.id && u.id !== u.label ? <span style={{ color: faint }}> · {u.id}</span> : null}
                     </span>
-                    <span style={{ color: red, fontWeight: 600 }}>{u.reason}</span>
+                    <span style={{ color: red, fontWeight: 600, textAlign: 'right' }}>{u.reason}</span>
                   </div>
                 ))}
               </div>
