@@ -19,6 +19,8 @@
  */
 import { api } from '@/lib/api'
 
+// `school` is no longer offered (2026-12-07, see Share to Teachers below). It
+// stays readable so a template already marked school-wide can be made private.
 export const TEMPLATE_SCOPES = [
   { value: 'private', label: 'Only me', hint: 'Just your own list.' },
   { value: 'school', label: 'My school', hint: 'Teachers at your school can use and copy it, but not edit it.' },
@@ -80,6 +82,60 @@ export const duplicateTemplate = (id, name) =>
 
 export const deleteTemplate = (id) =>
   api(`/api/grading-templates/${id}`, { method: 'DELETE' })
+
+/*
+ * Sharing with chosen colleagues (owner request 2026-12-07). It replaced
+ * "Share with school", which the server refused for every account made through
+ * the app. A share sends a COPY of the template as it is now; the colleague
+ * decides to save it or decline it, and only saving puts it in their list.
+ * The colleagues offered are the Your School card's (useSchoolColleagues),
+ * and the server checks each one by the same rule.
+ */
+
+/** React Query key for the templates waiting for this teacher. */
+export const TEMPLATE_SHARES_KEY = ['grading-template-shares']
+
+/** Templates colleagues sent that are still waiting for a decision. */
+export async function listShares() {
+  const res = await api('/api/grading-templates/shares')
+  return { shares: res?.shares ?? [], available: res?.available !== false }
+}
+
+export const shareTemplate = (id, teacherIds) =>
+  api(`/api/grading-templates/${id}/share`, { method: 'POST', body: { teacher_ids: teacherIds } })
+
+/** Save Template: the copy becomes the teacher's own private template. */
+export const acceptShare = (shareId) =>
+  api(`/api/grading-templates/shares/${shareId}/accept`, { method: 'POST' })
+
+/** Decline & Remove: the share is deleted and nothing is saved. */
+export const declineShare = (shareId) =>
+  api(`/api/grading-templates/shares/${shareId}`, { method: 'DELETE' })
+
+/** The teacher bell's entries for shares this teacher has not decided on. */
+export function templateShareItems(shares) {
+  return (shares ?? []).map((s) => ({
+    id: `template-share-${s.id}`,
+    icon: '📋',
+    message: `${s.from_name || 'A colleague'} shared the grading template “${s.template?.name ?? 'Untitled'}” with you. Save it or decline it on Grade Configuration.`,
+    link: '/teacher/grading',
+  }))
+}
+
+/** Pure: the colleagues whose name or login matches the share popup's search box. */
+export function filterColleagues(colleagues, search) {
+  const q = (search ?? '').trim().toLowerCase()
+  if (!q) return colleagues ?? []
+  return (colleagues ?? []).filter((c) =>
+    [`${c.first_name ?? ''} ${c.last_name ?? ''}`, `${c.last_name ?? ''}, ${c.first_name ?? ''}`, c.email ?? '']
+      .some((s) => s.toLowerCase().includes(q)))
+}
+
+/** "Shared with 2 teachers." / "Shared with Flor De Leon." after a share. */
+export function describeShareResult(count, names = []) {
+  if (count === 1 && names.length === 1) return `Shared with ${names[0]}.`
+  return `Shared with ${count} teacher${count === 1 ? '' : 's'}.`
+}
 
 /** "3 periods · 5 components · Lecture with Laboratory" for a template card. */
 export function describeTemplate(t) {
