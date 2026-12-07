@@ -260,6 +260,23 @@ describe('quizAttempts parity', () => {
     }
   })
 
+  it('agrees on which device may continue an open attempt', () => {
+    const cases = [
+      [null, 'd1'],
+      [{ status: 'in_progress' }, 'd1'],
+      [{ status: 'in_progress', device_id: 'd1', device_kind: 'web' }, 'd1'],
+      [{ status: 'in_progress', device_id: 'd1', device_kind: 'web' }, 'd2'],
+      [{ status: 'in_progress', device_id: 'd1', device_kind: 'mobile' }, 'd2'],
+      [{ status: 'in_progress', device_id: 'd1', device_kind: 'toaster' }, 'd2'],
+      [{ status: 'in_progress', device_id: 'd1' }, null],
+      [{ status: 'graded', device_id: 'd1', device_kind: 'web' }, 'd2'],
+    ]
+    for (const [attempt, deviceId] of cases) {
+      expect(mobileAttempts.attemptOnOtherDevice(attempt, deviceId))
+        .toBe(webAttempts.attemptOnOtherDevice(attempt, deviceId))
+    }
+  })
+
   it('agrees on the deadline and what is left of it', () => {
     for (const minutes of [null, 0, 1, 30, 90]) {
       expect(mobileAttempts.expiryFrom(NOW, minutes)).toBe(webAttempts.expiryFrom(NOW, minutes))
