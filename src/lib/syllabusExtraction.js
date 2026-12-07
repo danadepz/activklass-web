@@ -1,9 +1,11 @@
 /**
- * Upload a PDF/DOCX syllabus for text extraction.
+ * Upload a completed official ActivKlass syllabus template (.docx).
  *
- * The server is authoritative: it checks the actual signature, size, archive
- * and extraction limits. The client checks here only so a wrong file gets an
- * immediate message instead of a round trip. Extraction never saves a syllabus;
+ * The official template is the only accepted upload format. The server is
+ * authoritative: it checks the file's signature, size and archive limits, then
+ * the template's Template ID line and headings, and rejects anything else. The
+ * client checks the name here only so an obviously wrong file gets an
+ * immediate message instead of a round trip. Reading never saves a syllabus;
  * it returns a draft for the existing editor.
  */
 import { auth } from './firebase'
@@ -11,16 +13,18 @@ import { ApiError, normalizeApiPath } from './api'
 
 const BASE_URL = import.meta.env.VITE_API_URL ?? ''
 export const MAX_SYLLABUS_FILE_BYTES = 8 * 1024 * 1024
+export const UNSUPPORTED_SYLLABUS_MESSAGE =
+  'Unsupported syllabus format. Please download and use the official ActivKlass syllabus template.'
+// Public: a blank form with no user data, so a plain download link works.
+export function syllabusTemplateUrl() {
+  return `${BASE_URL}${normalizeApiPath('/api/syllabus/template')}`
+}
 
 export function validateSyllabusFile(file) {
   const name = (file?.name ?? '').trim()
-  const lower = name.toLowerCase()
-  if (!name) return 'Choose a PDF or DOCX file.'
-  if (lower.endsWith('.doc')) {
-    return 'Legacy .doc files are not supported. Save the document as .docx or PDF.'
-  }
-  if (!lower.endsWith('.pdf') && !lower.endsWith('.docx')) {
-    return 'Only PDF and DOCX syllabus files are accepted.'
+  if (!name) return 'Choose your completed syllabus template (.docx).'
+  if (!name.toLowerCase().endsWith('.docx')) {
+    return `${UNSUPPORTED_SYLLABUS_MESSAGE} Upload the completed template as a .docx file.`
   }
   if (!Number.isFinite(file?.size) || file.size <= 0) {
     return 'That file is empty.'
