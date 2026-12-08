@@ -3,16 +3,16 @@ import { useQuery } from '@tanstack/react-query'
 import { useAuth } from '@/context/useAuth'
 import { db } from '@/lib/firebase'
 import { fetchUsersByIds } from '@/lib/roster'
-import { describeAuditEvent, fetchAttendanceAudit } from '@/lib/attendanceAudit'
-import { formatAcademicDate } from '@/lib/academicDate'
+import { fetchAttendanceAudit } from '@/lib/attendanceAudit'
 import { useAdminOverview } from '@/hooks/useAdminOverview'
 import { downloadCsv, stampedName } from '@/lib/csv'
-import { navy, ink, muted, faint, green, red, blueText, orangeDeep, line, serif, mono } from '@/theme'
+import { navy, ink, muted, faint, green, red, blueText, orangeDeep, line, serif, mono, cream } from '@/theme'
 import { Layers, BookOpen, Users, BarChart, School } from '@/components/icons'
 import { card, field, btnGhost, th } from './ui'
 import { MetricCard } from '@/components/ui/Card'
 import Notice from './Notice'
 import CardHead from './CardHead'
+import { MARK_TONE, actionTone, filterOptions, filterRows, historyRows, pageOf } from './attendanceHistory'
 
 function pct(value) {
   return value == null ? '—' : `${value}%`
@@ -33,26 +33,189 @@ export function AttendanceAuditPanel({ classId }) {
       return { events, names: Object.fromEntries(users.map((u) => [u.id, `${u.last_name}, ${u.first_name}`])) }
     },
   })
-  const when = (t) => (t?.toDate ? t.toDate().toLocaleString() : '')
   return (
     <details style={{ marginTop: 12, fontSize: 12.5, color: muted }} onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary style={{ cursor: 'pointer' }}>Attendance change history (view only)</summary>
+      <summary style={{ cursor: 'pointer' }}>
+        Attendance change history (view only){data ? ` (${data.events.length})` : ''}
+      </summary>
       {isLoading && <p style={{ margin: '6px 0 0' }}>Loading…</p>}
       {isError && <p style={{ margin: '6px 0 0', color: red }}>The history could not be loaded. Try again in a moment.</p>}
       {data && data.events.length === 0 && (
         <p style={{ margin: '6px 0 0' }}>No audited attendance changes yet. Marks saved before change history was kept have no entries.</p>
       )}
-      {data && data.events.length > 0 && (
-        <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
-          {data.events.map((e) => (
-            <li key={e.id} style={{ ...mono, fontSize: 11.5, lineHeight: 1.6 }}>
-              {formatAcademicDate(e.date)} · {when(e.at)} · {describeAuditEvent(e, (id) => data.names[id] ?? 'a former student')}
-              {' · by '}{data.names[e.actor_uid] ?? 'the class teacher'}
-            </li>
-          ))}
-        </ul>
-      )}
+      {data && data.events.length > 0 && <AttendanceHistoryTable events={data.events} names={data.names} />}
     </details>
+  )
+}
+
+const historyCell = { padding: '9px 12px', textAlign: 'left' }
+const filterLabel = {
+  display: 'grid', gap: 4, fontSize: 11, fontWeight: 700, letterSpacing: '0.05em',
+  textTransform: 'uppercase', color: muted,
+}
+const pagerBtn = (disabled) => ({ ...btnGhost, opacity: disabled ? 0.45 : 1, cursor: disabled ? 'default' : 'pointer' })
+
+/* A filter that is narrowing the table wears the navy outline and wash, so
+   the admin can see at a glance which of the three is doing it. */
+function FilterSelect({ label, value, onChange, all, options }) {
+  const active = Boolean(value)
+  return (
+    <label style={filterLabel}>
+      {label}
+      <select value={value} onChange={onChange}
+              style={{
+                ...field, width: 'auto', minWidth: 170, padding: '7px 10px', fontSize: 13, cursor: 'pointer',
+                ...(active ? { border: `1.5px solid ${navy}`, background: 'rgba(14,42,92,0.05)', color: navy, fontWeight: 600 } : {}),
+              }}>
+        <option value="">{all}</option>
+        {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+    </label>
+  )
+}
+
+/* A mark in the colours it has on the register; "Not marked" stays plain. */
+function MarkPill({ status, label }) {
+  const tone = MARK_TONE[status]
+  if (!tone) return <span style={{ color: muted }}>{label}</span>
+  return (
+    <span style={{
+      display: 'inline-block', padding: '1px 8px', borderRadius: 999, fontSize: 12, fontWeight: 700,
+      lineHeight: 1.5, color: tone.fg, background: tone.bg, border: `1px solid ${tone.border}`,
+    }}>
+      {label}
+    </span>
+  )
+}
+
+/* One change's students: a single student by name, or "N students" with
+   their names under it when several got the same change. */
+function ChangeGroup({ group, first }) {
+  const many = group.students.length > 1
+  return (
+    <div style={{ marginTop: first ? 0 : 8 }}>
+      {many ? `${group.students.length} students: ` : `${group.students[0].name}: `}
+      <MarkPill status={group.fromStatus} label={group.from} />
+      <span aria-hidden="true" style={{ color: faint, margin: '0 5px' }}>→</span>
+      <MarkPill status={group.toStatus} label={group.to} />
+      {many && (
+        <div style={{ fontSize: 12, color: muted, marginTop: 2, lineHeight: 1.5 }}>
+          {group.students.map((s) => s.name).join(' · ')}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/* The history as a table (2026-12-04): one row per change, newest first,
+   filterable by class day, action and student, PAGE_SIZE rows a page with
+   Previous / Next. The shaping lives in ./attendanceHistory.js. */
+export function AttendanceHistoryTable({ events, names }) {
+  const rows = useMemo(
+    () => historyRows(events, (id) => names[id] ?? 'a former student', (id) => names[id] ?? 'the class teacher'),
+    [events, names],
+  )
+  const options = useMemo(() => filterOptions(rows), [rows])
+  const [filters, setFilters] = useState({ day: '', kind: '', student: '' })
+  const [page, setPage] = useState(0)
+  const shown = useMemo(() => filterRows(rows, filters), [rows, filters])
+  const view = pageOf(shown, page)
+  const filtered = Boolean(filters.day || filters.kind || filters.student)
+
+  // A new filter always starts from its first page.
+  const setFilter = (key) => (e) => {
+    const value = e.target.value
+    setFilters((f) => ({ ...f, [key]: value }))
+    setPage(0)
+  }
+  function clearFilters() {
+    setFilters({ day: '', kind: '', student: '' })
+    setPage(0)
+  }
+
+  return (
+    <div style={{ marginTop: 10 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: 12, marginBottom: 10 }}>
+        <FilterSelect label="Class day" value={filters.day} onChange={setFilter('day')} all="All days" options={options.days} />
+        <FilterSelect label="Action" value={filters.kind} onChange={setFilter('kind')} all="All actions" options={options.actions} />
+        <FilterSelect label="Student" value={filters.student} onChange={setFilter('student')} all="All students" options={options.students} />
+        {filtered && <button type="button" style={btnGhost} onClick={clearFilters}>Clear Filters</button>}
+      </div>
+
+      <div style={{ border: `1px solid ${line}`, borderRadius: 12, overflowX: 'auto', background: '#FFFFFF' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 900, fontSize: 13, color: ink }}>
+          <thead>
+            {/* The header row in the brand navy of the console's own top bar.
+                Cells end on fractional pixels, so two navy cells meet on an
+                anti-aliased edge that renders as a light seam; the 1px shadow
+                to the right of each cell paints over it. */}
+            <tr>
+              {['Class Day', 'Changed On', 'Action', 'Students', 'Reason', 'By'].map((h) => (
+                <th key={h} style={{ ...th, color: cream, background: navy, boxShadow: `1px 0 0 ${navy}`, padding: '10px 12px' }}>{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {view.pageRows.map((r, i) => (
+              <tr key={r.id} style={{
+                borderTop: `1px solid ${line}`, verticalAlign: 'top',
+                background: i % 2 ? 'rgba(14,42,92,0.025)' : '#FFFFFF',
+              }}>
+                <td style={{ ...historyCell, whiteSpace: 'nowrap', fontWeight: 700, color: navy }}>{r.dayLabel}</td>
+                <td style={{ ...historyCell, whiteSpace: 'nowrap', color: muted }}>{r.changedAt || '—'}</td>
+                <td style={{ ...historyCell, whiteSpace: 'nowrap' }}>
+                  <span style={{
+                    display: 'inline-block', padding: '2px 9px', borderRadius: 999, fontSize: 12, fontWeight: 700,
+                    lineHeight: 1.5, color: actionTone(r.kind).fg, background: actionTone(r.kind).bg,
+                  }}>
+                    {r.action}
+                  </span>
+                  {r.related && <div style={{ fontSize: 12, color: muted, marginTop: 3 }}>{r.related}</div>}
+                </td>
+                <td style={{ ...historyCell, minWidth: 260 }}>
+                  {r.groups.length
+                    ? r.groups.map((g, i) => <ChangeGroup key={`${g.from}→${g.to}`} group={g} first={i === 0} />)
+                    : <span style={{ color: faint }}>—</span>}
+                </td>
+                <td style={{ ...historyCell, maxWidth: 260, overflowWrap: 'anywhere' }}>
+                  {r.reason || <span style={{ color: faint }}>—</span>}
+                </td>
+                <td style={{ ...historyCell, whiteSpace: 'nowrap' }}>{r.by}</td>
+              </tr>
+            ))}
+            {view.total === 0 && (
+              <tr>
+                <td colSpan={6} style={{ padding: 18, textAlign: 'center', color: faint }}>
+                  No changes match these filters.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 10 }}>
+        <span>
+          {view.total
+            ? `Showing ${view.first}–${view.last} of ${view.total} change${view.total === 1 ? '' : 's'}`
+            : 'Showing 0 changes'}
+          {filtered ? ` (filtered from ${rows.length})` : ''}
+        </span>
+        {view.pageCount > 1 && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <button type="button" style={pagerBtn(view.page === 0)} disabled={view.page === 0}
+                    onClick={() => setPage(view.page - 1)}>
+              Previous
+            </button>
+            <span style={{ color: ink }}>Page {view.page + 1} of {view.pageCount}</span>
+            <button type="button" style={pagerBtn(view.page >= view.pageCount - 1)} disabled={view.page >= view.pageCount - 1}
+                    onClick={() => setPage(view.page + 1)}>
+              Next
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
   )
 }
 

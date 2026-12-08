@@ -871,6 +871,30 @@ Still open at this altitude:
   emulators (demo project, fictional class passing at 60): risk card collapsed/expanded,
   Scaffold Topics bands and student lists, focus banner, two student accounts' topic bands.
 
+- [x] **Class Overview's attendance change history is a table** — 2026-12-04, branch
+  `feat/attendance-history-table`, web only (admin lane). It was one monospace sentence per
+  change: two unlabelled dates in two formats, every student of a whole-class recording
+  inline, the reason and the teacher tacked on the end. Now one row per change, newest
+  first, with Class Day / Changed On / Action / Students / Reason / By columns; students who
+  got the same change are grouped ("10 students: Not marked → Absent", names under it);
+  moves say where ("to 11-30-2026", "for 11-25-2026"); both dates read MM-DD-YYYY. Filters
+  for class day, action and student (offering only values in this history; a student filter
+  also narrows each row to that student), ten rows a page with Previous / Next. Colour, at
+  the owner's request and with meaning only: a navy header row; each mark as a pill in the
+  colours the teacher's register and the student's class page already give it (held to the
+  student page by a test); Recorded / Corrected / session events as navy / violet / slate
+  tags, kept off the four mark colours; faint alternate-row tint; a filter in use outlined in
+  navy. The events,
+  the rules and the teacher's per-day history (`teacher/classes/$classId/attendance.jsx`,
+  Class setup lane) are unchanged. *Verified:* `routes/admin/attendanceHistory.test.js`
+  (19: grouping, labels, dates, the action words held to `describeAuditEvent`'s, the mark colours held to the register's, filters,
+  paging and clamping) and `attendanceHistoryTable.test.jsx` (11: columns, colours, filters, pager
+  states, filtered and empty views); full suite unchanged at 29 failing, all pre-existing;
+  `npm run build` clean; lint clean on the touched files; rendered with sample data and
+  checked by eye. **Not done:** browser walkthrough on live data (owner testing).
+  **Found, not fixed here:** the teacher's attendance day picker accepts any real past date,
+  so days like 11-25-1000 exist in live data; the table shows them as recorded.
+
 ## Phase 8 — After the defense `[ ]` not started
 Deliberately not built now. Recorded so it does not get started early:
 ~~deployment and a real host~~ (**pulled forward 2026-09-14 — the defense requires a
