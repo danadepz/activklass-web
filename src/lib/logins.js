@@ -30,6 +30,16 @@ export function issuedLoginId(prefix, idNumber) {
 }
 
 /**
+ * The email to show someone as a way to reach this person, or null. A login-ID
+ * account's address (`akt-700101@activklass.internal`) exists only so Firebase
+ * Auth can key the account; it receives no mail, so it is never contact details.
+ */
+export function contactEmail(email) {
+  const text = String(email ?? '').trim()
+  return text && !text.toLowerCase().endsWith(INTERNAL_LOGIN_SUFFIX) ? text : null
+}
+
+/**
  * What signInWithEmailAndPassword needs: a real email passes through, an
  * issued login gets the internal suffix appended.
  */

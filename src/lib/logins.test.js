@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   INTERNAL_LOGIN_SUFFIX,
+  contactEmail,
   isIssuedLoginId,
   issuedLoginId,
   toAuthEmail,
@@ -98,5 +99,19 @@ describe('wrongCredentialMessage', () => {
   it('does not throw on empty or missing input', () => {
     expect(wrongCredentialMessage('')).toContain('That is not an email address or a login ID.')
     expect(wrongCredentialMessage(undefined)).toContain(EMAIL_HALF)
+  })
+})
+
+describe('contactEmail', () => {
+  it('hides the internal address of a login-ID account', () => {
+    expect(contactEmail(`akt-700101${INTERNAL_LOGIN_SUFFIX}`)).toBeNull()
+    expect(contactEmail('SNHS-123456@ActivKlass.Internal')).toBeNull()
+  })
+  it('keeps a real email', () => {
+    expect(contactEmail(' teacher@school.edu.ph ')).toBe('teacher@school.edu.ph')
+  })
+  it('is null for nothing', () => {
+    expect(contactEmail(undefined)).toBeNull()
+    expect(contactEmail('')).toBeNull()
   })
 })
