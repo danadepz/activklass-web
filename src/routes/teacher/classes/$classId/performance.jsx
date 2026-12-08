@@ -32,15 +32,22 @@ function gradeColor(v) {
 
 // --- data loading (mirrors ClassRecordPage's grade computation) -----------
 
+// Two rounds instead of four reads in a row: the gradebook and the class do
+// not depend on each other, and neither do the roster and the assessments.
 async function loadPerf(classId) {
-  const gbSnap = await getDoc(doc(db, 'gradebooks', classId))
+  const [gbSnap, classSnap] = await Promise.all([
+    getDoc(doc(db, 'gradebooks', classId)),
+    getDoc(doc(db, 'classes', classId)),
+  ])
   const gb = gbSnap.exists() ? gbSnap.data() : {}
   const configured = Boolean(gb.configured && gb.periods?.length && gb.components?.length)
 
-  const classSnap = await getDoc(doc(db, 'classes', classId))
   if (!classSnap.exists()) throw new Error('Class not found')
   const ids = classSnap.data().student_ids ?? []
-  const users = ids.length ? await fetchUsersByIds(ids) : []
+  const [users, aSnap] = await Promise.all([
+    ids.length ? fetchUsersByIds(ids) : [],
+    configured ? getDocs(collection(db, 'gradebooks', classId, 'assessments')) : null,
+  ])
   const students = users
     .map((u) => ({
       student_id: u.id,
@@ -53,11 +60,7 @@ async function loadPerf(classId) {
     }))
     .sort((a, b) => `${a.last_name} ${a.first_name}`.localeCompare(`${b.last_name} ${b.first_name}`))
 
-  let assessments = []
-  if (configured) {
-    const aSnap = await getDocs(collection(db, 'gradebooks', classId, 'assessments'))
-    assessments = aSnap.docs.map((d) => ({ id: d.id, ...d.data() }))
-  }
+  const assessments = aSnap ? aSnap.docs.map((d) => ({ id: d.id, ...d.data() })) : []
 
   return {
     configured,
@@ -69,6 +72,7 @@ async function loadPerf(classId) {
     overrides: gb.overrides ?? {},
     students,
     assessments,
+    subject: classSnap.data().subject ?? null,
   }
 }
 
@@ -135,11 +139,16 @@ export default function PerformancePage() {
   const { classId } = useParams()
   const [periodId, setPeriodId] = useState(null)
   const queryClient = useQueryClient()
+  // Its own entry under the class record's prefix: loadPerf and the record
+  // page's loadBundle return different shapes, and sharing one key handed
+  // whichever page opened second the other's data. Everything that refreshes
+  // ['fs-record', classId] still refreshes this.
   const { data: bundle, isLoading, isError } = useQuery({
-    queryKey: ['fs-record', classId],
+    queryKey: ['fs-record', classId, 'performance'],
     queryFn: () => loadPerf(classId),
   })
-  const { data: quizzes, isLoading: quizzesLoading, isError: quizzesError } = useQuizzes({ enabled: !!bundle?.configured })
+  // Started at once, beside the gradebook, rather than after it.
+  const { data: quizzes, isLoading: quizzesLoading, isError: quizzesError } = useQuizzes()
 
   const refreshRecord = useCallback(
     () => queryClient.invalidateQueries({ queryKey: ['fs-record', classId] }),
@@ -155,7 +164,7 @@ export default function PerformancePage() {
     onPosted: refreshRecord,
   })
 
-  if (isLoading || quizzesLoading || (bundle?.configured && autoPost.status === 'posting')) {
+  if (isLoading || (bundle?.configured && (quizzesLoading || autoPost.status === 'posting'))) {
     return (
       <>
         <div className="mb-4"><SkeletonStats count={4} label="Loading performance" /></div>
@@ -423,7 +432,7 @@ export default function PerformancePage() {
               record of marked work, the other a forecast. Merging them would
               let a teacher read a prediction as a result. */}
           <div className="mt-4">
-            <PredictedRisk classId={classId} periodId={period.id} rows={riskRows} />
+            <PredictedRisk classId={classId} periodId={period.id} rows={riskRows} subject={bundle.subject} />
           </div>
         </>
       )}

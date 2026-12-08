@@ -1,54 +1,80 @@
+import { useEffect } from 'react'
+import { Link } from 'react-router-dom'
 import { RISK_CAVEAT, useClassRisk } from '@/hooks/useClassRisk'
-import { riskReasons } from '@/lib/ai'
 import { formatRiskScore } from '@/lib/riskScoreDisplay'
-import { formatRiskIndicator } from '@/lib/riskIndicatorDisplay'
-import { ink, muted, faint, green, red, goldDeep, line, serif, mono } from '@/theme'
+import { riskReasons } from '@/lib/ai'
+import { evidenceText } from '@/lib/riskSignals'
+import { navy, ink, muted, faint, green, red, goldDeep, line, serif } from '@/theme'
 
 /**
- * Identify At-Risk Students — the model's view, kept deliberately apart from
- * the grade-threshold list on the same page.
- *
- * The two disagree by design, and the disagreement is the point: the list above
- * reports work already marked, this one projects where a student is heading
- * from the direction their attendance, submissions and quiz scores are moving.
- * A student who appears in neither list today but appears here first is exactly
- * who this panel exists for. Presenting them as one number would invite a
- * teacher to read a projection as a result.
- *
- * Each flagged student is shown WITH the indicators that put them there. A
- * percentage on its own tells a teacher to worry; "attendance down ~26 pts,
- * 35% of work not submitted" tells them what to open the conversation about.
- *
- * Coverage is shown, not hidden, and unlike the levels it now varies per
- * student: a trend needs enough recorded days or attempts to difference, so
- * early in a term the model is working from less than it looks. A teacher
- * needs to know that before acting on a green flag.
+ * Held-out accuracy of the deployed model, from
+ * C:/CAPSTONE/ACTIVKLASS_RISK_MODEL_ACCURACY_REPORT.md (2026-12-08, reproduced by
+ * activklass-backend/scripts/evaluate_risk_model.py --synthetic-fixture --source synthetic --strategy random).
+ * shortcut: keyed to one model version; when the model is retrained, re-run the
+ * evaluator and add the new version here (until then the panel says "not measured").
  */
-export default function PredictedRisk({ classId, periodId, rows }) {
+const RISK_MODEL_ACCURACY = {
+  'risk-rf-v1': { accuracy: 0.8725, data: 'synthetic' },
+}
+
+// Grade and quiz evidence first (what the panel is about), then the rest in
+// the backend's worst-first order. sort() is stable, so ties keep that order.
+const FACTOR_ORDER = ['grade_low', 'quiz_average_low', 'quiz_scores_falling']
+const factorRank = (s) => {
+  const i = FACTOR_ORDER.indexOf(s.code)
+  return i === -1 ? FACTOR_ORDER.length : i
+}
+
+// Same bands as the Students directory badge (riskLevel in
+// routes/teacher/students.jsx): High >= 0.50 (= the backend's own flag),
+// Moderate >= 0.35. Low is not listed here.
+const TIERS = {
+  high: { label: 'High risk', color: red, bg: 'rgba(192,57,43,0.05)', border: 'rgba(192,57,43,0.22)', chip: 'rgba(192,57,43,0.09)' },
+  medium: { label: 'Moderate risk', color: goldDeep, bg: 'rgba(245,197,24,0.07)', border: 'rgba(245,197,24,0.35)', chip: 'rgba(245,197,24,0.16)' },
+}
+const tierOf = (risk) => (risk.atRisk || risk.score >= 0.5 ? 'high' : risk.score >= 0.35 ? 'medium' : null)
+
+function accuracyText(training) {
+  const m = training && RISK_MODEL_ACCURACY[training.model_version]
+  if (!m || training.source !== m.data) return 'Model accuracy: not measured'
+  return `Model accuracy: ${(m.accuracy * 100).toFixed(2)}%`
+}
+
+/**
+ * Predicted at risk -- the model's forecast for one class (one subject), kept
+ * apart from the grade-threshold list above it: that list reports marked work,
+ * this one projects where a student is heading.
+ *
+ * Each listed student shows their tier and score, the risk factors behind it
+ * (coloured), the records those factors rest on (muted), and a link to their
+ * topic mastery. Students the model could not score sit in a collapsed list.
+ */
+export default function PredictedRisk({ classId, periodId, rows, subject }) {
   const { data, isLoading, isError, error } = useClassRisk(classId, rows, { periodId })
 
-  const shell = {
-    background: '#FFFFFF', border: `1px solid ${line}`, borderRadius: 16, padding: '20px 22px',
-  }
+  // The technical cause is for the developer console only; the teacher gets
+  // the plain message below.
+  useEffect(() => {
+    if (isError) console.error('[PredictedRisk] risk evidence or prediction failed:', error?.code ?? error?.status ?? '', error)
+  }, [isError, error])
 
   if (!rows?.length) return null
 
-  if (isLoading) {
-    return (
-      <div style={shell}>
-        <h3 style={{ ...serif, fontSize: 18, color: ink, margin: '0 0 6px' }}>Predicted at risk</h3>
-        <p style={{ fontSize: 13, color: faint, margin: 0 }}>Running the model…</p>
-      </div>
-    )
-  }
+  const shell = { background: '#FFFFFF', border: `1px solid ${line}`, borderRadius: 16, padding: '20px 22px' }
+  const title = (
+    <h3 style={{ ...serif, fontSize: 18, color: ink, margin: 0 }}>
+      Predicted at risk{subject ? <span style={{ color: muted }}> · {subject}</span> : null}
+    </h3>
+  )
 
-  if (isError) {
+  if (isLoading || isError) {
     return (
       <div style={shell}>
-        <h3 style={{ ...serif, fontSize: 18, color: ink, margin: '0 0 6px' }}>Predicted at risk</h3>
-        <p style={{ fontSize: 13, color: muted, margin: 0 }}>
-          The risk prediction service is currently unavailable. Try refreshing — if the problem
-          continues, contact support.
+        {title}
+        <p style={{ fontSize: 13, color: isError ? muted : faint, margin: '6px 0 0' }}>
+          {isError
+            ? 'Risk predictions could not be loaded right now, so no student has been scored. Try again in a moment.'
+            : 'Running the model…'}
         </p>
       </div>
     )
@@ -58,133 +84,130 @@ export default function PredictedRisk({ classId, periodId, rows }) {
     .map((r) => ({ row: r, risk: data?.[r.student_id] }))
     .filter((x) => x.risk)
   const scored = results.filter((x) => x.risk.status === 'scored')
-  const insufficient = results.filter((x) => x.risk.status === 'insufficient_data').length
-  const flagged = scored
-    .filter((x) => x.risk.atRisk)
+  const notScored = results.filter((x) => x.risk.status === 'insufficient_data')
+  const listed = scored
+    .map((x) => ({ ...x, tier: tierOf(x.risk) }))
+    .filter((x) => x.tier)
     .sort((a, b) => (b.risk.score ?? 0) - (a.risk.score ?? 0))
 
-  // Coverage varies per student now that half the indicators are trends: two
-  // students in the same class differ if one has fewer graded attempts to
-  // difference. The median is what the banner reports, and the weakest student
-  // is named alongside it so a single badly-covered row cannot hide behind a
-  // healthy class average.
-  // Over every returned row, not just scored ones: an all-insufficient class
-  // would otherwise report 0% known even when grades are recorded.
+  // Median coverage over every returned row (an all-unscored class must not
+  // read 0%), with the weakest student named so one bad row cannot hide.
   const coverages = results.map((x) => x.risk.coverage ?? 0).sort((a, b) => a - b)
-  const coverage = coverages.length
-    ? coverages[Math.floor(coverages.length / 2)]
-    : 0
+  const coverage = coverages.length ? coverages[Math.floor(coverages.length / 2)] : 0
   const worstCoverage = coverages[0] ?? 0
-  const missing = results[0]?.risk.missing ?? []
-  const training = scored[0]?.risk.training ?? null
+  const training = results.find((x) => x.risk.training)?.risk.training ?? null
 
   return (
     <div style={shell}>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
-        <h3 style={{ ...serif, fontSize: 18, color: ink, margin: 0 }}>Predicted at risk</h3>
-        <span style={{ ...mono, fontSize: 11.5, color: faint }}>
-          {Math.round(coverage * 100)}% of the model’s inputs available (median)
+      <div className="flex items-start justify-between gap-3 flex-wrap">
+        {title}
+        <span style={{
+          fontSize: 11.5, fontWeight: 600, color: muted, background: 'rgba(14,42,92,0.05)',
+          border: `1px solid ${line}`, borderRadius: 999, padding: '3px 10px', whiteSpace: 'nowrap',
+        }}>
+          {accuracyText(training)}
         </span>
       </div>
-      <p style={{ fontSize: 12.5, color: muted, margin: '6px 0 10px', maxWidth: '70ch' }}>
-        {RISK_CAVEAT}
-      </p>
-      <p style={{ fontSize: 12, color: muted, margin: '0 0 12px' }}>
-        Review cues summarize recorded indicator bands; they are not causal explanations or per-student model contributions. The model inputs below are the recorded values supplied for each student.
-      </p>
-
-      {/* Only shown while the model is fitted on generated data. The backend
-          flips training.real_data when real exports replace it, and this
-          disappears on its own. */}
-      {training && training.real_data === false && (
-        <p style={{
-          ...mono, fontSize: 11, color: goldDeep, background: 'rgba(245,197,24,0.12)',
-          border: '1px solid rgba(245,197,24,0.3)', borderRadius: 8,
-          padding: '6px 9px', margin: '0 0 14px', display: 'inline-block',
-        }}>
-          not trained on real class data
-        </p>
-      )}
+      <p style={{ fontSize: 12, color: faint, margin: '4px 0 14px', lineHeight: 1.45 }}>{RISK_CAVEAT}</p>
 
       {coverage < 0.7 && (
         <p style={{
           fontSize: 12.5, color: goldDeep, background: 'rgba(245,197,24,0.12)',
-          border: '1px solid rgba(245,197,24,0.35)', borderRadius: 10, padding: '9px 11px',
-          margin: '0 0 14px',
+          border: '1px solid rgba(245,197,24,0.35)', borderRadius: 10, padding: '9px 11px', margin: '0 0 12px',
         }}>
           Only {Math.round(coverage * 100)}% of what the model weighs is known for this class
-          {worstCoverage < coverage ? `, and as little as ${Math.round(worstCoverage * 100)}% for one student` : ''}
-          {missing.length ? ` (no ${missing.join(', ')})` : ''}. Incomplete rows do not receive a score.
+          {worstCoverage < coverage ? `, and as little as ${Math.round(worstCoverage * 100)}% for one student` : ''}.
+          Students with missing inputs are not scored.
         </p>
       )}
 
-      {flagged.length === 0 ? (
+      {listed.length === 0 ? (
         <p style={{
           fontSize: 13, color: green, background: 'rgba(31,138,91,0.07)',
           border: '1px solid rgba(31,138,91,0.25)', borderRadius: 11, padding: '12px 14px', margin: 0,
         }}>
-          {insufficient > 0
-            ? `No scored students are flagged. ${insufficient} student${insufficient === 1 ? ' has' : 's have'} insufficient recorded evidence for this model.`
-            : 'No student is flagged by the current model score. This is a synthetic-data development model, not a validated prediction.'}
+          {scored.length ? 'No scored student is at high or moderate risk.' : 'No student could be scored yet.'}
         </p>
       ) : (
-        <div className="flex flex-col gap-2.5">
-          {flagged.map(({ row, risk }) => (
-            <div key={row.student_id} className="flex items-center gap-3"
-                 style={{ padding: '12px 14px', background: 'rgba(192,57,43,0.05)',
-                          border: '1px solid rgba(192,57,43,0.22)', borderRadius: 11 }}>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 14, fontWeight: 700, color: ink }}>
-                  {row.last_name}, {row.first_name}
-                </div>
-                <div style={{ fontSize: 12, color: muted, marginTop: 3 }}>
-                  Current grade {row.grade == null ? '—' : Math.round(row.grade)}
-                </div>
-                {/* The actionable half. Without this a teacher gets a ranked
-                    list of names and no idea what to raise with any of them. */}
-                {riskReasons(risk.signals, 'teacher').length > 0 && (
-                  <div style={{ ...mono, fontSize: 11, color: red, marginTop: 5, lineHeight: 1.5 }}>
-                    Recorded-indicator review cues: {' '}
-                    {riskReasons(risk.signals, 'teacher').join(' · ')}
+        <ul className="flex flex-col gap-2.5" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+          {listed.map(({ row, risk, tier }) => {
+            const t = TIERS[tier]
+            const factors = riskReasons([...(risk.signals ?? [])].sort((a, b) => factorRank(a) - factorRank(b)), 'teacher')
+            const records = evidenceText(risk.evidence)
+            return (
+              <li key={row.student_id} style={{ padding: '12px 14px', background: t.bg, border: `1px solid ${t.border}`, borderRadius: 11 }}>
+                <div className="flex items-start gap-3">
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 14, fontWeight: 700, color: ink }}>
+                      {row.last_name}, {row.first_name}
+                      <span style={{ fontSize: 12, fontWeight: 400, color: muted }}>
+                        {' '}· current grade {row.grade == null ? '—' : Math.round(row.grade)}
+                      </span>
+                    </div>
+                    {factors.length > 0 && (
+                      <div style={{ fontSize: 12.5, color: ink, marginTop: 6 }}>
+                        <span style={{ fontWeight: 700 }}>Why: </span>
+                        {factors.map((f) => (
+                          <span key={f} style={{
+                            display: 'inline-block', margin: '2px 6px 2px 0', padding: '2px 8px', borderRadius: 999,
+                            background: t.chip, color: t.color, fontSize: 12,
+                          }}>{f}</span>
+                        ))}
+                      </div>
+                    )}
+                    {records && (
+                      <div style={{ fontSize: 11.5, color: faint, marginTop: 5, lineHeight: 1.5 }}>{records}</div>
+                    )}
                   </div>
-                )}
-              </div>
-              <div style={{ textAlign: 'right' }}>
-                <div style={{ ...serif, fontSize: 22, lineHeight: 1, color: red }}>
-                  {formatRiskScore(risk.score) ?? '—'}
+                  <div style={{ textAlign: 'right', flexShrink: 0, minWidth: 92 }}>
+                    <div style={{ ...serif, fontSize: 20, lineHeight: 1, color: t.color, fontVariantNumeric: 'tabular-nums' }}>
+                      {formatRiskScore(risk.score) ?? '—'}
+                    </div>
+                    <div style={{ fontSize: 10.5, fontWeight: 700, color: t.color, marginTop: 3 }}>{t.label}</div>
+                    {/* Topic mastery for this student -- the same hand-off the
+                        grade list above uses for its Scaffold button. */}
+                    <Link
+                      to={`/teacher/classes/${classId}/scaffolds?student=${row.student_id}`}
+                      title={`Topic mastery for ${row.first_name}`}
+                      style={{ display: 'inline-block', marginTop: 8, fontSize: 12, fontWeight: 700, color: navy, textDecoration: 'none' }}
+                    >
+                      View details →
+                    </Link>
+                  </div>
                 </div>
-                <div style={{ ...mono, fontSize: 10.5, color: faint }}>uncalibrated score</div>
-              </div>
-            </div>
-          ))}
-        </div>
+              </li>
+            )
+          })}
+        </ul>
       )}
 
-      <div className="mt-3 grid gap-2" aria-label="Recorded prediction inputs by student">
-        {results.map(({ row, risk }) => (
-          <details key={`inputs-${row.student_id}`} className="rounded-lg border px-3 py-2" style={{ borderColor: 'rgba(14,42,92,0.12)' }}>
-            <summary style={{ cursor: 'pointer', fontSize: 12.5, color: ink, fontWeight: 700 }}>
-              {row.last_name}, {row.first_name} · {risk.status === 'scored' ? 'recorded model inputs' : 'Insufficient Data — not scored'}
-            </summary>
-            <p style={{ fontSize: 11.5, color: muted, margin: '7px 0' }}>Recorded academic indicators supplied to the prediction model; these values are indicators, not causal explanations.</p>
-            <dl className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2" style={{ margin: 0, fontSize: 12 }}>
-                {[
-                ['period grade', 'prior_average_grade'], ['weighted attendance', 'attendance_rate'],
-                ['best-attempt quiz average', 'quiz_average'], ['attendance trend', 'attendance_trend'],
-                ['quiz trend', 'quiz_trend'], ['missing work rate', 'missing_work_rate'],
-              ].map(([label, key]) => <div key={key} className="flex justify-between gap-2"><dt style={{ color: muted }}>{label}</dt><dd style={{ margin: 0, color: ink }}>{formatRiskIndicator(key, risk.inputs?.[key])}</dd></div>)}
-            </dl>
-            {risk.status === 'insufficient_data' && <p style={{ fontSize: 12, color: goldDeep, margin: '7px 0 0' }}>This student has not been assigned a risk score because required recorded inputs are missing.</p>}
-            {risk.status === 'model_unavailable' && <p style={{ fontSize: 12, color: goldDeep, margin: '7px 0 0' }}>A risk score is unavailable because the model could not return one.</p>}
-            {risk.globalFactors?.length > 0 && <p style={{ fontSize: 11, color: faint, margin: '7px 0 0' }}>Global model feature importance (same model-wide values for all students; not this student’s contribution): {risk.globalFactors.map((factor) => factor.feature ? `${factor.feature} (${factor.importance})` : '').filter(Boolean).join(', ')}</p>}
-          </details>
-        ))}
-      </div>
-
-      {scored.length > 0 && flagged.length > 0 && (
-        <p style={{ fontSize: 12, color: faint, margin: '12px 0 0' }}>
-          {flagged.length} of {scored.length} students with sufficient evidence flagged; {insufficient} insufficient-data.
-        </p>
+      {notScored.length > 0 && (
+        <details style={{ marginTop: 14 }}>
+          <summary style={{ fontSize: 13, fontWeight: 700, color: ink, cursor: 'pointer' }}>
+            Not scored — not enough data ({notScored.length})
+          </summary>
+          <p style={{ fontSize: 12, color: muted, margin: '6px 0 8px', maxWidth: '70ch' }}>
+            The model needs all six inputs to score a student. These lines describe each record; they
+            are not a prediction.
+          </p>
+          <ul className="flex flex-col gap-1.5" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+            {notScored.map(({ row, risk }) => (
+              <li key={row.student_id} style={{ padding: '8px 12px', border: `1px solid ${line}`, borderRadius: 10 }}>
+                <div style={{ fontSize: 13, fontWeight: 600, color: ink }}>{row.last_name}, {row.first_name}</div>
+                {risk.missing?.length > 0 && (
+                  <div style={{ fontSize: 12, color: goldDeep, marginTop: 2 }}>
+                    Missing: {risk.missing.map((f) => f.replace(/_/g, ' ')).join(', ')}
+                  </div>
+                )}
+                {evidenceText(risk.evidence) && (
+                  <div style={{ fontSize: 12, color: faint, marginTop: 2, lineHeight: 1.5 }}>
+                    Record: {evidenceText(risk.evidence)}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
     </div>
   )
