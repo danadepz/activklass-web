@@ -47,7 +47,10 @@ describe('useClassRisk · payload and evidence', () => {
     const out = await useClassRisk('c1', [{ student_id: 's1', grade: 80 }], { periodId: 'p1' }).queryFn()
     expect(predictClassRisk).toHaveBeenCalledWith('c1', 'p1')
 
-    expect(out.s1.evidence.attendance).toEqual({ held_sessions: 3, marks: 2, excused: 0, not_recorded: 1 })
+    // present / late / absent (2026-12-08) let the panel say "Absent 1 of 3 sessions".
+    expect(out.s1.evidence.attendance).toEqual({
+      held_sessions: 3, marks: 2, present: 1, late: 0, absent: 1, excused: 0, not_recorded: 1,
+    })
     expect(out.s1.evidence.quizzes).toEqual({ gradedQuizzes: 2, awaitingGrading: 0, retakesFolded: 1, undatedQuizzes: 2 })
     expect(out.s1.evidence.sessions.cancelled).toBe(1)
     expect(out.s1.evidence.work.missing).toBe(0)
