@@ -57,7 +57,7 @@ vi.mock('react-router-dom', async (importOriginal) => ({
   ...(await importOriginal()),
   useParams: () => ({ classId: 'C1' }),
 }))
-vi.mock('@/components/PredictedRisk', () => ({ default: () => null }))
+vi.mock('@/components/PredictedRisk', () => ({ default: () => null, AtRiskSummaryCard: () => null }))
 
 import PerformancePage from './performance.jsx'
 
@@ -92,12 +92,11 @@ describe('T-137 — Performance/Risk tooltip', () => {
     expect(html).toContain('missing or unsubmitted work')
     expect(html).toContain("student&#x27;s grade")
 
-    // Only a single 50% score cutoff exists. The displayed score is explicitly
-    // uncalibrated and must not be described as a likelihood.
-    expect(html).toContain('50%')
-    expect(html).toContain('uncalibrated')
-    expect(html).toContain('not a probability')
-    expect(html).not.toMatch(/35/)
-    expect(html).not.toMatch(/[Mm]edium \(/)
+    // 2026-12-08 layout guide: the levels in plain words, and no jargon --
+    // no "model score", "uncalibrated" or "insufficient data".
+    expect(html).toContain('50% or more')
+    expect(html).toContain('Low 50–64%, Moderate 65–79%, High 80% and up')
+    expect(html).toContain('not a chance of failing')
+    expect(html).not.toMatch(/model score|uncalibrated|insufficient data|probability/i)
   })
 })

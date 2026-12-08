@@ -16,6 +16,7 @@ import { useAuth } from '@/context/useAuth'
 import { useMySubscription } from '@/hooks/useMySubscription'
 import { colleagueGroup, useSchoolColleagues } from '@/hooks/useSchoolColleagues'
 import { fetchSchoolDirectory } from '@/lib/schoolDirectory'
+import { shownAccountLogin } from '@/lib/logins'
 import Button from '@/components/ui/Button'
 import { PaidPlanHint } from '@/components/SubscriptionBadge'
 import { ink, muted, faint, line, red, serif, sansFamily as sans } from '@/theme'
@@ -97,7 +98,7 @@ function Colleagues() {
           {colleagues.map((c) => (
             <li key={c.id} style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, padding: '8px 10px', borderRadius: 10, background: 'rgba(14,42,92,0.035)', flexWrap: 'wrap' }}>
               <span style={{ fontSize: 14, fontWeight: 500, color: ink }}>{c.last_name}, {c.first_name}</span>
-              <span style={{ fontSize: 12.5, color: muted }}>{c.email}</span>
+              <span style={{ fontSize: 12.5, color: muted }}>{shownAccountLogin(c)}</span>
             </li>
           ))}
         </ul>

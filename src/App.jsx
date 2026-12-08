@@ -173,7 +173,10 @@ export default function App() {
 
       {/* Guardians are mobile-only by design -- /parent points them at the app
          rather than pretending a web portal is on its way. */}
-      <Route element={<ProtectedRoute roles={['admin']} />}>
+      {/* allowPendingAdmin: a school's representative still waiting for
+          approval is shown this console view only (see PendingAdminPreview);
+          their profile is a teacher until the approval promotes them. */}
+      <Route element={<ProtectedRoute roles={['admin']} allowPendingAdmin />}>
         <Route path="/admin" element={AdminUsersPage} />
       </Route>
       <Route element={<ProtectedRoute roles={['student']} />}>

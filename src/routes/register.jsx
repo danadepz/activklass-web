@@ -560,17 +560,18 @@ export default function Register() {
       email: auth.currentUser.email,
       role: 'teacher',
       ...(school && { teaching_school_id: school.id, teaching_school_name: school.name }),
-      // Both paths are on a 30-day trial from the moment the account exists
-      // (the estimate step promises this on either card) -- only the
-      // institution branch used to stamp it, so a self-registered solo
-      // teacher's account never carried a trial at all: accountKind() read
-      // them as 'none', describeSubscription() had nothing to show a day
-      // count from, and there was no trial for T-68's Pay button to ever end.
-      subscription_status: 'trial',
-      trial_ends_at: Timestamp.fromDate(trialEndsFrom()),
+      // An institution requester carries no trial (owner decision 2026-12-06):
+      // they wait for approval, are shown the admin console view only, and
+      // pay once approved. Only an individual teacher is on a 30-day trial
+      // from the moment the account exists -- stamping it for both used to
+      // make a school's representative look like a teacher on a free trial,
+      // and a solo teacher's account without one never had a trial for
+      // T-68's Pay button to end.
       ...(kind === 'institution'
         ? { school_request_pending: true }
         : {
+            subscription_status: 'trial',
+            trial_ends_at: Timestamp.fromDate(trialEndsFrom()),
             student_seats: Number(form.soloStudents),
             // Nobody vouched for a self-registered teacher, so the account
             // opens only once a developer has checked the ID they linked

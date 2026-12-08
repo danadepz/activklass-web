@@ -1,78 +1,112 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const riskState = vi.hoisted(() => ({ data: {}, isError: false, error: null }))
+const riskState = vi.hoisted(() => ({ data: {}, isError: false, error: null, isLoading: false, calls: [] }))
 vi.mock('@/hooks/useClassRisk', async (importOriginal) => ({
   ...(await importOriginal()),
-  useClassRisk: () => ({ data: riskState.data, isLoading: false, isError: riskState.isError, error: riskState.error }),
+  useClassRisk: (...args) => {
+    riskState.calls.push(args)
+    return { data: riskState.data, isLoading: riskState.isLoading, isError: riskState.isError, error: riskState.error }
+  },
 }))
 
 import { MemoryRouter } from 'react-router-dom'
-import PredictedRisk from './PredictedRisk.jsx'
+import PredictedRisk, { AtRiskSummaryCard } from './PredictedRisk.jsx'
 
 // The panel links each student onward, so it renders inside a router.
 const render = (el) => renderToStaticMarkup(<MemoryRouter>{el}</MemoryRouter>)
 
 const row = { student_id: 's1', first_name: 'A', last_name: 'Student', grade: 75 }
+const training = { real_data: false, source: 'synthetic', model_version: 'risk-rf-v1' }
+const result = (score, extra = {}) => ({
+  status: 'scored', atRisk: score >= 0.5, score, coverage: 1, missing: [], training,
+  signals: [
+    { code: 'attendance_low', value: 0.4 },
+    { code: 'work_not_submitted', value: 0.35 },
+    { code: 'quiz_average_low', value: 61 },
+    { code: 'grade_low', value: 72 },
+  ],
+  evidence: {
+    attendance: { held_sessions: 5, marks: 5, present: 2, late: 0, absent: 3 },
+    quizzes: { gradedQuizzes: 4 }, work: { missing: 4, submitted: 4 },
+  },
+  ...extra,
+})
+// One student per level, one scored but not flagged, one not scored.
+const people = [
+  { ...row, student_id: 'hi', first_name: 'Hana', lrn: '120412260026' },
+  { ...row, student_id: 'mo', first_name: 'Mara' },
+  { ...row, student_id: 'lo', first_name: 'Lito' },
+  { ...row, student_id: 'ok', first_name: 'Okay' },
+  { ...row, student_id: 'ns', first_name: 'Nora' },
+]
+const mixed = () => ({
+  hi: result(0.86), mo: result(0.7), lo: result(0.55), ok: result(0.3),
+  ns: { status: 'insufficient_data', atRisk: false, score: null, coverage: 0.8, missing: ['quiz_trend'] },
+})
 
-describe('teacher predicted-risk status handling', () => {
-  beforeEach(() => { riskState.data = {}; riskState.isError = false; riskState.error = null })
+beforeEach(() => {
+  riskState.data = {}; riskState.isError = false; riskState.error = null; riskState.isLoading = false; riskState.calls = []
+})
 
-  it('does not show a numeric risk score for insufficient evidence', () => {
-    // A stale/default score must not leak through when the model says the
-    // evidence is insufficient.
+describe('teacher at-risk status handling', () => {
+  it('does not show a percentage for a student without enough records', () => {
+    // A stale/default score must not leak through when the evidence is insufficient.
     riskState.data = { s1: { status: 'insufficient_data', atRisk: true, score: 0.75, missing: ['quiz_trend'] } }
     const html = render(<PredictedRisk classId="c1" rows={[row]} />)
-    expect(html).toContain('Not scored — not enough data (1)')
+    expect(html).toMatch(/1 student doesn(&#x27;|')t have enough records yet/)
     expect(html).not.toContain('A Student')
-    expect(html).not.toContain('score 75')
-    expect(html).not.toContain('No student is flagged')
+    expect(html).not.toContain('75.00%')
     expect(html).not.toContain('On track')
-    expect(html).toContain('Risk is an early guide only.')
   })
 
-  it('reports the coverage that was recorded even when no student could be scored', () => {
+  it('shortens the coverage warning to one plain line', () => {
     riskState.data = { s1: { status: 'insufficient_data', atRisk: false, score: null, coverage: 0.26, missing: ['quiz_trend'] } }
     const html = render(<PredictedRisk classId="c1" rows={[row]} />)
-    expect(html).toContain('Only 26% of what the model weighs is known')
+    expect(html).toContain('Only 26% of the needed records are in yet, so some students have no level.')
     expect(html).not.toContain('Only 0%')
+    expect(html).not.toContain('weighs')
   })
 
-  it('A7: names an insufficient-data student with their record, described and unscored', () => {
+  it('lists a not-scored student with what they still need, in plain words', () => {
     riskState.data = {
       s1: {
         status: 'insufficient_data', atRisk: false, score: null, coverage: 0.8, missing: ['quiz_trend', 'prior_average_grade'],
-        evidence: { attendance: { marks: 4, held_sessions: 5, not_recorded: 1 }, quizzes: { gradedQuizzes: 1 }, work: { missing: 2, submitted: 1 } },
+        evidence: { attendance: { marks: 4, held_sessions: 5, present: 4, not_recorded: 1 }, quizzes: { gradedQuizzes: 1 }, work: { missing: 2, submitted: 1 } },
       },
     }
     const html = render(<PredictedRisk classId="c1" rows={[row]} />)
-    expect(html).toContain('Not scored — not enough data (1)')
+    expect(html).toMatch(/1 student doesn(&#x27;|')t have enough records yet/)
     expect(html).toContain('Student, A')
-    expect(html).toContain('Missing: quiz trend, prior average grade')
-    expect(html).toContain('Record: 4 attendance marks of 5 held sessions (1 not recorded)')
-    expect(html).toContain('they are not a prediction')
-    expect(html).not.toMatch(/(High|Moderate) risk</)
+    expect(html).toContain('Still needed: more graded quizzes with due dates, a grade for this period')
+    expect(html).toContain('5 sessions held: 4 present, 1 not marked')
+    expect(html).not.toContain('Missing: quiz trend')
+    // Only the not-scored section: the accuracy pill above it says "Model".
+    const section = html.slice(html.indexOf('<details'))
+    expect(section).not.toMatch(/model|six inputs|insufficient/i)
   })
 
-  it('labels a valid result as an uncalibrated score, not a likelihood', () => {
-    riskState.data = {
-      s1: {
-        status: 'scored', atRisk: true, score: 0.73, coverage: 1,
-        signals: [], missing: [], training: { real_data: false, summary: 'Synthetic development model.' },
-      },
-    }
+  it('a flagged result is never called a likelihood', () => {
+    riskState.data = { s1: result(0.73) }
     const html = render(<PredictedRisk classId="c1" rows={[row]} />)
-    expect(html).toContain('High risk')
-    expect(html).toContain('73.00%')
-    expect(html).toContain('Risk is an early guide only.')
+    expect(html).toContain('>Moderate</span>')
     expect(html).not.toContain('likelihood')
+  })
+
+  // Kept from b217a0e: the early-guide note sits on the panel, not only in the popup.
+  it('says on the panel itself, not only in the popup, that the forecast is an early guide', () => {
+    riskState.data = { s1: result(0.73) }
+    const html = render(<PredictedRisk classId="c1" rows={[row]} />)
+    expect(html).not.toContain('role="dialog"')
+    expect(html).toContain('Risk is an early guide only. Use it as a reminder')
+    expect(html).not.toContain('sample data')
   })
 })
 
 // 2026-11-23: a failed load is described plainly. The panel cannot tell a
 // Firestore read from the prediction call, so it blames neither, and no raw
 // exception text reaches the teacher (useClassRisk logs it to the console).
-describe('teacher predicted-risk load failure', () => {
+describe('teacher at-risk load failure', () => {
   const NEUTRAL = 'Risk predictions could not be loaded right now, so no student has been scored.'
   const FORBIDDEN = [/flask/i, /firebase/i, /firestore/i, /backend/i, /prediction service/i, /permission/i, /traceback/i, /status 5\d\d/i]
 
@@ -90,109 +124,136 @@ describe('teacher predicted-risk load failure', () => {
     expect(html).not.toContain(error.message)
     if (error.code) expect(html).not.toContain(error.code)
     for (const word of FORBIDDEN) expect(html).not.toMatch(word)
-    // Nothing is filled in for the failed evidence: no student, no score, no "on track".
-    expect(html).not.toContain('A Student')
     expect(html).not.toContain('Student, A')
-    expect(html).not.toMatch(/score \d/)
-    expect(html).not.toContain('On track')
-    expect(html).not.toContain('No scored students are flagged')
+    expect(html).not.toMatch(/\d+\.\d\d%/)
   })
 
   it('the neutral message never appears on a successful load', () => {
     riskState.isError = false
-    riskState.data = { s1: { status: 'scored', atRisk: true, score: 0.73, coverage: 1, signals: [], missing: [], training: { real_data: false, summary: 'Synthetic development model.' } } }
+    riskState.data = { s1: result(0.73) }
     const html = render(<PredictedRisk classId="c1" rows={[row]} />)
     expect(html).not.toContain(NEUTRAL)
     expect(html).toContain('Student, A')
   })
 })
 
-// 2026-12-08: the panel names the subject, states the model's measured
-// accuracy (and only for the model version it was measured on), and lists
-// grade and quiz factors first.
-describe('teacher predicted-risk clarity', () => {
-  const scored = (extra = {}) => ({
-    s1: {
-      status: 'scored', atRisk: true, score: 0.62, coverage: 1, missing: [],
-      training: { real_data: false, source: 'synthetic', model_version: 'risk-rf-v1' },
-      signals: [
-        { code: 'attendance_falling', value: -0.26 },
-        { code: 'work_not_submitted', value: 0.35 },
-        { code: 'quiz_average_low', value: 61 },
-        { code: 'grade_low', value: 72 },
-      ],
-      evidence: { attendance: { marks: 9, held_sessions: 10 }, quizzes: { gradedQuizzes: 4 }, work: { missing: 3, submitted: 5 } },
-      ...extra,
-    },
-  })
-  beforeEach(() => { riskState.isError = false; riskState.error = null })
-
-  it('names the subject in the heading', () => {
-    riskState.data = scored()
-    const html = render(<PredictedRisk classId="c1" rows={[row]} subject="Science 9" />)
-    expect(html).toContain('Predicted at risk<span')
-    expect(html).toContain('Science 9')
+describe('At-Risk Students section (layout guide, 2026-12-08)', () => {
+  it('is titled At-Risk Students, a forecast', () => {
+    riskState.data = mixed()
+    const html = render(<PredictedRisk classId="c1" rows={people} />)
+    expect(html).toContain('At-Risk Students</h3>')
+    expect(html).toContain('Forecast from attendance, quizzes, and missing work')
   })
 
-  it('reports the measured accuracy for the measured model', () => {
-    riskState.data = scored()
-    const html = render(<PredictedRisk classId="c1" rows={[row]} />)
-    expect(html).toContain('Model accuracy: 87.25%')
-    expect(html).not.toContain('test cases')
-  })
-
-  it('claims no accuracy for a model version that was never measured', () => {
-    for (const training of [
-      { real_data: false, source: 'synthetic', model_version: 'risk-rf-v2' },
-      { real_data: true, source: 'authorized_real', model_version: 'risk-rf-v1' },
-      null,
-    ]) {
-      riskState.data = scored({ training })
+  it('shows no model accuracy figure (owner, 2026-12-08: it was measured on test data)', () => {
+    for (const t of [training, { ...training, model_version: 'risk-rf-v2' }, null]) {
+      riskState.data = { s1: result(0.9, { training: t }) }
       const html = render(<PredictedRisk classId="c1" rows={[row]} />)
-      expect(html).toContain('Model accuracy: not measured')
-      expect(html).not.toContain('87.25%')
+      expect(html).not.toMatch(/accuracy|87\.25/i)
     }
   })
 
-  it('Why: holds only the risk factors, grade and quiz first; the records sit on a muted line under them', () => {
-    riskState.data = scored()
-    const html = render(<PredictedRisk classId="c1" rows={[row]} />)
-    const order = ['Why: ', 'grade 72', 'quiz average 61%', 'attendance down ~26 pts', '35% of work not submitted', '9 attendance marks of 10 held sessions', '4 graded quizzes'].map((t) => html.indexOf(t))
+  it('chips count each level; All is every flagged student and is selected', () => {
+    riskState.data = mixed()
+    const html = render(<PredictedRisk classId="c1" rows={people} />)
+    expect(html).toMatch(/aria-pressed="true"[^>]*>All<span[^>]*>3<\/span>/)
+    expect(html).toMatch(/>High<span[^>]*>1<\/span>/)
+    expect(html).toMatch(/>Moderate<span[^>]*>1<\/span>/)
+    expect(html).toMatch(/>Low<span[^>]*>1<\/span>/)
+  })
+
+  it('sorts High, then Moderate, then Low; a student under 50% and a not-scored one are not listed', () => {
+    riskState.data = mixed()
+    const html = render(<PredictedRisk classId="c1" rows={people} />)
+    const at = (n) => html.indexOf(`Student, ${n}`)
+    expect(at('Hana')).toBeLessThan(at('Mara'))
+    expect(at('Mara')).toBeLessThan(at('Lito'))
+    expect(at('Okay')).toBe(-1)
+    // Nora is only in the collapsed not-scored list, after the list.
+    expect(html.indexOf('Student, Nora')).toBeGreaterThan(html.indexOf('have enough records yet'))
+  })
+
+  it('each row: name, ID, plain reasons, the percentage, the badge, then View', () => {
+    riskState.data = mixed()
+    const html = render(<PredictedRisk classId="c1" rows={people} />)
+    const order = ['Student, Hana', '120412260026', 'Absent 3 of 5 sessions', '4 missing items', 'Quiz average 61%',
+      '>86.00%</span>', '>High</span>', '>View</button>'].map((t) => html.indexOf(t))
     expect(order.every((i) => i >= 0)).toBe(true)
     expect([...order].sort((a, b) => a - b)).toEqual(order)
-    expect(html.split('Why: ').length).toBe(2)
-    expect(html).toContain('9 attendance marks of 10 held sessions · 4 graded quizzes · 3 of 8 due items missing</div>')
-    expect(html).not.toContain('Based on')
+    expect(html).toContain('aria-label="View details for Hana Student"')
   })
 
-  it('styles moderate apart from high, lists no low-risk student, and orders by score', () => {
-    riskState.data = {
-      s1: { ...scored().s1, atRisk: false, score: 0.42 },
-      s2: { ...scored().s1, atRisk: true, score: 0.81 },
-      s3: { ...scored().s1, atRisk: false, score: 0.2 },
-    }
-    const rows = [row, { ...row, student_id: 's2', first_name: 'B' }, { ...row, student_id: 's3', first_name: 'C' }]
-    const html = render(<PredictedRisk classId="c1" rows={rows} />)
-    expect(html.indexOf('Student, B')).toBeLessThan(html.indexOf('Student, A'))
-    expect(html).toContain('81.00%')
-    expect(html).toContain('High risk')
-    expect(html).toContain('42.00%')
-    expect(html).toContain('Moderate risk')
-    expect(html).not.toContain('Student, C')
-    expect(html).not.toContain('20.00%')
+  it('badges and percentages: red for High, orange for Moderate, blue for Low', () => {
+    riskState.data = mixed()
+    const html = render(<PredictedRisk classId="c1" rows={people} />)
+    expect(html).toMatch(/color:#C0392B[^>]*>86\.00%<\/span>/)
+    expect(html).toMatch(/color:#A85410[^>]*>70\.00%<\/span>/)
+    expect(html).toMatch(/color:#1E6FB0[^>]*>55\.00%<\/span>/)
+    expect(html).toMatch(/color:#C0392B[^>]*>High<\/span>/)
+    expect(html).toMatch(/color:#A85410[^>]*>Moderate<\/span>/)
+    expect(html).toMatch(/color:#1E6FB0[^>]*>Low<\/span>/)
   })
 
-  it('offers each listed student a View details link to their topic mastery', () => {
-    riskState.data = scored()
-    const html = render(<PredictedRisk classId="c1" rows={[row]} />)
-    expect(html).toContain('href="/teacher/classes/c1/scaffolds?student=s1"')
-    expect(html).toContain('View details →')
+  it('keeps record lines and model terms out of the list', () => {
+    riskState.data = mixed()
+    const html = render(<PredictedRisk classId="c1" rows={people} />)
+    const list = html.slice(html.indexOf('<ul'), html.indexOf('have enough records yet'))
+    expect(list).not.toMatch(/sessions held|graded quizzes|due items|Why|uncalibrated|model score/)
+    expect(html).not.toContain('role="dialog"')
+  })
+
+  it('tags a flagged student who is also below Very Satisfactory', () => {
+    riskState.data = mixed()
+    const html = render(<PredictedRisk classId="c1" rows={people} belowVsIds={['mo']} />)
+    const mara = html.slice(html.indexOf('Student, Mara'), html.indexOf('Student, Lito'))
+    expect(mara).toContain('Also below VS')
+    expect(html.split('Also below VS').length).toBe(2)
+  })
+
+  it('says so plainly when nobody is flagged this period', () => {
+    riskState.data = { ok: result(0.3) }
+    const html = render(<PredictedRisk classId="c1" rows={people} />)
+    expect(html).toContain('No at-risk students this period.')
   })
 
   it('keeps the not-scored list collapsed until opened', () => {
-    riskState.data = { s1: { status: 'insufficient_data', atRisk: false, score: null, coverage: 0.8, missing: ['quiz_trend'] } }
-    const html = render(<PredictedRisk classId="c1" rows={[row]} />)
+    riskState.data = mixed()
+    const html = render(<PredictedRisk classId="c1" rows={people} />)
     expect(html).toContain('<details')
     expect(html).not.toMatch(/<details[^>]*open/)
+  })
+})
+
+describe('At-Risk summary card', () => {
+  const card = (props = {}) => render(<AtRiskSummaryCard classId="c1" periodId="q1" rows={people} enabled {...props} />)
+
+  it('shows the total and the split, from the same risk reading as the list', () => {
+    riskState.data = mixed()
+    const html = card()
+    expect(html).toContain('At-Risk Students')
+    expect(html).toMatch(/>3<\/span>/)
+    expect(html).toContain('1 high · 1 moderate · 1 low')
+    // Same hook, same arguments as the section -- one request, one reading.
+    render(<PredictedRisk classId="c1" periodId="q1" rows={people} />)
+    expect(riskState.calls[0]).toEqual(riskState.calls[1])
+  })
+
+  it('leaves out a level with nobody in it', () => {
+    riskState.data = { hi: result(0.9), h2: result(0.85), mo: result(0.7) }
+    expect(card({ rows: [...people, { ...row, student_id: 'h2' }] })).toContain('2 high · 1 moderate')
+  })
+
+  it('is tinted red', () => {
+    riskState.data = mixed()
+    expect(card()).toContain('background:rgba(192,57,43,0.08)')
+  })
+
+  it('reads 0 when nobody is flagged, a dash when it could not load or is not run', () => {
+    riskState.data = { ok: result(0.3) }
+    expect(card()).toMatch(/>0<\/span>/)
+    riskState.isError = true
+    expect(card()).toMatch(/>—<\/span>/)
+    riskState.isError = false
+    expect(card({ enabled: false })).toMatch(/>—<\/span>/)
   })
 })

@@ -57,6 +57,7 @@ import { toast } from '@/components/ui/toast'
 import { useAsyncAction } from '@/components/ui/useAsyncAction'
 import { useDialogBehavior } from '@/components/ui/useDialogBehavior'
 import { quizPublishError } from '@/lib/validation'
+import { notifyQuizPublished } from '@/lib/classNotifications'
 import { QuestionView } from '@/routes/student/quiz-player'
 
 const labelStyle = { display: 'block', fontSize: 12.5, fontWeight: 600, color: ink, marginBottom: 6 }
@@ -2172,6 +2173,11 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
       // the unsaved-changes guard must stand down before the view swaps to the
       // published one.
       setSavedSnapshot(builderSnapshot(settings, assignedClassIds, questions))
+
+      // Tell the assigned students (tester report: a published quiz reached
+      // nobody's bell). Through Flask, as every notice is; best-effort -- the
+      // quiz is published whether or not this lands, and it never throws.
+      await notifyQuizPublished(quiz.id)
 
       // What the mapping was always collected for. The row is created now,
       // empty, so the quiz appears in the record the moment it is published

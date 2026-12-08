@@ -65,12 +65,14 @@ export function SubmitButton({ children, ...props }) {
   )
 }
 
-export function EyeToggle({ shown, onToggle }) {
+/* `label` names the box for a screen reader when a form has more than one
+   ("Show current password"); it defaults to plain "password". */
+export function EyeToggle({ shown, onToggle, label = 'password' }) {
   return (
     <button
       type="button"
       onClick={onToggle}
-      aria-label={shown ? 'Hide password' : 'Show password'}
+      aria-label={shown ? `Hide ${label}` : `Show ${label}`}
       className="transition hover:text-[#0E2A5C] focus-visible:outline-none focus-visible:text-[#0E2A5C]"
       style={{
         position: 'absolute',

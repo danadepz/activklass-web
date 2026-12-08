@@ -1282,6 +1282,18 @@ describe('subscription_requests · the Institution path on /register', () => {
     )
   })
 
+  // Option B (owner, 2026-12-08): up to 400 students per teacher.
+  it('accepts 400 students per teacher and refuses 405', async () => {
+    await assertSucceeds(
+      setDoc(doc(collection(ctx(TEACHER), 'subscription_requests')),
+        request({ teacher_seats: 3, students_per_teacher: 400, student_seats: 1200 })),
+    )
+    await assertFails(
+      setDoc(doc(collection(ctx(TEACHER), 'subscription_requests')),
+        request({ teacher_seats: 3, students_per_teacher: 405, student_seats: 1215 })),
+    )
+  })
+
   it('lets a middle name through', async () => {
     await assertSucceeds(
       setDoc(

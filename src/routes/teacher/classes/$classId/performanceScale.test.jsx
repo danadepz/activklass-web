@@ -9,7 +9,7 @@ vi.mock('@tanstack/react-query', () => ({
 vi.mock('@/hooks/useQuizzes', () => ({ useQuizzes: () => ({ data: [], isLoading: false, isError: false }) }))
 vi.mock('@/hooks/useQuizRecordSync', () => ({ useAutoPostScores: () => ({ status: 'done', skipped: [] }) }))
 vi.mock('react-router-dom', async (load) => ({ ...(await load()), useParams: () => ({ classId: 'c' }) }))
-vi.mock('@/components/PredictedRisk', () => ({ default: () => null }))
+vi.mock('@/components/PredictedRisk', () => ({ default: () => null, AtRiskSummaryCard: () => null }))
 import PerformancePage from './performance.jsx'
 function render(mode, direction, grades) {
   state.bundle = {
@@ -28,12 +28,12 @@ describe('T-226: performance respects grade direction', () => {
     ['deped_k12', 'ched', [70, 80, 95], 'Student2', 'Student0'],
   ])('%s %s ranks the best first and limits the attention list', (mode, direction, grades, best, worst) => {
     const html = render(mode, direction, grades)
-    const top = card(html, 'Top Performers', 'Below Very Satisfactory')
+    const top = card(html, 'Top Performers', 'Grade Distribution')
     expect(top.indexOf(best)).toBeLessThan(top.indexOf(worst))
-    const attention = html.slice(html.indexOf('Below Very Satisfactory'))
+    const attention = card(html, 'Below Very Satisfactory', 'Top Performers')
     expect(attention).toContain(worst)
     expect(attention).not.toContain(best)
-    const kpi = card(html, mode === 'ched_point' ? 'Best Grade' : 'Highest', 'Grade Distribution')
+    const kpi = card(html, mode === 'ched_point' ? 'Best Grade' : 'Highest', 'Below Very Satisfactory')
     expect(kpi).toContain(best)
   })
 })
