@@ -14,8 +14,7 @@
  * bands). A scored student under 50% is not flagged, and a student the model
  * could not score has no level at all.
  *
- * Not the Students directory's bands (routes/teacher/students.jsx, 0.35 /
- * 0.50) -- aligning that page is a separate decision.
+ * The Students directory (routes/teacher/students.jsx) uses these same levels.
  */
 export function riskTier(risk) {
   if (risk?.status !== 'scored') return null

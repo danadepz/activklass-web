@@ -45,7 +45,7 @@ describe('student directory risk badge', () => {
       <RiskBadge score={0.73} status="scored" training={{ real_data: false }} />,
     )
 
-    expect(html).toContain('High risk')
+    expect(html).toContain('Moderate risk') // 65-79%: the Performance tab's levels (owner, 2026-12-08)
     expect(html).toContain('not a validated chance of failing')
     expect(html).not.toMatch(/sample data|uncalibrated/)
     expect(html).toContain('score 73.00%') // owner decision 2026-11-22: two decimals
@@ -61,13 +61,24 @@ describe('student directory risk badge', () => {
     }
   })
 
-  it('owner examples: the band is read from the unrounded score, the number never contradicts it', () => {
+  it('uses the Performance tab levels, read from the unrounded score (owner, 2026-12-08)', () => {
     const shown = (score) => renderToStaticMarkup(<RiskBadge score={score} status="scored" />).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ')
-    expect(shown(0.3499)).toMatch(/Low risk.*score 34\.99%/)
-    expect(shown(0.35)).toMatch(/Moderate risk.*score 35\.00%/)
-    expect(shown(0.4999)).toMatch(/Moderate risk.*score 49\.99%/)
-    expect(shown(0.5)).toMatch(/High risk.*score 50\.00%/)
-    expect(shown(0.34999)).toMatch(/Low risk.*score 34\.99%/)
+    expect(shown(0.4999)).toMatch(/Not flagged.*score 49\.99%/)
+    expect(shown(0.5)).toMatch(/Low risk.*score 50\.00%/)
+    expect(shown(0.6499)).toMatch(/Low risk.*score 64\.99%/)
+    expect(shown(0.65)).toMatch(/Moderate risk.*score 65\.00%/)
+    expect(shown(0.7999)).toMatch(/Moderate risk.*score 79\.99%/)
+    expect(shown(0.8)).toMatch(/High risk.*score 80\.00%/)
+  })
+
+  it('gives a student the same level the Performance tab gives them', async () => {
+    const { riskTier } = await import('@/lib/riskPanel')
+    const names = { low: 'Low risk', medium: 'Moderate risk', high: 'High risk' }
+    for (const score of [0.2, 0.49, 0.5, 0.55, 0.64, 0.65, 0.72, 0.79, 0.8, 0.95]) {
+      const tier = riskTier({ status: 'scored', score })
+      const html = renderToStaticMarkup(<RiskBadge score={score} status="scored" />)
+      expect(html).toContain(tier ? names[tier] : 'Not flagged')
+    }
   })
 
   it('shows the plain caution beside the roster risk labels', () => {

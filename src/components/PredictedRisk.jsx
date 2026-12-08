@@ -8,17 +8,6 @@ import { MetricCard } from '@/components/ui/Card'
 import { AlertCircle } from '@/components/icons'
 import { navy, ink, muted, faint, red, goldDeep, orangeDeep, blueText, line, serif, mono } from '@/theme'
 
-/**
- * Held-out accuracy of the deployed model, from
- * C:/CAPSTONE/ACTIVKLASS_RISK_MODEL_ACCURACY_REPORT.md (2026-12-08, reproduced by
- * activklass-backend/scripts/evaluate_risk_model.py --synthetic-fixture --source synthetic --strategy random).
- * shortcut: keyed to one model version; when the model is retrained, re-run the
- * evaluator and add the new version here (until then the panel says "not measured").
- */
-const RISK_MODEL_ACCURACY = {
-  'risk-rf-v1': { accuracy: 0.8725, data: 'synthetic' },
-}
-
 // Levels from riskTier (lib/riskPanel.js), colours from the layout guide:
 // red for High, orange for Moderate, blue for Low -- all theme tokens.
 const TIERS = {
@@ -27,12 +16,6 @@ const TIERS = {
   low: { name: 'Low', color: blueText, chip: 'rgba(63,169,245,0.12)', border: 'rgba(63,169,245,0.35)' },
 }
 const FILTERS = [['all', 'All'], ['high', 'High'], ['medium', 'Moderate'], ['low', 'Low']]
-
-function accuracyText(training) {
-  const m = training && RISK_MODEL_ACCURACY[training.model_version]
-  if (!m || training.source !== m.data) return 'Model accuracy: not measured'
-  return `Model accuracy: ${(m.accuracy * 100).toFixed(2)}%`
-}
 
 function Badge({ tier }) {
   const t = TIERS[tier]
@@ -130,7 +113,6 @@ export default function PredictedRisk({ classId, periodId, rows, belowVsIds, ena
   // Median coverage over every returned row (an all-unscored class must not read 0%).
   const coverages = results.map((x) => x.risk.coverage ?? 0).sort((a, b) => a - b)
   const coverage = coverages.length ? coverages[Math.floor(coverages.length / 2)] : 0
-  const training = results.find((x) => x.risk.training)?.risk.training ?? null
 
   const emptyText = filter === 'all'
     ? 'No at-risk students this period.'
@@ -142,12 +124,6 @@ export default function PredictedRisk({ classId, periodId, rows, belowVsIds, ena
         <div>
           {title}
           {subtitle}
-          <span style={{
-            display: 'inline-block', marginTop: 8, fontSize: 11, fontWeight: 600, color: muted,
-            background: 'rgba(14,42,92,0.05)', border: `1px solid ${line}`, borderRadius: 999, padding: '2px 9px',
-          }}>
-            {accuracyText(training)}
-          </span>
           <p style={{ fontSize: 11.5, color: faint, margin: '6px 0 0', lineHeight: 1.45, maxWidth: '70ch' }}>{RISK_CAVEAT}</p>
         </div>
         <div role="group" aria-label="Show students by risk level" className="flex flex-wrap gap-1.5">
