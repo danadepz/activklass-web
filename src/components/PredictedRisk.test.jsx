@@ -94,11 +94,12 @@ describe('teacher at-risk status handling', () => {
   })
 
   // Kept from b217a0e: the early-guide note sits on the panel, not only in the popup.
-  it('says on the panel itself, not only in the popup, that the forecast is an early guide on sample data', () => {
+  it('says on the panel itself, not only in the popup, that the forecast is an early guide', () => {
     riskState.data = { s1: result(0.73) }
     const html = render(<PredictedRisk classId="c1" rows={[row]} />)
     expect(html).not.toContain('role="dialog"')
-    expect(html).toContain('Risk is an early guide only. It uses sample data')
+    expect(html).toContain('Risk is an early guide only. Use it as a reminder')
+    expect(html).not.toContain('sample data')
   })
 })
 

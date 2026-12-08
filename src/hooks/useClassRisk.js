@@ -220,5 +220,5 @@ export function useClassRisk(classId, students, options = {}) {
  * what renders if an older backend answers without the field.
  */
 export const RISK_CAVEAT =
-  'Risk is an early guide only. It uses sample data, not real ActivKlass results yet. ' +
+  'Risk is an early guide only. ' +
   'Use it as a reminder to check on the student, not as a final result.'
