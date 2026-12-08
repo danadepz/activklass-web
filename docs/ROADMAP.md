@@ -1060,3 +1060,21 @@ now, and RA 10173 erasure is the reason it will not stay the answer).
   built CSS in a browser at 1440 and 820 wide. **Owed:** a signed-in click-through on a
   throwaway plan — switch a published five-stage plan off, generate and apply a practice
   quiz, re-publish, switch back on — since the local app writes to the live project.
+## At-risk panel: shorter list, level filters and a View popup — 2026-12-08 (branch `feat/at-risk-panel-redesign`, web only, not merged; owner's mock-up)
+- [~] The Performance tab's forecast panel moves up, straight under Grade Distribution and
+  Component Averages. It is now **At-risk students** ("Forecast from attendance, quizzes,
+  and missing work"), the subject is gone from the title, and the accuracy pill stays,
+  smaller. Each student is one row: name, ID number, one plain line (up to three factors in
+  the backend's order, e.g. "Attendance 44% · 4 missing items · Quiz scores dropping"; the
+  grade is left for the popup), the score in the level's colour (e.g. 75.78%), a
+  **High / Moderate / Low** badge and **View**. Filter
+  buttons **All · High · Moderate · Low** carry counts; All is High plus Moderate, and
+  low-risk students (under 0.35) now show under Low. **View** opens the shared Modal with
+  the level and score, the current grade, **Why** and **Records** as lists, the early-guide
+  warning, and **Open topic mastery →** (the old View details link). The not-scored list
+  reads "N students don't have enough records yet". Levels, thresholds, model and inputs
+  unchanged; the wording and levels live in `lib/riskPanel.js`.
+- Verified: `riskPanel.test.js` (11), `PredictedRiskDetails.test.jsx` (9),
+  `PredictedRisk.test.jsx` (rewritten for the new layout), `performanceRiskPlacement.test.js`
+  (2), each seen failing first; `npm run test` has the same 19 failures as main 499d3c7 and
+  none new; lint clean on the changed files; build clean. **Owed:** the owner's browser pass.

@@ -4,6 +4,7 @@ import Button from '@/components/ui/Button'
 import Modal from '@/components/ui/Modal'
 import { toast } from '@/components/ui/toast'
 import { useSchoolColleagues } from '@/hooks/useSchoolColleagues'
+import { shownAccountLogin } from '@/lib/logins'
 import {
   TEMPLATE_SHARES_KEY,
   acceptShare,
@@ -25,7 +26,7 @@ import { navy, ink, gold, muted, faint, red, line, sansFamily as sans } from '@/
  * made through the app.
  */
 
-const fullName = (c) => `${c.first_name ?? ''} ${c.last_name ?? ''}`.trim() || c.email || 'A teacher'
+const fullName = (c) => `${c.first_name ?? ''} ${c.last_name ?? ''}`.trim() || shownAccountLogin(c) || 'A teacher'
 
 export function ShareTemplateDialog({ template, onClose }) {
   const { schoolName, colleagues, isLoading, isError } = useSchoolColleagues()
@@ -114,7 +115,7 @@ export function ShareTemplateDialog({ template, onClose }) {
                   >
                     <input type="checkbox" checked={checked} onChange={() => toggle(c.id)} disabled={sending} />
                     <span style={{ fontSize: 14, color: ink, flex: 1 }}>{c.last_name}, {c.first_name}</span>
-                    <span style={{ fontSize: 12, color: muted }}>{c.email}</span>
+                    <span style={{ fontSize: 12, color: muted }}>{shownAccountLogin(c)}</span>
                   </label>
                 </li>
               )

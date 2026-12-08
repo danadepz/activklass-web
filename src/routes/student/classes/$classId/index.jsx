@@ -3,6 +3,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { doc, getDoc, collection, getDocs, query, where, setDoc, serverTimestamp } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
+import { contactEmail } from '@/lib/logins'
 import { formatAcademicDate } from '@/lib/academicDate'
 import { useAuth } from '@/context/useAuth'
 import { fetchUsersByIds, isDroppedFromClass } from '@/lib/roster'
@@ -1862,7 +1863,7 @@ export default function StudentClassDetail() {
               <span>{clazz.section}</span>
               {schedule && <span>· {schedule}</span>}
               {teacher && <span>· {teacher.first_name} {teacher.last_name}</span>}
-              {teacher?.email && <span style={{ color: 'rgba(250,250,246,0.6)' }}>· {teacher.email}</span>}
+              {contactEmail(teacher?.email) && <span style={{ color: 'rgba(250,250,246,0.6)' }}>· {contactEmail(teacher.email)}</span>}
             </div>
           </div>
           <div style={{ textAlign: 'right', flexShrink: 0 }}>

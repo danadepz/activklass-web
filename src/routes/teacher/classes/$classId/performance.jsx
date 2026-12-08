@@ -72,7 +72,6 @@ async function loadPerf(classId) {
     overrides: gb.overrides ?? {},
     students,
     assessments,
-    subject: classSnap.data().subject ?? null,
   }
 }
 
@@ -375,7 +374,15 @@ export default function PerformancePage() {
             </Card>
           </div>
 
-          {/* Top + at-risk */}
+          {/* The forecast, straight under the charts (2026-12-08, owner's
+              mock-up). Deliberately separate from the grade-threshold list
+              below: one is a record of marked work, the other a forecast.
+              Merging them would let a teacher read a prediction as a result. */}
+          <div className="mt-4">
+            <PredictedRisk classId={classId} periodId={period.id} rows={riskRows} />
+          </div>
+
+          {/* Top + below Very Satisfactory */}
           <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[1fr_1.2fr]">
             <Card title="Top Performers" right={<span style={{ ...mono, fontSize: 11, color: faint }}>Top {Math.min(3, top.length)}</span>}>
               <div className="flex flex-col gap-2.5">
@@ -426,13 +433,6 @@ export default function PerformancePage() {
                 </div>
               )}
             </div>
-          </div>
-
-          {/* Deliberately separate from the grade threshold above: one is a
-              record of marked work, the other a forecast. Merging them would
-              let a teacher read a prediction as a result. */}
-          <div className="mt-4">
-            <PredictedRisk classId={classId} periodId={period.id} rows={riskRows} subject={bundle.subject} />
           </div>
         </>
       )}
