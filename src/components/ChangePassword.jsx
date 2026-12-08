@@ -6,6 +6,23 @@ import { api } from '@/lib/api'
 import { useAuth } from '@/context/useAuth'
 import { MIN_PASSWORD, PASSWORD_RULE, passwordError } from '@/lib/validation'
 import { navyDeep, ink, muted, green, red, line, serif, sansFamily as sans, navy } from '@/theme'
+import { EyeToggle } from '@/components/AuthLayout'
+
+const ALL_HIDDEN = { current: false, next: false, confirm: false }
+
+/* One password box with its own show / hide eye, the same EyeToggle the
+   sign-in, register, reset and quiz-password boxes use. index.css hides Edge's
+   built-in reveal button app-wide so it never doubles up with ours, which
+   means a box without this one has no way to show what was typed at all. */
+function PasswordBox({ shown, onToggle, label, style, ...input }) {
+  return (
+    <div style={{ position: 'relative', marginTop: style.marginTop }}>
+      <input {...input} type={shown ? 'text' : 'password'}
+             style={{ ...style, marginTop: 0, paddingRight: 46 }} />
+      <EyeToggle shown={shown} onToggle={onToggle} label={label} />
+    </div>
+  )
+}
 
 /**
  * "Change password" for whoever is signed in. Used by the teacher, student and
@@ -48,6 +65,7 @@ export default function ChangePassword({ compact = false }) {
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
+  const [shown, setShown] = useState(ALL_HIDDEN)
 
   useEffect(() => {
     if (hash !== '#change-password') return
@@ -115,6 +133,7 @@ export default function ChangePassword({ compact = false }) {
       await user.getIdToken(true)
       markPasswordChanged()
       setForm({ current: '', next: '', confirm: '' })
+      setShown(ALL_HIDDEN)
       setMsg('Password changed. You stay signed in on this device.')
     } catch (e2) {
       setErr(
@@ -132,6 +151,7 @@ export default function ChangePassword({ compact = false }) {
   }
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }))
+  const toggle = (k) => () => setShown((s) => ({ ...s, [k]: !s[k] }))
 
   return (
     <form ref={formRef} id="change-password" onSubmit={submit} style={{ ...card, scrollMarginTop: 128 }}>
@@ -147,19 +167,25 @@ export default function ChangePassword({ compact = false }) {
       <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))' }}>
         <label style={{ fontSize: 13, fontWeight: 600, color: ink }}>
           Current Password
-          <input style={field} type="password" autoComplete="current-password"
-                 value={form.current} onChange={set('current')} />
+          <PasswordBox style={field} autoComplete="current-password"
+                       value={form.current} onChange={set('current')}
+                       shown={shown.current} onToggle={toggle('current')}
+                       label="current password" />
         </label>
         <label style={{ fontSize: 13, fontWeight: 600, color: ink }}>
           New Password
-          <input style={field} type="password" autoComplete="new-password"
-                 value={form.next} onChange={set('next')}
-                 placeholder={`at least ${MIN_PASSWORD} characters`} />
+          <PasswordBox style={field} autoComplete="new-password"
+                       value={form.next} onChange={set('next')}
+                       placeholder={`at least ${MIN_PASSWORD} characters`}
+                       shown={shown.next} onToggle={toggle('next')}
+                       label="new password" />
         </label>
         <label style={{ fontSize: 13, fontWeight: 600, color: ink }}>
           Confirm New Password
-          <input style={field} type="password" autoComplete="new-password"
-                 value={form.confirm} onChange={set('confirm')} />
+          <PasswordBox style={field} autoComplete="new-password"
+                       value={form.confirm} onChange={set('confirm')}
+                       shown={shown.confirm} onToggle={toggle('confirm')}
+                       label="new password confirmation" />
         </label>
       </div>
 
