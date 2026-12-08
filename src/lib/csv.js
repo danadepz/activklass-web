@@ -59,7 +59,7 @@ export function downloadCsv(filename, rows) {
   saveBlob(filename, new Blob(['﻿' + toCsv(rows)], { type: 'text/csv;charset=utf-8' }))
 }
 
-/** `activklass-users-2026-08-18.csv` */
-export function stampedName(prefix) {
-  return `activklass-${prefix}-${new Date().toISOString().slice(0, 10)}.csv`
+/** `activklass-users-2026-08-18.csv`, or `.xlsx` with `stampedName(prefix, 'xlsx')`. */
+export function stampedName(prefix, ext = 'csv') {
+  return `activklass-${prefix}-${new Date().toISOString().slice(0, 10)}.${ext}`
 }

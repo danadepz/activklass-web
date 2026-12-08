@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '@/context/useAuth'
 import { adminUsersKey, useAdminUsers, setUserStatus } from '@/hooks/useAdminUsers'
@@ -8,12 +8,19 @@ import {
 } from '@/lib/admin'
 import { issuedLoginId } from '@/lib/logins'
 import { downloadCsv, stampedName } from '@/lib/csv'
+import { downloadXlsx } from '@/lib/xlsx'
+import { toast } from '@/components/ui/toast'
+import {
+  STUDENT_ID_EXPORT_COLUMNS, STUDENT_ID_TEXT_COLUMNS, USER_EXPORT_COLUMNS, USER_EXPORT_TEXT_COLUMNS,
+  studentIdRows, userExportRows,
+} from './userExports'
 import { navy, navyDeep, ink, muted, faint, green, red, line, mono, goldDeep, blueText, sansFamily as sans } from '@/theme'
 import { School, CalendarCheck, UserPlus, Users, Key, UserX, UserCheck } from '@/components/icons'
 import { ROLES, MIN_PASSWORD, card, field, btnPrimary, btnGhost, th } from './ui'
 import {
   emailError, nameError, tempPasswordError,
   idNumberError, lrnError, schoolNameError, schoolAbbrError, birthdateError, BIRTHDATE_HINT,
+  TERM_END_LABELS, TERM_END_MAX_AHEAD_DAYS, addDaysIso, termDatesError, termEndFields,
 } from '@/lib/validation'
 import { accountsNamed, accountWithEmail, describeAccount } from './duplicates'
 import Notice from './Notice'
@@ -192,13 +199,29 @@ export function LoginPrefixCard({ settings, pending, error: loadError, onRetry, 
  *  - 2nd Semester end (College classes)
  *  - Midyear / Summer end (College classes)
  *
- * Classes past their term end date archive automatically to keep teachers'
- * active classes uncluttered. A school with no dates set simply continues
- * manual archiving without warnings.
+ * Classes past their term end date archive automatically, the next time
+ * their teacher opens My Classes (lib/classes.js shouldAutoArchive). A
+ * school with no dates set simply continues manual archiving.
+ *
+ * 2026-12-04: the card asks only for the terms the school's academic
+ * calendar uses (termEndFields): a K-12 school sets its school year end, a
+ * semestral or trimestral one its semester and summer ends. A changed end
+ * date must be today or later and within two years, and the semester ends
+ * in order (termDatesError; PUT /api/admin/school checks the same). Only the
+ * shown dates are sent, and a blank one clears that date.
  */
-export function TermDatesCard({ settings, pending, error: loadError, onRetry, onSaved }) {
+function localTodayIso(now = new Date()) {
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return `${now.getFullYear()}-${month}-${day}`
+}
+
+export function TermDatesCard({ settings, pending, error: loadError, calendar, onRetry, onSaved }) {
   const school = settings?.school
   const savedDates = school?.term_dates ?? {}
+  const fields = termEndFields(calendar)
+  const today = localTodayIso()
+  const latest = addDaysIso(today, TERM_END_MAX_AHEAD_DAYS)
 
   const [dates, setDates] = useState(null)
   const [error, setError] = useState('')
@@ -215,7 +238,7 @@ export function TermDatesCard({ settings, pending, error: loadError, onRetry, on
     onSuccess: () => {
       setDates(null)
       setError('')
-      setDone('Saved. Classes past their term date will archive automatically.')
+      setDone('Saved. Classes past their term end date archive the next time their teacher opens My Classes.')
       onSaved()
     },
     onError: (e) => { setError(e.message); setDone('') },
@@ -232,11 +255,20 @@ export function TermDatesCard({ settings, pending, error: loadError, onRetry, on
     e.preventDefault()
     setDone('')
     setError('')
-    mut.mutate(currentDates)
+    // Only this school's terms, each one sent so a blank one clears it.
+    const payload = Object.fromEntries(fields.map((key) => [key, currentDates[key] ?? '']))
+    const problem = termDatesError(payload, savedDates, today)
+    if (problem) {
+      setError(problem)
+      return
+    }
+    mut.mutate(payload)
   }
 
   return (
-    <form onSubmit={submit} style={{ ...card, padding: 22 }}>
+    // noValidate: min/max only grey out days in the picker. termDatesError is
+    // the check, so a date already saved that has since passed never blocks.
+    <form onSubmit={submit} noValidate style={{ ...card, padding: 22 }}>
       <CardHead
         icon={<CalendarCheck className="w-5 h-5" style={{ color: green }} />}
         tint="rgba(31,138,91,0.12)"
@@ -244,7 +276,7 @@ export function TermDatesCard({ settings, pending, error: loadError, onRetry, on
         sub={
           loadError ? 'Your school’s details could not be loaded, so term dates cannot be shown yet.'
             : pending ? 'Checking term dates…'
-            : school ? 'Set when each term ends so completed classes archive automatically. Classes still in use with recent activity are kept active. If left blank, classes remain active until manually archived.'
+            : school ? 'Set when each term ends so completed classes archive automatically. If left blank, classes remain active until manually archived.'
             : 'This admin account is not linked to a school yet, so term dates cannot be set.'
         }
         style={{ marginBottom: school || loadError ? 16 : 0 }}
@@ -258,42 +290,25 @@ export function TermDatesCard({ settings, pending, error: loadError, onRetry, on
       )}
       {school && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 14, alignItems: 'end' }}>
-          <label style={{ fontSize: 13, fontWeight: 600, color: ink, display: 'flex', flexDirection: 'column', gap: 6 }}>
-            School Year End (K-12)
-            <input
-              type="date"
-              style={{ ...field, padding: '9px 12px' }}
-              value={currentDates.school_year_end ?? ''}
-              onChange={(e) => updateField('school_year_end', e.target.value)}
-            />
-          </label>
-          <label style={{ fontSize: 13, fontWeight: 600, color: ink, display: 'flex', flexDirection: 'column', gap: 6 }}>
-            1st Semester End
-            <input
-              type="date"
-              style={{ ...field, padding: '9px 12px' }}
-              value={currentDates.first_sem_end ?? ''}
-              onChange={(e) => updateField('first_sem_end', e.target.value)}
-            />
-          </label>
-          <label style={{ fontSize: 13, fontWeight: 600, color: ink, display: 'flex', flexDirection: 'column', gap: 6 }}>
-            2nd Semester End
-            <input
-              type="date"
-              style={{ ...field, padding: '9px 12px' }}
-              value={currentDates.second_sem_end ?? ''}
-              onChange={(e) => updateField('second_sem_end', e.target.value)}
-            />
-          </label>
-          <label style={{ fontSize: 13, fontWeight: 600, color: ink, display: 'flex', flexDirection: 'column', gap: 6 }}>
-            Midyear / Summer End
-            <input
-              type="date"
-              style={{ ...field, padding: '9px 12px' }}
-              value={currentDates.summer_end ?? ''}
-              onChange={(e) => updateField('summer_end', e.target.value)}
-            />
-          </label>
+          {fields.map((key) => (
+            <label key={key} style={{ fontSize: 13, fontWeight: 600, color: ink, display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {TERM_END_LABELS[key]}
+              <input
+                type="date"
+                name={key}
+                min={today}
+                max={latest}
+                style={{ ...field, padding: '9px 12px' }}
+                value={currentDates[key] ?? ''}
+                onChange={(e) => updateField(key, e.target.value)}
+              />
+            </label>
+          ))}
+          {calendar === 'trimestral' && (
+            <p style={{ gridColumn: '1 / -1', margin: 0, fontSize: 12.5, color: muted, lineHeight: 1.5 }}>
+              Your school uses a trimestral calendar. Classes can only be set to 1st Semester, 2nd Semester or Summer for now, so these dates are used.
+            </p>
+          )}
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, gridColumn: '1 / -1', marginTop: 4 }}>
             <button type="submit" style={btnPrimary} disabled={mut.isPending}>
               {mut.isPending ? 'Saving…' : 'Save Term Dates'}
@@ -348,7 +363,7 @@ function CreateUserForm({ onCreated, settings, users, role }) {
   // 'student' by the time this component mounts.
   const blank = {
     firstName: '', middleName: '', lastName: '', password: '',
-    level: 'g12', studentNumber: '', lrn: '', gradeSection: '', courseYear: '',
+    level: 'g12', studentNumber: '', gradeSection: '', courseYear: '',
     birthdate: '', employeeNumber: '', department: '', personalEmail: '',
   }
   const [form, setForm] = useState(blank)
@@ -358,9 +373,10 @@ function CreateUserForm({ onCreated, settings, users, role }) {
   const prefix = settings?.school?.login_prefix ?? ''
   // Grade 12 & below sign in by the last six digits of their LRN; college
   // learners carry no LRN (manuscript Fig. 49-50) so theirs come from the
-  // student number. Teachers use their employee ID.
+  // student number. Both are typed into the one Student Number/LRN field,
+  // and Level says which it is. Teachers use their employee ID.
   const isG12 = form.level === 'g12'
-  const idSource = role === 'student' ? (isG12 ? form.lrn : form.studentNumber) : form.employeeNumber
+  const idSource = role === 'student' ? form.studentNumber : form.employeeNumber
   const loginPreview = issuedLoginId(prefix, idSource)
 
   const mut = useMutation({
@@ -397,9 +413,9 @@ function CreateUserForm({ onCreated, settings, users, role }) {
       // an email when given.
       (form.personalEmail.trim() ? emailError(form.personalEmail) : '') ||
       (role === 'student'
-        ? idNumberError(form.studentNumber, { label: 'Student number' }) ||
+        ? idNumberError(form.studentNumber, { label: 'Student number/LRN' }) ||
           (isG12
-            ? lrnError(form.lrn, { collegePath: 'set Level to College' })
+            ? lrnError(form.studentNumber, { collegePath: 'set Level to College' })
             : (String(form.studentNumber).replace(/\D/g, '').length < 6
                 ? 'The student number needs at least 6 digits — the last six become their login.'
                 : '')) ||
@@ -476,8 +492,10 @@ function CreateUserForm({ onCreated, settings, users, role }) {
           const [a, b] = splitPair(isG12 ? form.gradeSection : form.courseYear)
           return {
             student_level: isG12 ? 'k12' : 'college',
+            // One Student Number/LRN field: for Grade 12 & below it is the LRN
+            // and also fills student_number, which the server requires.
             student_number: form.studentNumber.trim(),
-            ...(isG12 ? { lrn: form.lrn.trim() } : {}),
+            ...(isG12 ? { lrn: form.studentNumber.trim() } : {}),
             birthdate: form.birthdate,
             ...(isG12
               ? { ...(a ? { year_level: a } : {}), ...(b ? { section: b } : {}) }
@@ -538,24 +556,26 @@ function CreateUserForm({ onCreated, settings, users, role }) {
               <option value="college">College</option>
             </select>
           </label>
+          {/* One field for the learner's identifier (owner request 2026-11-15,
+              restored 2026-12-04 after f5a5c24 split it back into two).
+              Level decides what it holds: Grade 12 & below, the 12-digit
+              DepEd LRN, sent as both `lrn` and `student_number` (the server
+              requires a student number on every student); College, the
+              student ID, sent as `student_number`. Level defaults to G12, so
+              the helper says who has an LRN before the rule fires (T-24). */}
           <label style={labelStyle}>
-            Student Number<Req />
+            Student Number/LRN<Req />
             <input style={{ ...field, marginTop: 6 }} value={form.studentNumber}
-                   onChange={set('studentNumber')} placeholder="e.g. 2024-00123" />
+                   onChange={set('studentNumber')}
+                   inputMode={isG12 ? 'numeric' : undefined}
+                   maxLength={isG12 ? 12 : undefined}
+                   placeholder={isG12 ? '12-digit LRN' : 'e.g. 2024-00123'} />
+            <span style={helperStyle}>
+              {isG12
+                ? 'DepEd LRN, 12 digits. College students have none — choose College above.'
+                : 'Student number, at least 6 digits — the last six become their login.'}
+            </span>
           </label>
-          {isG12 && (
-            <label style={labelStyle}>
-              LRN<Req />
-              <input style={{ ...field, marginTop: 6 }} inputMode="numeric" maxLength={12}
-                     value={form.lrn} onChange={set('lrn')} placeholder="12-digit LRN" />
-              {/* Level defaults to G12, so an admin entering a college learner
-                  meets this field first and reads its 12-digit rule as the
-                  whole story (T-24). Say who has an LRN before the rule fires. */}
-              <span style={helperStyle}>
-                DepEd LRN, 12 digits. College students have none — choose College above.
-              </span>
-            </label>
-          )}
           {isG12 ? (
             <label style={labelStyle}>
               Grade &amp; Section <span style={{ color: faint, fontWeight: 400 }}>(Optional)</span>
@@ -592,6 +612,13 @@ function CreateUserForm({ onCreated, settings, users, role }) {
           Personal Email <span style={{ color: faint, fontWeight: 400 }}>(Optional)</span>
           <input style={{ ...field, marginTop: 6 }} type="email" value={form.personalEmail}
                  onChange={set('personalEmail')} placeholder="e.g. sample.maria@gmail.com" />
+          {/* Optional on purpose (owner, 2026-12-04): many learners have no
+              inbox of their own. It is never the sign-in, but POST
+              /api/auth/forgot-password (T-139) mails the reset link here, so
+              say what it is for rather than leave it a bare "(Optional)". */}
+          <span style={helperStyle}>
+            Where their Forgot password link is sent. Leave blank if they have none.
+          </span>
         </label>
         {/* Spans two columns so "Temporary Password (Optional)" stays on one
             line (T-173, andecobs-250) and its helper fits in two. */}
@@ -844,8 +871,12 @@ export function UserRow({ user, isSelf, onChanged, now }) {
         {idNumber && (
           <div style={{ ...mono, fontSize: 13, fontWeight: 400, color: ink }}>{idNumber}</div>
         )}
+        {/* A G12 learner added through the one Student Number/LRN field has
+            the same value in both, so the second line only labels it. */}
         {user.lrn && (
-          <div style={{ ...mono, fontSize: 11, color: faint, marginTop: idNumber ? 2 : 0 }}>LRN {user.lrn}</div>
+          <div style={{ ...mono, fontSize: 11, color: faint, marginTop: idNumber ? 2 : 0 }}>
+            {user.lrn === idNumber ? 'LRN' : `LRN ${user.lrn}`}
+          </div>
         )}
       </td>
 
@@ -966,14 +997,41 @@ export default function UsersTab() {
   const view = pageOf(shown, pageState.key === filterKey ? pageState.page : 1)
   const goToPage = (n) => setPageState({ key: filterKey, page: n })
 
-  function exportCsv() {
-    downloadCsv(stampedName('users'), [
-      ['Last name', 'First name', 'Login', 'ID number', 'LRN', 'Role', 'Status'],
-      ...shown.map((u) => [
-        u.last_name, u.first_name, u.login_id ?? u.email, idNumberOf(u), u.lrn ?? '', u.role, u.status ?? 'active',
-      ]),
-    ])
+  // The students an admin hands a teacher: role student, matching the search
+  // box, whichever role tab is open. Deactivated accounts and anyone without an
+  // ID are left out (userExports.js).
+  const studentIds = useMemo(
+    () => studentIdRows(filterUsers(users.filter((u) => u.id !== profile.id), 'student', search)),
+    [users, search, profile.id],
+  )
+
+  // Both downloads are Excel, not CSV (2026-12-05, owner): the teacher's roster
+  // upload takes Excel too, so the Student Number/LRN list is the file a
+  // teacher uploads as it is. The spreadsheet writer is fetched on the first
+  // download, so the click can sit for a second -- a ref stops a second click
+  // from saving a second file.
+  const exporting = useRef(false)
+  async function download(fn) {
+    if (exporting.current) return
+    exporting.current = true
+    try {
+      await fn()
+    } catch {
+      toast.error('The file could not be prepared. Try that again in a moment.')
+    } finally {
+      exporting.current = false
+    }
   }
+  // CSV stays beside Excel: same columns, for anything that reads CSV.
+  const exportCsv = () => downloadCsv(stampedName('users'), [USER_EXPORT_COLUMNS, ...userExportRows(shown)])
+  const exportExcel = () => download(() => downloadXlsx(
+    stampedName('users', 'xlsx'), USER_EXPORT_COLUMNS, userExportRows(shown),
+    { sheetName: 'Users', textColumns: USER_EXPORT_TEXT_COLUMNS },
+  ))
+  const exportStudentIds = () => download(() => downloadXlsx(
+    stampedName('student-number-lrn', 'xlsx'), STUDENT_ID_EXPORT_COLUMNS, studentIds,
+    { sheetName: 'Students', textColumns: STUDENT_ID_TEXT_COLUMNS },
+  ))
 
   return (
     <div style={{ display: 'grid', gap: 22 }}>
@@ -998,6 +1056,21 @@ export default function UsersTab() {
                         title={shown.length ? `Download these ${shown.length} users as a CSV file`
                                             : 'Nothing to export — no users match this filter'}>
                   Export CSV
+                </button>
+                <button style={btnGhost} onClick={exportExcel} disabled={!shown.length}
+                        title={shown.length ? `Download these ${shown.length} users as an Excel file`
+                                            : 'Nothing to export — no users match this filter'}>
+                  Export Excel
+                </button>
+                {/* The list a school admin gives a teacher: the same
+                    STUDENT_NUMBER/LRN column the teacher's roster upload reads,
+                    so it uploads as it is. Follows the search box, so the admin
+                    can narrow it (or trim it in Excel) to one class. */}
+                <button style={btnGhost} onClick={exportStudentIds} disabled={!studentIds.length}
+                        title={studentIds.length
+                          ? `Download the Student Number/LRN of ${studentIds.length} student${studentIds.length === 1 ? '' : 's'} as an Excel file, to give a teacher for their roster upload`
+                          : 'No active students with a Student Number/LRN match the search'}>
+                  Download Student Number/LRN
                 </button>
               </div>
             }

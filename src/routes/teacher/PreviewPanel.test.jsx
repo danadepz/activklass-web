@@ -195,9 +195,9 @@ describe('PreviewPanel — what the card shows', () => {
     expect(t).toMatch(/1 of 2 components counted/)
     expect(t).toMatch(/part-sampled/)
     expect(t).toMatch(/A blank is not a zero/)
-    // the untouched period is named as left out, and the overall flagged provisional
+    // the untouched period is named as left out, and the overall flagged not final
     expect(t).toMatch(/Finals has no sample scores/)
-    expect(t).toMatch(/Overall grade is provisional — 1 of 2 periods/)
+    expect(t).toMatch(/Overall grade is not final — 1 of 2 periods/)
   })
 
   it('breaks a laboratory period into its two halves', () => {

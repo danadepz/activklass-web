@@ -12,6 +12,7 @@ import { useTeacherClasses } from '@/hooks/useTeacherClasses'
 import { SubscriptionChip } from '@/components/SubscriptionBadge'
 import { useMySubscription } from '@/hooks/useMySubscription'
 import { SUBSCRIPTION_RING_COLOR } from '@/lib/subscription'
+import { TEMPLATE_SHARES_KEY, listShares, templateShareItems } from '@/lib/gradingTemplates'
 
 // T-110 (triplecookiemonster-141 item 5): Announcement moved to the end,
 // after Reports -- "to the right of Report" is position, not spelling.
@@ -129,6 +130,15 @@ export default function TeacherLayout() {
     },
   })
 
+  // Grading templates colleagues shared, waiting for Save or Decline on the
+  // Grade Configuration page. Same key as that page, so deciding there clears
+  // the bell. A failed read just shows no entry.
+  const { data: templateShares } = useQuery({
+    queryKey: TEMPLATE_SHARES_KEY,
+    queryFn: listShares,
+    enabled: !!profile?.id,
+  })
+
   const emptyRosters = (classes ?? []).filter((c) => (c.student_ids?.length ?? 0) === 0)
 
   const contestNotifications = (pendingContests ?? []).map((c) => ({
@@ -166,8 +176,15 @@ export default function TeacherLayout() {
     link: `/teacher/classes/${c.id}`,
   }))
 
+  const templateShareNotifications = templateShareItems(templateShares?.shares)
+
   // Disputes first — they're the most time-sensitive.
-  const notifications = [...contestNotifications, ...gradeContestNotifications, ...rosterNotifications]
+  const notifications = [
+    ...contestNotifications,
+    ...gradeContestNotifications,
+    ...templateShareNotifications,
+    ...rosterNotifications,
+  ]
 
   const closeMenu = () => setMenuOpen(false)
 

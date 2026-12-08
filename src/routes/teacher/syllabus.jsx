@@ -5,7 +5,7 @@ import { collection, deleteDoc, doc, getDocs, query, where, writeBatch, serverTi
 import { db } from '@/lib/firebase'
 import { generateSyllabus, MELC_STATUS_LABEL } from '@/lib/ai'
 import { useAuth } from '@/context/useAuth'
-import { Plus, Trash, Edit, Sparkles } from '@/components/icons'
+import { Plus, Trash, Edit, Eye, Sparkles } from '@/components/icons'
 import { ink, heading } from '@/theme'
 import { useTeacherClasses } from '@/hooks/useTeacherClasses'
 import { classEducationLevel } from '@/lib/classForm'
@@ -16,14 +16,14 @@ import SyllabusScopeFields from './SyllabusScopeFields'
 import SyllabusValidationPanel from './SyllabusValidationPanel'
 import GenerationProgress from '@/components/ui/GenerationProgress'
 import { uploadAttachment, isSafeLink } from '@/lib/attachments'
-import { extractSyllabusFile, validateSyllabusFile } from '@/lib/syllabusExtraction'
+import { extractSyllabusFile, syllabusTemplateUrl, validateSyllabusFile } from '@/lib/syllabusExtraction'
+import { toSavedModules } from '@/lib/syllabusSave'
+import { setTopicLink } from '@/lib/topicRelations'
 import {
-  IMPORT_STATUS_TEXT,
   confirmImportBeforeSave,
   effectiveImportStatus,
   importReview,
   needsImportAcknowledgement,
-  placeholderWhere,
 } from '@/lib/syllabusImportReview'
 import AttachmentField from '@/components/AttachmentField'
 import { confirmDialog } from '@/components/ui/dialogs'
@@ -31,6 +31,10 @@ import { toast } from '@/components/ui/toast'
 import { SkeletonList } from '@/components/ui/Skeleton'
 import { useAsyncAction } from '@/components/ui/useAsyncAction'
 import { useDialogBehavior } from '@/components/ui/useDialogBehavior'
+import { draftTitle, isDraftSyllabus, splitSyllabi } from '@/lib/syllabusStatus'
+import { editorSnapshot, syllabusLeaveChoice } from './syllabusLeave'
+import SaveOrDiscardSyllabusDialog from './SaveOrDiscardSyllabusDialog'
+import SyllabusView from './SyllabusView'
 
 let keyCounter = 0
 const newKey = () => `k${++keyCounter}`
@@ -76,6 +80,12 @@ export function toDraftState(tree, source) {
         melc_code: t.melc_code ?? '',
         melc_status: t.melc_status ?? null,
         objectivesText: (t.learning_objectives ?? t.objectives ?? []).join('\n'),
+        // Teacher-decided curriculum matches (lib/topicCurriculum.js). Carried
+        // through untouched; stale rows are dropped at save, not here.
+        curriculum_refs: Array.isArray(t.curriculum_refs) ? t.curriculum_refs : [],
+        // Teacher-confirmed links to other sub-modules (lib/topicRelations.js).
+        related_topic_ids: Array.isArray(t.related_topic_ids) ? t.related_topic_ids : [],
+        related_topic_links: Array.isArray(t.related_topic_links) ? t.related_topic_links : [],
         resources: (t.resources ?? []).map((r) => ({
           _key: newKey(),
           id: r.id ?? null,
@@ -90,26 +100,13 @@ export function toDraftState(tree, source) {
 }
 
 /**
- * T-102 (triplecookiemonster-130): generating a syllabus with AI does not save
- * it -- the draft lives in this screen's state until Save Syllabus runs, and
- * nothing stopped a teacher from leaving with a full generated draft on
- * screen and losing all of it silently. This is the wording for both the
- * in-app exit guard and the "Back to Syllabus List" / Cancel buttons, so a
- * teacher sees the same choice regardless of how she tried to leave.
- */
-export const UNSAVED_DRAFT_LEAVE_PROMPT = {
-  title: "This draft isn't saved yet",
-  message: 'Leaving now discards the whole unsaved draft — nothing has been written yet. Save it first, or discard it and leave.',
-  confirmLabel: 'Discard and Leave',
-  cancelLabel: 'Keep Editing',
-  tone: 'danger',
-}
-
-/**
  * Whether an in-app click should be intercepted and confirmed before it
- * navigates away, because an unsaved AI draft is on screen. Exported so the
- * targeting is provable without a browser -- the capture-phase listener in
- * `SyllabusIndexPage` builds this same shape of event.
+ * navigates away. T-102 (triplecookiemonster-130) armed it for an unsaved AI
+ * draft only; since 2026-12-07 `isAiDraft` is simply "the editor has something
+ * to lose" (syllabusLeaveChoice), and what it asks is the Save / Discard /
+ * Keep Editing popup. Exported so the targeting is provable without a browser
+ * -- the capture-phase listener in `SyllabusEditor` builds this same shape of
+ * event.
  *
  * React Router's own `useBlocker` needs a data router and `main.jsx` mounts
  * `<BrowserRouter>` (same constraint as `quizzes.$quizId.jsx`'s dirty-quiz
@@ -933,133 +930,10 @@ async function quizzesLinkedTo(topicIds) {
   return snaps.flatMap((snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() })))
 }
 
-/** A short, human-readable source location for an extracted objective. */
-/**
- * A long diagnostic list: the first `limit` entries, then every remaining one
- * behind a "Show N more" disclosure, so nothing the extractor reported is lost.
- */
-function ExpandableList({ items, limit, renderItem, className }) {
-  const shown = items.slice(0, limit)
-  const hidden = items.slice(limit)
-  return (
-    <>
-      <ul className={className}>{shown.map((item, i) => renderItem(item, i))}</ul>
-      {hidden.length > 0 && (
-        <details className="mt-0.5">
-          <summary className="cursor-pointer font-semibold">
-            Show {hidden.length} more ({items.length} in total)
-          </summary>
-          <ul className={className}>{hidden.map((item, i) => renderItem(item, i + limit))}</ul>
-        </details>
-      )}
-    </>
-  )
-}
-
-const UNREADABLE_PREVIEW = 5
-const SOURCE_LOCATIONS_PREVIEW = 8
-
-/** The S2 import report inside the Imported draft box. Read-only. */
-function ImportReviewDetails({ review, status }) {
-  const resolved = status === 'complete' && review.status !== 'complete'
-  const text = IMPORT_STATUS_TEXT[status] ?? IMPORT_STATUS_TEXT[review.status]
-  const tone = status === 'complete' ? 'text-emerald-800' : 'text-amber-800'
-  return (
-    <div className="mt-2 space-y-1.5 text-xs">
-      <p className={tone}>
-        <strong>Import status: {text.label}.</strong>{' '}
-        {resolved
-          ? 'The parts that were missing from the file have now been filled in.'
-          : text.summary}
-      </p>
-      {!resolved && review.required.length > 0 && (
-        <div>
-          <p className="font-semibold text-amber-900">Required — not found in the file</p>
-          <ul className="list-disc space-y-0.5 pl-4 text-amber-900">
-            {review.required.map((item, i) => (
-              <li key={`r${i}`}>{item.message}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {review.recommended.length > 0 && (
-        <div>
-          <p className="font-semibold text-sky-900">Recommended — you may want to add</p>
-          <ul className="list-disc space-y-0.5 pl-4 text-sky-800">
-            {review.recommended.map((item, i) => (
-              <li key={`c${i}`}>{item.message}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {review.unreadable.length > 0 && (
-        <div>
-          <p className="font-semibold text-amber-900">Text that could not be read</p>
-          <ExpandableList
-            items={review.unreadable}
-            limit={UNREADABLE_PREVIEW}
-            className="list-disc space-y-0.5 pl-4 text-amber-900"
-            renderItem={(item, i) => <li key={`u${i}`}>{item.message}</li>}
-          />
-          <p className="text-sky-800">Compare these places with the original file, or upload the DOCX version.</p>
-        </div>
-      )}
-      {!resolved && review.placeholders.length > 0 && (
-        <div>
-          <p className="font-semibold text-amber-900">Placeholder names to replace</p>
-          <ul className="list-disc space-y-0.5 pl-4 text-amber-900">
-            {review.placeholders.map((item, i) => (
-              <li key={`p${i}`}>
-                {placeholderWhere(item)}: "{item.value}" was added because the file had no heading here.
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {review.excluded.length > 0 && (
-        <div>
-          <p className="font-semibold text-sky-900">Sections left out of the modules</p>
-          <p className="text-sky-800">
-            These sections are not learning objectives, so their lines were not added to any module:
-          </p>
-          <ul className="list-disc space-y-0.5 pl-4 text-sky-800">
-            {review.excluded.map((item) => (
-              <li key={item.kind}>
-                {item.label} ({item.count} line{item.count === 1 ? '' : 's'})
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {review.metadata.length > 0 && (
-        <details>
-          <summary className="cursor-pointer font-semibold text-sky-800">
-            Details found in the file ({review.metadata.length}) — for your reference, not applied
-          </summary>
-          <ul className="mt-1 space-y-0.5 text-sky-800">
-            {review.metadata.map((item, i) => (
-              <li key={`m${i}`}>
-                {item.label ? `${item.label}: ` : ''}{item.value}
-                {item.locator ? ` (${sourceLocationText(item.locator)})` : ''}
-              </li>
-            ))}
-          </ul>
-          <p className="mt-1 text-sky-700">
-            These were not copied into the syllabus context fields. Enter them there yourself if they apply.
-          </p>
-        </details>
-      )}
-    </div>
-  )
-}
-
-function sourceLocationText(locator) {
-  if (!locator || typeof locator !== 'object') return 'source location unavailable'
-  const parts = []
-  if (locator.page != null) parts.push(`page ${locator.page}`)
-  if (locator.paragraph != null) parts.push(`paragraph ${locator.paragraph}`)
-  if (locator.line != null) parts.push(`line ${locator.line}`)
-  return parts.join(', ') || 'source location unavailable'
+/** "PDF", "DOCX" or "a file", from the uploaded file's name. */
+function importedKind(extraction) {
+  const ext = (extraction?.source?.filename ?? '').split('.').pop()?.toLowerCase()
+  return ext === 'pdf' || ext === 'docx' ? ext.toUpperCase() : 'a file'
 }
 
 /** What a warning says about n linked quizzes. Grades are untouched, and it says so. */
@@ -1083,10 +957,86 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
   // `resolvedScope` is only the request-time view: explicit values first,
   // then an unambiguous class fallback. Class-derived values are never written
   // back into `scope` by save().
-  const [scope, setScope] = useState(() => {
+  const [initialScope] = useState(() => {
     const fromInitial = normalizeScope(initial.scope)
     return Object.keys(fromInitial).length ? fromInitial : normalizeScope(validationScope)
   })
+  const [scope, setScope] = useState(initialScope)
+
+  // ---- Leaving (owner request 2026-12-07) --------------------------------
+  // What a save would write when the editor opened, so "changed" is a
+  // comparison. A new syllabus (isNewDraft) or a saved draft can be kept as
+  // a draft; a published one can only be saved or left as it was.
+  const [baseline] = useState(() => editorSnapshot({ tree: initial, scope: initialScope, classIds: initial.class_ids ?? [] }))
+  const isSavedDraft = initial.status === 'draft'
+  const draftMode = !!isNewDraft || isSavedDraft
+  const dirty = editorSnapshot({ tree, scope, classIds: assignedClassIds }) !== baseline
+  const leaveChoice = syllabusLeaveChoice({
+    isNew: !!isNewDraft,
+    isDraft: isSavedDraft,
+    dirty,
+    hasContent: !!(isAiDraft || isUploadedDraft),
+  })
+  const armed = !!leaveChoice
+  // null, or { href } -- where the teacher was going (null: back to the list).
+  const [leave, setLeave] = useState(null)
+  const [leaving, setLeaving] = useState(null)
+
+  // Tab close / refresh. The browser shows its own wording; assigning
+  // returnValue is what still arms it in Chrome.
+  useEffect(() => {
+    if (!armed) return
+    const warn = (e) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [armed])
+
+  // In-app navigation -- the nav shell, a breadcrumb, any <Link> on the page.
+  // Capture phase, so this runs before the <Link> handler and can stop the
+  // navigation rather than undo it.
+  useEffect(() => {
+    if (!armed) return
+    const intercept = (e) => {
+      const href = draftLeaveTarget({ isAiDraft: armed, event: e, currentPathname: window.location.pathname })
+      if (!href) return
+      e.preventDefault()
+      e.stopPropagation()
+      setLeave({ href })
+    }
+    document.addEventListener('click', intercept, true)
+    return () => document.removeEventListener('click', intercept, true)
+  }, [armed])
+
+  // Back to Syllabus List and Cancel both come here, so every way out asks
+  // the same question.
+  function requestLeave() {
+    if (armed) setLeave({ href: null })
+    else onCancel(null)
+  }
+
+  function leaveWithoutSaving() {
+    const href = leave?.href ?? null
+    setLeave(null)
+    onCancel(href)
+  }
+
+  async function leaveAfterSaving() {
+    const href = leave?.href ?? null
+    setLeaving('save')
+    const ok = leaveChoice?.kind === 'published' ? await save() : await saveDraft()
+    if (ok) {
+      // Saving already closed the editor; this only carries on to the link
+      // the teacher clicked, if any.
+      if (href) onCancel(href)
+      return
+    }
+    // The save said why it could not (the error box above the form).
+    setLeaving(null)
+    setLeave(null)
+  }
 
   const review = useMemo(() => (isUploadedDraft ? importReview(extraction) : null), [isUploadedDraft, extraction])
   const liveImportStatus = review ? effectiveImportStatus(extraction, tree) : null
@@ -1130,6 +1080,21 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
       topics: tree.modules[mIdx].topics.map((t, i) => (i === tIdx ? { ...t, ...patch } : t)),
     })
 
+  // A Confirm/Reject on a curriculum candidate (SyllabusValidationPanel).
+  // Functional update: two quick clicks must not overwrite each other.
+  const updateCurriculumRefs = (mIdx, tIdx, change) =>
+    setTree((t) => ({
+      ...t,
+      modules: t.modules.map((m, i) => (i !== mIdx ? m : {
+        ...m,
+        topics: m.topics.map((tp, j) => (j !== tIdx ? tp : { ...tp, curriculum_refs: change(tp.curriculum_refs ?? []) })),
+      })),
+    }))
+
+  // Confirm/Undo on a suggested sub-module link. Never moves anything.
+  const updateTopicLink = (a, b, linked, objective = null) =>
+    setTree((t) => ({ ...t, modules: setTopicLink(t.modules, a, b, linked, newId, objective) }))
+
   const toggleClass = (classId) => {
     if (assignedClassIds.includes(classId)) {
       setAssignedClassIds(assignedClassIds.filter((id) => id !== classId))
@@ -1138,44 +1103,22 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
     }
   }
 
+  // Save Syllabus: publishes it (a draft stops being one) and applies it to
+  // the ticked classes. Returns whether it saved.
   async function save() {
     if (!tree.title.trim()) {
       setError('Syllabus title is required')
-      return
+      return false
     }
     if (needsImportAcknowledgement({ isUploadedDraft, extraction, tree, acknowledged: importAcknowledged })) {
       const status = effectiveImportStatus(extraction, tree)
-      if (!(await confirmImportBeforeSave({ status, confirm: confirmDialog }))) return
+      if (!(await confirmImportBeforeSave({ status, confirm: confirmDialog }))) return false
       setImportAcknowledged(true)
     }
     setSaving(true)
     setError(null)
     try {
-      const modules = tree.modules.map((m) => ({
-        id: m.id || newId(),
-        title: m.title,
-        description: m.description,
-        // Per-module release. Defaults to published so existing syllabi do not
-        // silently vanish from students the first time one is re-saved.
-        published: m.published !== false,
-        topics: m.topics.map((t) => ({
-          id: t.id || newId(),
-          title: t.title,
-          melc_code: t.melc_code ?? '',
-          melc_status: t.melc_status ?? null,
-          learning_objectives: t.objectivesText
-            .split('\n')
-            .map((line) => line.trim())
-            .filter(Boolean),
-          resources: (t.resources ?? []).map((r) => ({
-            id: r.id || newId(),
-            title: r.title,
-            resource_type: r.resource_type,
-            url: r.url ?? '',
-            content_markdown: r.content_markdown ?? '',
-          })),
-        })),
-      }))
+      const modules = toSavedModules(tree.modules, newId)
 
       // Persist only teacher-owned/explicit scope. Do not write
       // `resolvedScope`: a class-derived value must never become a saved
@@ -1197,6 +1140,7 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
         ...payload,
         id: syllabusId,
         teacher_id: initial.teacher_id,
+        status: 'published',
         updated_at: serverTimestamp(),
       }, { merge: true })
 
@@ -1228,8 +1172,40 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
       await batch.commit()
 
       onSaved()
+      return true
     } catch (err) {
       setError(err.message)
+      return false
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  // Save as Draft: kept to finish later, applied to no class. The ticked
+  // classes are stored with it and applied when it is saved as a syllabus.
+  // No title needed yet, and no import acknowledgement -- both are asked
+  // for when it is published.
+  async function saveDraft() {
+    setSaving(true)
+    setError(null)
+    try {
+      await setDoc(doc(db, 'syllabi', syllabusId), {
+        title: draftTitle(tree.title),
+        description: tree.description,
+        source: syllabusSaveSource({ isAiDraft, isUploadedDraft, treeSource: tree.source }),
+        modules: toSavedModules(tree.modules, newId),
+        class_ids: assignedClassIds,
+        scope: normalizeScope(scope),
+        id: syllabusId,
+        teacher_id: initial.teacher_id,
+        status: 'draft',
+        updated_at: serverTimestamp(),
+      }, { merge: true })
+      onSaved('draft')
+      return true
+    } catch (err) {
+      setError(err.message)
+      return false
     } finally {
       setSaving(false)
     }
@@ -1244,6 +1220,22 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
   }
 
   return (
+    <div className="space-y-4">
+      <button
+        type="button"
+        onClick={requestLeave}
+        className="text-indigo-600 font-bold hover:underline flex items-center gap-1 max-w-6xl mx-auto w-full"
+      >
+        ← Back to Syllabus List
+      </button>
+      <SaveOrDiscardSyllabusDialog
+        open={leave !== null}
+        choice={leaveChoice}
+        busy={leaving}
+        onSave={leaveAfterSaving}
+        onDiscard={leaveWithoutSaving}
+        onStay={() => setLeave(null)}
+      />
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 max-w-6xl mx-auto pb-12">
       {genModule && (
         <GenerateModuleModal
@@ -1259,9 +1251,7 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
           {isAiDraft && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2">
               <p className="text-sm text-indigo-800">
-                <strong>Not saved yet</strong> — this AI-generated draft lives on this screen
-                only. Review it below and check competency codes against your own MELC copy,
-                then save.
+                <strong>Not saved yet.</strong> Review the AI draft below, then save.
               </p>
               <button
                 type="button"
@@ -1276,39 +1266,15 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
           )}
           {isUploadedDraft && (
             <div data-import-status={liveImportStatus ?? undefined} className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900">
-              <strong>Imported draft</strong> — this syllabus was extracted from{' '}
-              {extraction?.source?.filename || 'your file'} and is not saved yet. Check the
-              module and objective boundaries against the original before saving.
-              {extraction?.source?.pages != null && (
-                <span> Source: {extraction.source.pages} page{extraction.source.pages === 1 ? '' : 's'}.</span>
-              )}
-              {(review ? review.warnings : extraction?.warnings ?? []).length > 0 && (
-                <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-xs text-sky-800">
-                  {(review ? review.warnings : extraction.warnings).map((warning) => (
-                    <li key={warning}>{warning}</li>
-                  ))}
+              Imported from {importedKind(extraction)}. Please review the extracted content before saving.
+              {/* The full import report stays internal; only what the teacher must act on shows here. */}
+              {liveImportStatus === 'incomplete' && review?.required.length > 0 && (
+                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-amber-900">
+                  {review.required.map((item, i) => <li key={`r${i}`}>{item.message}</li>)}
                 </ul>
               )}
-              {review && <ImportReviewDetails review={review} status={liveImportStatus} />}
-              {extraction?.source_locations?.length > 0 && (
-                <details className="mt-1.5">
-                  <summary className="cursor-pointer text-xs font-semibold text-sky-800">
-                    Source locations for {extraction.source_locations.length} extracted objectives
-                  </summary>
-                  <div className="mt-1 text-xs text-sky-800">
-                    <ExpandableList
-                      items={extraction.source_locations}
-                      limit={SOURCE_LOCATIONS_PREVIEW}
-                      className="space-y-0.5"
-                      renderItem={(item, index) => (
-                        <li key={`${item.module_index}:${item.topic_index}:${item.objective_index}:${index}`}>
-                          Module {(item.module_index ?? 0) + 1}, sub-module {(item.topic_index ?? 0) + 1},
-                          objective {(item.objective_index ?? 0) + 1}: {sourceLocationText(item.locator)}
-                        </li>
-                      )}
-                    />
-                  </div>
-                </details>
+              {liveImportStatus === 'partially_readable' && (
+                <p className="mt-1 text-xs text-amber-900">Some text in the file could not be read. Compare the draft with the original.</p>
               )}
             </div>
           )}
@@ -1335,11 +1301,10 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
           </label>
+          <SyllabusScopeFields scope={scope} onChange={setScope} />
         </div>
 
-        <SyllabusScopeFields scope={scope} onChange={setScope} />
-
-        <SyllabusValidationPanel tree={tree} scope={resolvedScope} autoCheck={autoCheck} />
+        <SyllabusValidationPanel tree={tree} scope={resolvedScope} autoCheck={autoCheck} onCurriculumChange={updateCurriculumRefs} onTopicLinkChange={updateTopicLink} />
 
         {tree.modules.map((module, mIdx) => (
           <div key={module._key} className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
@@ -1470,11 +1435,22 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
           </div>
           <div className="flex gap-2">
             <button
-              onClick={onCancel}
+              type="button"
+              onClick={requestLeave}
               className="rounded-lg border border-slate-300 px-4 py-2 text-slate-600 hover:bg-slate-50"
             >
               Cancel
             </button>
+            {draftMode && (
+              <button
+                type="button"
+                onClick={saveDraft}
+                disabled={saving}
+                className="rounded-lg border border-indigo-200 px-4 py-2 font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
+              >
+                {saving ? 'Saving...' : 'Save as Draft'}
+              </button>
+            )}
             <button
               onClick={save}
               disabled={saving}
@@ -1491,6 +1467,11 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
         <div className="bg-white rounded-xl border border-slate-200 p-5">
           <h3 className="text-lg font-bold text-slate-800 mb-1">Apply to Classes</h3>
           <p className="text-xs text-slate-500 mb-4">Select which class sections will share this syllabus.</p>
+          {draftMode && (
+            <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-4">
+              A draft is not shown to any class. The classes ticked here are applied when you save the syllabus.
+            </p>
+          )}
           {classes.length === 0 ? (
             <p className="text-sm text-slate-400">No classes found.</p>
           ) : (
@@ -1520,6 +1501,7 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
         </div>
       </div>
     </div>
+    </div>
   )
 }
 
@@ -1542,48 +1524,29 @@ export default function SyllabusIndexPage() {
 
   const [runDelete, deleting] = useAsyncAction(handleDelete)
 
-  // T-102: an unsaved AI draft is the only thing on this screen worth losing --
-  // a manually-added blank syllabus or an existing one opened for editing has
-  // nothing to warn about, so both guards below are armed by isAiDraft alone.
+  // The list's two tabs and the read-only view (owner request 2026-12-07).
+  const [tab, setTab] = useState('published')
+  const [viewing, setViewing] = useState(null)
+  const { published, drafts } = splitSyllabi(sqliteSyllabiData)
+  const shown = tab === 'drafts' ? drafts : published
+
   const isAiDraft = !!draft?.ai
-  const hasUnsavedDraft = !!draft
 
-  // Tab close / refresh. The browser shows its own wording; assigning
-  // returnValue is what still arms it in Chrome.
-  useEffect(() => {
-    if (!hasUnsavedDraft) return
-    const warn = (e) => {
-      e.preventDefault()
-      e.returnValue = ''
-    }
-    window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
-  }, [hasUnsavedDraft])
-
-  // In-app navigation -- the nav shell, a breadcrumb, any <Link> on the page.
-  // Capture phase, so this runs before the <Link> handler and can stop the
-  // navigation rather than undo it.
-  useEffect(() => {
-    if (!hasUnsavedDraft) return
-    const intercept = (e) => {
-      const href = draftLeaveTarget({ isAiDraft: hasUnsavedDraft, event: e, currentPathname: window.location.pathname })
-      if (!href) return
-      e.preventDefault()
-      e.stopPropagation()
-      confirmDialog(UNSAVED_DRAFT_LEAVE_PROMPT).then((leave) => {
-        if (leave) navigate(href)
-      })
-    }
-    document.addEventListener('click', intercept, true)
-    return () => document.removeEventListener('click', intercept, true)
-  }, [hasUnsavedDraft, navigate])
-
-  // "Back to Syllabus List" and the editor's own Cancel both funnel through
-  // here, so leaving costs the same confirm no matter which button was clicked.
-  async function leaveEditor() {
-    if (hasUnsavedDraft && !(await confirmDialog(UNSAVED_DRAFT_LEAVE_PROMPT))) return
+  // The editor decides whether leaving needs asking (SaveOrDiscardSyllabusDialog);
+  // by the time this runs the teacher has already chosen. `href` is where they
+  // were going when they clicked a link elsewhere on the page.
+  function exitEditor(href = null) {
     setEditingSyllabus(null)
     setDraft(null)
+    if (href) navigate(href)
+  }
+
+  function afterSave(kind) {
+    setEditingSyllabus(null)
+    setDraft(null)
+    refetch()
+    queryClient.invalidateQueries({ queryKey: ['fs-classes'] })
+    setTab(kind === 'draft' ? 'drafts' : 'published')
   }
 
   async function handleSyllabusUpload(event) {
@@ -1607,6 +1570,7 @@ export default function SyllabusIndexPage() {
         source: 'uploaded',
         modules: extraction.tree?.modules ?? [],
         class_ids: [],
+        isNew: true,
       })
       setDraft({
         ai: false,
@@ -1622,14 +1586,24 @@ export default function SyllabusIndexPage() {
     }
   }
 
+  // Resolves true when the syllabus was deleted, so the view can close.
   async function handleDelete(syllabusId) {
-    if (!(await confirmDialog({
-      title: 'Delete This Syllabus?',
-      message: 'Every class currently linked to it loses that link, and students stop seeing it. This cannot be undone.',
-      confirmLabel: 'Delete Syllabus',
-      tone: 'danger',
-      typeToConfirm: 'DELETE',
-    }))) return
+    const target = sqliteSyllabiData.find((s) => s.id === syllabusId)
+    if (!(await confirmDialog(isDraftSyllabus(target)
+      ? {
+        title: 'Delete This Draft?',
+        message: 'A draft is not shown to any class, so no student loses anything. This cannot be undone.',
+        confirmLabel: 'Delete Draft',
+        tone: 'danger',
+        typeToConfirm: 'DELETE',
+      }
+      : {
+        title: 'Delete This Syllabus?',
+        message: 'Every class currently linked to it loses that link, and students stop seeing it. This cannot be undone.',
+        confirmLabel: 'Delete Syllabus',
+        tone: 'danger',
+        typeToConfirm: 'DELETE',
+      }))) return false
     try {
       await deleteDoc(doc(db, 'syllabi', syllabusId))
 
@@ -1644,8 +1618,10 @@ export default function SyllabusIndexPage() {
 
       refetch()
       queryClient.invalidateQueries({ queryKey: ['fs-classes'] })
+      return true
     } catch (err) {
       toast.error(`Could not delete the syllabus: ${err.message}`)
+      return false
     }
   }
 
@@ -1666,34 +1642,38 @@ export default function SyllabusIndexPage() {
     }
 
     return (
-      <div>
-        <div className="max-w-6xl mx-auto flex items-center justify-between mb-6">
-          <button
-            onClick={leaveEditor}
-            className="text-indigo-600 font-bold hover:underline flex items-center gap-1"
-          >
-            ← Back to Syllabus List
-          </button>
-        </div>
-        <SyllabusEditor
-          syllabusId={editingSyllabus.id}
-          initial={{ ...initial, teacher_id: profile.id }}
-          isAiDraft={isAiDraft}
-          isNewDraft={!!draft}
-          autoCheck={!!draft}
-          isUploadedDraft={!!draft?.uploaded}
-          extraction={draft?.extraction ?? null}
-          validationScope={draft?.scope ?? {}}
-          classes={classes ?? []}
-          onSaved={() => {
-            setEditingSyllabus(null)
-            setDraft(null)
-            refetch()
-            queryClient.invalidateQueries({ queryKey: ['fs-classes'] })
-          }}
-          onCancel={leaveEditor}
-        />
-      </div>
+      <SyllabusEditor
+        key={editingSyllabus.id}
+        syllabusId={editingSyllabus.id}
+        initial={{ ...initial, status: editingSyllabus.status ?? null, teacher_id: profile.id }}
+        isAiDraft={isAiDraft}
+        isNewDraft={!!editingSyllabus.isNew}
+        autoCheck={!!draft}
+        isUploadedDraft={!!draft?.uploaded}
+        extraction={draft?.extraction ?? null}
+        validationScope={draft?.scope ?? {}}
+        classes={classes ?? []}
+        onSaved={afterSave}
+        onCancel={exitEditor}
+      />
+    )
+  }
+
+  if (viewing) {
+    return (
+      <SyllabusView
+        syllabus={viewing}
+        classes={classes ?? []}
+        deleting={deleting}
+        onBack={() => setViewing(null)}
+        onEdit={() => {
+          setEditingSyllabus(viewing)
+          setViewing(null)
+        }}
+        onDelete={async () => {
+          if (await runDelete(viewing.id)) setViewing(null)
+        }}
+      />
     )
   }
 
@@ -1710,7 +1690,7 @@ export default function SyllabusIndexPage() {
           <input
             ref={uploadInputRef}
             type="file"
-            accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             className="hidden"
             onChange={handleSyllabusUpload}
           />
@@ -1719,8 +1699,15 @@ export default function SyllabusIndexPage() {
             disabled={uploading}
             className="flex items-center gap-1.5 rounded-lg border border-sky-200 text-sky-700 bg-white px-4 py-2 text-sm font-medium hover:bg-sky-50 disabled:opacity-50"
           >
-            {uploading ? 'Reading file...' : 'Upload PDF/DOCX'}
+            {uploading ? 'Reading template...' : 'Upload Syllabus Template'}
           </button>
+          <a
+            href={syllabusTemplateUrl()}
+            download
+            className="flex items-center gap-1.5 rounded-lg border border-sky-200 text-sky-700 bg-white px-4 py-2 text-sm font-medium hover:bg-sky-50"
+          >
+            Download Template
+          </a>
           <button
             onClick={() => {
               setUploadError(null)
@@ -1732,6 +1719,7 @@ export default function SyllabusIndexPage() {
                 source: 'manual',
                 modules: [{ title: '', description: '', topics: [{ title: '', objectives: [] }] }],
                 class_ids: [],
+                isNew: true,
               })
               setDraft(null)
             }}
@@ -1754,26 +1742,62 @@ export default function SyllabusIndexPage() {
 
       {uploadError && (
         <p role="status" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-          {uploadError} You can still type a syllabus or upload a different file.
+          {uploadError} You can still type a syllabus, generate one, or upload a completed template.
         </p>
       )}
 
-      {sqliteSyllabiData.length === 0 ? (
+      <div role="tablist" aria-label="Syllabus lists" className="flex gap-1 border-b border-slate-200">
+        {[
+          { key: 'published', label: 'Syllabi', count: published.length },
+          { key: 'drafts', label: 'Drafts', count: drafts.length },
+        ].map((t) => {
+          const active = tab === t.key
+          return (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setTab(t.key)}
+              className={`-mb-px flex items-center gap-2 border-b-2 px-4 py-2 text-sm font-semibold transition ${active ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-500 hover:text-slate-700'}`}
+            >
+              {t.label}<span className={`rounded-full px-2 py-0.5 text-xs ${active ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-500'}`}>{t.count}</span>
+            </button>
+          )
+        })}
+      </div>
+
+      {shown.length === 0 ? (
         <div className="bg-white rounded-xl border border-slate-200 p-12 text-center">
-          <p className="text-slate-500">You haven't created any shared syllabi yet.</p>
-          <p className="text-xs text-slate-400 mt-1">Click one of the buttons above to build one.</p>
+          {tab === 'drafts' ? (
+            <>
+              <p className="text-slate-500">You have no drafts.</p>
+              <p className="text-xs text-slate-400 mt-1">Use Save as Draft in the editor to keep a syllabus you are not ready to apply to a class.</p>
+            </>
+          ) : (
+            <>
+              <p className="text-slate-500">You haven't created any shared syllabi yet.</p>
+              <p className="text-xs text-slate-400 mt-1">Click one of the buttons above to build one.</p>
+            </>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {sqliteSyllabiData.map((syllabus) => {
+          {shown.map((syllabus) => {
             const moduleCount = syllabus.modules?.length ?? 0
             const topicCount = (syllabus.modules ?? []).reduce((sum, m) => sum + (m.topics?.length ?? 0), 0)
             const assignedClasses = (classes ?? []).filter((c) => c.syllabus_id === syllabus.id)
+            const isDraft = isDraftSyllabus(syllabus)
 
             return (
               <div key={syllabus.id} className="bg-white rounded-xl border border-slate-200 p-5 flex flex-col justify-between hover:shadow-md transition">
                 <div>
-                  <h3 className="font-bold text-lg text-slate-800 leading-snug">{syllabus.title}</h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-bold text-lg text-slate-800 leading-snug">{syllabus.title}</h3>
+                    {isDraft && (
+                      <span className="text-xs font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">Draft</span>
+                    )}
+                  </div>
                   {syllabus.description && (
                     <p className="text-sm text-slate-500 mt-1 line-clamp-2">{syllabus.description}</p>
                   )}
@@ -1788,7 +1812,9 @@ export default function SyllabusIndexPage() {
                   </div>
 
                   <div className="mt-4 flex flex-wrap gap-1.5">
-                    {assignedClasses.length === 0 ? (
+                    {isDraft ? (
+                      <span className="text-xs text-slate-400 bg-slate-50 px-2 py-0.5 rounded border border-slate-100">Not shown to any class</span>
+                    ) : assignedClasses.length === 0 ? (
                       <span className="text-xs text-slate-400 bg-slate-50 px-2 py-0.5 rounded border border-slate-100">Not assigned</span>
                     ) : (
                       assignedClasses.map((c) => (
@@ -1809,6 +1835,12 @@ export default function SyllabusIndexPage() {
                     className="p-2 border border-red-200 text-red-600 rounded-lg hover:bg-red-50 disabled:opacity-40"
                   >
                     <Trash className="h-4 w-4" />
+                  </button>
+                  <button
+                    onClick={() => setViewing(syllabus)}
+                    className="flex items-center gap-1 px-4 py-2 border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 font-medium text-sm"
+                  >
+                    <Eye className="h-4 w-4" /> View
                   </button>
                   <button
                     onClick={() => setEditingSyllabus(syllabus)}
@@ -1837,6 +1869,7 @@ export default function SyllabusIndexPage() {
               source: 'ai_generated',
               modules: d.modules ?? [],
               class_ids: classIds,
+              isNew: true,
             })
             setDraft({ ai: true, tree: d, scope: normalizeScope(scope) })
           }}
