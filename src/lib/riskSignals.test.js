@@ -398,6 +398,25 @@ describe('workEvidence · missing, submitted, ungraded, excused, unknown, not du
     const ev = workEvidence([], [{ id: 'qa', status: 'closed' }], new Set(['qa']), 's1', NOW)
     expect(ev).toMatchObject({ attempted: 1, submitted: 0, missing: 0 })
   })
+
+  it('counts a quiz once: a class-record column copied from a listed quiz is not counted again', () => {
+    // 2026-12-08: three closed, taken quizzes whose scores were also posted to
+    // the class record read "0 of 6 due items" -- each quiz counted as a record
+    // column AND as a quiz. The quiz side is kept; the copy is skipped.
+    const qs = ['q1', 'q2', 'q3'].map((id) => ({ id, status: 'closed' }))
+    const copies = qs.map((q) => ({ source_quiz_id: q.id, scores: { s1: { status: 'graded', raw_score: 7 } } }))
+    const ev = workEvidence(copies, qs, new Set(['q1', 'q2', 'q3']), 's1', NOW)
+    expect(ev).toMatchObject({ attempted: 3, submitted: 0, missing: 0 })
+  })
+
+  it('still counts a copied column whose quiz is no longer in the list, and every ordinary column', () => {
+    const ev = workEvidence(
+      [{ source_quiz_id: 'deleted', scores: { s1: { status: 'graded', raw_score: 5 } } },
+        { scores: { s1: { status: 'graded', raw_score: 9 } } }],
+      [{ id: 'q1', status: 'closed' }], new Set(['q1']), 's1', NOW,
+    )
+    expect(ev).toMatchObject({ submitted: 2, attempted: 1 })
+  })
 })
 
 describe('A2 · a period grade needs valid graded work behind it', () => {
