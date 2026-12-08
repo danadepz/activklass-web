@@ -330,7 +330,7 @@ function AddStudentSeatsControl({ ownerId, currentSeats, paidThroughMs }) {
   const [value, setValue] = useState(String(floor))
   const [err, setErr] = useState('')
   const mut = useMutation({
-    mutationFn: ({ studentSeats, amount, pricingVersion }) => startSeatIncreaseCheckout(ownerId, { studentSeats, quoteTotalPhp: amount, pricingVersion }),
+    mutationFn: ({ studentSeats, amount, pricingVersion, termsVersion, termsAcceptanceId }) => startSeatIncreaseCheckout(ownerId, { studentSeats, quoteTotalPhp: amount, pricingVersion, termsVersion, termsAcceptanceId }),
     onSuccess: (res) => { window.location.href = res.checkout_url },
     onError: (e) => setErr(e.message),
   })

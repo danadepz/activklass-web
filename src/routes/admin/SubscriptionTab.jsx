@@ -349,8 +349,8 @@ function SeatIncreaseCard({ ownerId, sub }) {
   const [error, setError] = useState('')
 
   const mut = useMutation({
-    mutationFn: ({ teacherSeats: t, studentSeats: s, amount, pricingVersion }) => startSeatIncreaseCheckout(ownerId, {
-      teacherSeats: t, studentSeats: s, quoteTotalPhp: amount, pricingVersion,
+    mutationFn: ({ teacherSeats: t, studentSeats: s, amount, pricingVersion, termsVersion, termsAcceptanceId }) => startSeatIncreaseCheckout(ownerId, {
+      teacherSeats: t, studentSeats: s, quoteTotalPhp: amount, pricingVersion, termsVersion, termsAcceptanceId,
     }),
     onSuccess: (res) => { window.location.href = res.checkout_url },
     onError: (e) => setError(e.message),
