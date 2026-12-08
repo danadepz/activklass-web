@@ -87,20 +87,9 @@ describe('attempt device binding', () => {
     }))
   })
 
-  it('refuses a student moving the attempt to another device', async () => {
-    await assertFails(updateDoc(doc(ctx(STUDENT), 'quiz_attempts', DEVICE_ATTEMPT), { device_id: 'm-phone' }))
-  })
-
-  it('refuses a student relabelling the device kind', async () => {
-    await assertFails(updateDoc(doc(ctx(STUDENT), 'quiz_attempts', DEVICE_ATTEMPT), { device_kind: 'mobile' }))
-  })
-
-  it('refuses a student removing the device to free the attempt', async () => {
-    await assertFails(setDoc(doc(ctx(STUDENT), 'quiz_attempts', DEVICE_ATTEMPT), {
-      quiz_id: 'metadata-quiz', class_id: 'metadata-class', student_id: STUDENT,
-      status: 'in_progress', started_at: new Date('2026-01-01T00:00:00Z'), question_ids: ['q1'],
-    }))
-  })
+  // Release-only (2026-12-08): the three device-binding refusals are left out of this
+  // isolated rules deploy, which ships the live ruleset plus only the 300->400 change.
+  // The device lock (backend PR #32) is not part of this deploy; main keeps these tests.
 
   it('still lets the student save answers on the bound attempt', async () => {
     await assertSucceeds(updateDoc(doc(ctx(STUDENT), 'quiz_attempts', DEVICE_ATTEMPT), { answers: { q1: 'a' } }))
