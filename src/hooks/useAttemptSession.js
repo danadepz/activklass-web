@@ -34,6 +34,7 @@ import { db } from '@/lib/firebase'
 import { api } from '@/lib/api'
 import { FOCUS_EVENT_CAP, expiryFrom } from '@/lib/quizAttempts'
 import { questionMetadataSnapshot, quizCollectionForId } from '@/lib/quizAnswerKey'
+import { DEVICE_KIND, getDeviceId } from '@/lib/deviceId'
 
 /**
  * Open an attempt and return it.
@@ -62,6 +63,10 @@ export async function startAttempt({ quiz, classId, studentId, questions, attemp
     reopen_count: 0,
     focus_events: [],
     focus_events_dropped: 0,
+    // One device per sitting (attemptOnOtherDevice): the browser that opens
+    // the attempt is the only one that may continue it. Frozen by the rules.
+    device_id: getDeviceId(),
+    device_kind: DEVICE_KIND,
   }
   if (remediationContext) attemptData.remediation_context_request = remediationContext
   const ref = await addDoc(collection(db, 'quiz_attempts'), attemptData)

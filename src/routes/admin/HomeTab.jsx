@@ -83,7 +83,11 @@ export default function HomeTab() {
       <div style={{ display: 'grid', gap: 22, gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 480px), 1fr))' }}>
         <LoginPrefixCard settings={settings} pending={schoolPending} error={schoolError}
                          onRetry={refetchSchool} onSaved={refreshSchool} />
+        {/* The academic calendar the school registered with decides which term
+            dates the card asks for; it is on the school document AuthContext
+            already loaded, not in the settings endpoint's reply. */}
         <TermDatesCard settings={settings} pending={schoolPending} error={schoolError}
+                       calendar={school?.academic_calendar}
                        onRetry={refetchSchool} onSaved={refreshSchool} />
       </div>
 

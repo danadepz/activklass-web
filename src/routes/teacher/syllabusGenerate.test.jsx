@@ -20,6 +20,8 @@
  * is exported for exactly this reason -- it opens on a click, which a static
  * render cannot do, so the page cannot be rendered into it.
  */
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -69,7 +71,7 @@ describe('Generate Syllabus with AI — the guide a first-time teacher opens on 
     const steps = [...g.matchAll(/<li>([\s\S]*?)<\/li>/g)].map((m) => m[1].replace(/\s+/g, ' ').trim())
     expect(steps).toHaveLength(4)
     expect(steps[0]).toMatch(/^Pick your class first/)
-    expect(steps[0]).toContain('fills the code, name, level and curriculum')
+    expect(steps[0]).toContain('fills the code, name and level')
     // Since 2026-09-13 the pick also rides into the editor's Apply to Classes.
     expect(steps[0]).toContain('opens already applied to it')
     expect(steps[1]).toMatch(/^Check the curriculum/)
@@ -89,12 +91,12 @@ describe('Generate Syllabus with AI — the guide a first-time teacher opens on 
     expect(guide(open())).toMatch(/one topic per week over that many weeks/)
   })
 
-  it('hints under Grade / Year Level that it decides the curriculum and the fields shown', () => {
+  it('hints under Grade / Year Level that it chooses level fields, not a framework', () => {
     const html = open()
     const at = html.indexOf('Grade / Year Level')
     expect(at).toBeGreaterThan(-1)
     const after = html.slice(at)
-    const hint = after.indexOf('Decides the suggested curriculum and which fields show below.')
+    const hint = after.indexOf('Decides which level fields show below. It does not select a framework.')
     expect(hint).toBeGreaterThan(-1)
     // The hint belongs to that field, not to the next one down.
     expect(hint).toBeLessThan(after.indexOf('Curriculum</label>'))
@@ -109,6 +111,29 @@ describe('Generate Syllabus with AI — the guide a first-time teacher opens on 
 
   it('names no vendor or model anywhere in the dialog', () => {
     expect(open()).not.toMatch(/gemini|llama|openai|anthropic|claude|firebase/i)
+  })
+
+  it('offers no-official-standard, custom framework, and optional universal context', () => {
+    const html = open()
+    expect(html).toContain('No official standard')
+    expect(html).toContain('Other / institution-specific framework')
+    expect(html).toContain('Additional context (optional)')
+    expect(html).toContain('Course Code')
+    expect(html).toContain('Education Level')
+    expect(html).toContain('Training Level')
+    expect(html).toContain('Qualification Level')
+    expect(html).toContain('Institution ID')
+    expect(html).toContain('Country')
+    expect(html).toContain('Jurisdiction')
+    expect(html).not.toContain('Choose which curriculum to align to')
+  })
+
+  it('does not auto-select a framework from a grade, code, or class', () => {
+    const source = readFileSync(fileURLToPath(new URL('./syllabus.jsx', import.meta.url)), 'utf8')
+    expect(source).not.toContain('suggestCurriculum')
+    expect(source).toContain('setCurriculum(\'\')')
+    expect(source).toContain('It does not select a framework.')
+    expect(source).not.toContain('Choose which curriculum to align to')
   })
 })
 

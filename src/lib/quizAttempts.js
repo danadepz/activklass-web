@@ -67,6 +67,24 @@ export function openAttempt(attempts = []) {
 }
 
 /**
+ * One device per sitting (tester report: a quiz finished on the web still
+ * offered "Resume" on the phone). An attempt records the device that opened it
+ * (`device_id`, `device_kind`, written at Start and frozen by firestore.rules);
+ * any other device is turned away until it is submitted or a teacher discards
+ * it. Returns that other device's kind ('web' | 'mobile' | 'device'), or null
+ * when this device may continue. An attempt opened before this existed carries
+ * no device and stays open anywhere.
+ *
+ * Ported to activklass-mobile/src/lib/quizAttempts.ts; portParity.test.js
+ * holds the two to the same answers.
+ */
+export function attemptOnOtherDevice(attempt, deviceId) {
+  if (!attempt || attempt.status !== IN_PROGRESS) return null
+  if (!attempt.device_id || !deviceId || attempt.device_id === deviceId) return null
+  return attempt.device_kind === 'web' || attempt.device_kind === 'mobile' ? attempt.device_kind : 'device'
+}
+
+/**
  * How many attempts this student may take.
  *
  * `extra_attempts` is the per-student grant a teacher makes when someone's

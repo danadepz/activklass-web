@@ -17,8 +17,8 @@ vi.mock('firebase/firestore', () => ({
 vi.mock('./firebase', () => ({ db: {}, storage: null }))
 const uploadAttachment = vi.fn(async (path) => `https://firebasestorage.googleapis.com/v0/b/x/o/${encodeURIComponent(path)}`)
 vi.mock('./attachments', () => ({ uploadAttachment: (...a) => uploadAttachment(...a) }))
-const notifyStudents = vi.fn(async () => {})
-vi.mock('./notifications', () => ({ notifyStudents: (...a) => notifyStudents(...a) }))
+const notifyTaskPublished = vi.fn(async () => {})
+vi.mock('./classNotifications', () => ({ notifyTaskPublished: (...a) => notifyTaskPublished(...a) }))
 const syncEntries = vi.fn(async () => {})
 vi.mock('./gradebook', () => ({ syncEntries: (...a) => syncEntries(...a) }))
 
@@ -26,7 +26,7 @@ const { createTask, updateTask, publishTask, deleteTask, uploadTaskFile, newTask
 
 beforeEach(() => {
   writes.set = []; writes.update = []; writes.del = []; fail.update = false
-  notifyStudents.mockClear(); uploadAttachment.mockClear(); syncEntries.mockClear()
+  notifyTaskPublished.mockClear(); uploadAttachment.mockClear(); syncEntries.mockClear()
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
@@ -65,20 +65,16 @@ describe('updateTask / deleteTask', () => {
 describe('publishTask', () => {
   const task = { class_id: 'c1', kind: 'assignment', title: 'Assignment 1', topic_id: 't3' }
 
-  it('saves status published, then notifies the roster with the kind, the title and the sub-module deep link', async () => {
+  // The notice's wording and deep link are now built by the server from the
+  // published task (backend tests/test_class_notifications.py pins them); the
+  // client's job is to save first, then ask for the notice by task id.
+  it('saves status published, then asks the server to notify the roster', async () => {
     await publishTask({ taskId: 'k1', task, teacherId: 't1', studentIds: ['s1', 's2'], changes: { due_at: '2026-09-20T23:59' } })
     expect(writes.update[0]).toEqual(['class_tasks/k1', { due_at: '2026-09-20T23:59', status: 'published', updated_at: 'TS' }])
-    expect(notifyStudents).toHaveBeenCalledWith({
-      studentIds: ['s1', 's2'], classId: 'c1', createdBy: 't1', type: 'task_published',
-      message: 'New assignment: Assignment 1', link: '/student/classes/c1?tab=topics&topic=t3',
-    })
-  })
-  it('a task without a sub-module links to the Modules tab itself', async () => {
-    await publishTask({ taskId: 'k1', task: { ...task, topic_id: null, kind: 'exam' }, teacherId: 't1', studentIds: ['s1'] })
-    expect(notifyStudents.mock.calls[0][0]).toMatchObject({ message: 'New exam: Assignment 1', link: '/student/classes/c1?tab=topics' })
+    expect(notifyTaskPublished).toHaveBeenCalledWith('k1')
   })
   it('a failed notification never fails the publish', async () => {
-    notifyStudents.mockRejectedValueOnce(new Error('Missing or insufficient permissions.'))
+    notifyTaskPublished.mockImplementationOnce(async () => { throw new Error('offline') })
     await expect(publishTask({ taskId: 'k1', task, teacherId: 't1', studentIds: ['s1'] })).resolves.toBeUndefined()
     expect(writes.update).toHaveLength(1)
     expect(console.error).toHaveBeenCalled()
@@ -86,7 +82,7 @@ describe('publishTask', () => {
   it('a failed save is the caller’s error and nobody is notified', async () => {
     fail.update = true
     await expect(publishTask({ taskId: 'k1', task, teacherId: 't1', studentIds: ['s1'] })).rejects.toThrow('refused')
-    expect(notifyStudents).not.toHaveBeenCalled()
+    expect(notifyTaskPublished).not.toHaveBeenCalled()
   })
 })
 

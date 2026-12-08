@@ -295,7 +295,7 @@ export function previewWarnings(sim, { labOn = false } = {}) {
   if (sim.gradedPeriods > 0 && sim.gradedPeriods < sim.periods.length) {
     out.push({
       level: 'warn',
-      text: `Overall grade is provisional — ${sim.gradedPeriods} of ${sim.periods.length} periods have scores.`,
+      text: `Overall grade is not final — ${sim.gradedPeriods} of ${sim.periods.length} periods have scores.`,
     })
   }
   return out
