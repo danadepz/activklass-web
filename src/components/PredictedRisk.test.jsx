@@ -145,14 +145,11 @@ describe('At-Risk Students section (layout guide, 2026-12-08)', () => {
     expect(html).toContain('Forecast from attendance, quizzes, and missing work')
   })
 
-  it('reports the measured accuracy for the measured model, and none for any other', () => {
-    riskState.data = mixed()
-    expect(render(<PredictedRisk classId="c1" rows={people} />)).toContain('Model accuracy: 87.25%')
-    for (const t of [{ ...training, model_version: 'risk-rf-v2' }, { ...training, source: 'authorized_real' }, null]) {
+  it('shows no model accuracy figure (owner, 2026-12-08: it was measured on test data)', () => {
+    for (const t of [training, { ...training, model_version: 'risk-rf-v2' }, null]) {
       riskState.data = { s1: result(0.9, { training: t }) }
       const html = render(<PredictedRisk classId="c1" rows={[row]} />)
-      expect(html).toContain('Model accuracy: not measured')
-      expect(html).not.toContain('87.25%')
+      expect(html).not.toMatch(/accuracy|87\.25/i)
     }
   })
 
