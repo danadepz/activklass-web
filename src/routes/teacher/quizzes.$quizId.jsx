@@ -1552,6 +1552,9 @@ function PublishModal({ isOpen, onClose, assignedClasses, gradebooksMap, existin
   const { overlayProps, panelProps } = useDialogBehavior(onClose, { open: isOpen, label: 'Publish quiz', closeOnBackdrop: false })
   const [mappings, setMappings] = useState({})
   const [error, setError] = useState(null)
+  // A missing pick is fixed on this same screen, so it shows above the dropdowns
+  // and leaves them in place. `error` is for what blocks the dialog outright.
+  const [pickError, setPickError] = useState(null)
   /* The class whose Grade Config is missing, not just its name in a sentence.
      "Please go to Grade Config" was the whole instruction, and the teacher had
      to find the page, then find this class inside it, then come back -- which
@@ -1589,6 +1592,7 @@ function PublishModal({ isOpen, onClose, assignedClasses, gradebooksMap, existin
     }
     setMappings(initial)
     setError(err)
+    setPickError(null)
     setUnconfigured(blocked)
   }, [isOpen, assignedClasses, gradebooksMap, existingMappings])
 
@@ -1599,7 +1603,7 @@ function PublishModal({ isOpen, onClose, assignedClasses, gradebooksMap, existin
     for (const c of assignedClasses) {
       const m = mappings[c.id] ?? {}
       if (!m.component_id || !m.grading_period_id) {
-        setError(`Choose the grading component and period for "${c.section}" — nothing is preselected.`)
+        setPickError(`Choose the grading component and period for "${c.section}" — nothing is preselected.`)
         return
       }
       /* Each class is validated against its OWN gradebook. Classes are mapped
@@ -1609,7 +1613,7 @@ function PublishModal({ isOpen, onClose, assignedClasses, gradebooksMap, existin
       const gb = gradebooksMap?.[c.id]
       if (!gb?.components?.some((comp) => comp.id === m.component_id)
         || !gb?.periods?.some((per) => per.id === m.grading_period_id)) {
-        setError(
+        setPickError(
           `The grading component or period chosen for "${c.section}" is no longer part of that `
           + "class's grading setup. Reopen this dialog and choose again.",
         )
@@ -1629,8 +1633,9 @@ function PublishModal({ isOpen, onClose, assignedClasses, gradebooksMap, existin
         </div>
         <div style={{ padding: '24px 28px', overflowY: 'auto' }} className="flex flex-col gap-4">
           <p style={{ fontSize: 13.5, color: muted, lineHeight: 1.55, margin: 0 }}>
-            Map this quiz to a grading component and grading period for each assigned class to create score records in their gradebooks. Nothing is chosen for you — the mapping decides which component the scores count toward.
+            Map this quiz to a grading component and grading period for each assigned class to create score records in their gradebooks.
           </p>
+          {pickError && !error && <AlertBox>{pickError}</AlertBox>}
           {error && (
             <AlertBox>
               {error}
@@ -1673,7 +1678,7 @@ function PublishModal({ isOpen, onClose, assignedClasses, gradebooksMap, existin
                       className="ak-input w-full"
                       aria-label={`Grading component for ${c.section}`}
                       value={current.component_id || ''}
-                      onChange={(e) => setMappings({ ...mappings, [c.id]: { ...current, component_id: e.target.value, inherited: false } })}
+                      onChange={(e) => { setPickError(null); setMappings({ ...mappings, [c.id]: { ...current, component_id: e.target.value, inherited: false } }) }}
                       style={{ ...fieldStyle, fontSize: 13, padding: '8px 10px' }}
                     >
                       <option value="">Choose a Component…</option>
@@ -1686,7 +1691,7 @@ function PublishModal({ isOpen, onClose, assignedClasses, gradebooksMap, existin
                       className="ak-input w-full"
                       aria-label={`Grading period for ${c.section}`}
                       value={current.grading_period_id || ''}
-                      onChange={(e) => setMappings({ ...mappings, [c.id]: { ...current, grading_period_id: e.target.value, inherited: false } })}
+                      onChange={(e) => { setPickError(null); setMappings({ ...mappings, [c.id]: { ...current, grading_period_id: e.target.value, inherited: false } }) }}
                       style={{ ...fieldStyle, fontSize: 13, padding: '8px 10px' }}
                     >
                       <option value="">Choose a Period…</option>
