@@ -55,7 +55,7 @@ function Badge({ tier }) {
 }
 
 const sectionHead = { fontSize: 12, fontWeight: 700, color: muted, textTransform: 'uppercase', letterSpacing: '0.04em', margin: '16px 0 6px' }
-const bulletList = { margin: 0, paddingLeft: 20, fontSize: 13.5, color: ink, lineHeight: 1.6 }
+const bulletList = { margin: 0, paddingLeft: 20, listStyle: 'disc', fontSize: 13.5, color: ink, lineHeight: 1.6 }
 
 /**
  * At-risk students -- the model's forecast for one class, kept apart from the
@@ -143,6 +143,7 @@ export default function PredictedRisk({ classId, periodId, rows }) {
           }}>
             {accuracyText(training)}
           </span>
+          <p style={{ fontSize: 11.5, color: faint, margin: '6px 0 0', lineHeight: 1.45, maxWidth: '70ch' }}>{RISK_CAVEAT}</p>
         </div>
         <div role="group" aria-label="Show students by risk level" className="flex flex-wrap gap-1.5">
           {FILTERS.map(([key, label]) => {
@@ -190,8 +191,10 @@ export default function PredictedRisk({ classId, periodId, rows }) {
             const reasons = shortReasons(risk.signals, risk.evidence)
             const name = `${row.first_name} ${row.last_name}`
             return (
-              <li key={row.student_id} className="flex items-center gap-3" style={{ padding: '12px 2px', borderBottom: `1px solid ${line}` }}>
-                <div style={{ flex: 1, minWidth: 0 }}>
+              <li key={row.student_id} className="flex flex-wrap items-center gap-x-3 gap-y-2" style={{ padding: '12px 2px', borderBottom: `1px solid ${line}` }}>
+                {/* Wraps below the name on a phone instead of squeezing it: a
+                    long ID number cannot break, so it ran under the score. */}
+                <div style={{ flex: '1 1 220px', minWidth: 0 }}>
                   <div style={{ fontSize: 14, fontWeight: 700, color: ink }}>
                     {row.last_name}, {row.first_name}
                     {row.lrn && <span style={{ ...mono, fontSize: 11.5, fontWeight: 400, color: faint, marginLeft: 8 }}>{row.lrn}</span>}
@@ -200,19 +203,21 @@ export default function PredictedRisk({ classId, periodId, rows }) {
                     <div style={{ fontSize: 12.5, color: muted, marginTop: 3 }}>{reasons.join(' · ')}</div>
                   )}
                 </div>
-                <span style={{
-                  fontSize: 14, fontWeight: 700, color: TIERS[tier].color, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap',
-                }}>{formatRiskScore(risk.score) ?? '—'}</span>
-                <Badge tier={tier} />
-                <button
-                  type="button"
-                  onClick={() => setSelected(row.student_id)}
-                  aria-label={`View details for ${name}`}
-                  style={{
-                    padding: '5px 14px', fontSize: 12.5, fontWeight: 700, color: navy, background: '#FFFFFF',
-                    border: '1px solid rgba(14,42,92,0.18)', borderRadius: 8, cursor: 'pointer',
-                  }}
-                >View</button>
+                <div className="flex items-center gap-3" style={{ marginLeft: 'auto' }}>
+                  <span style={{
+                    fontSize: 14, fontWeight: 700, color: TIERS[tier].color, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap',
+                  }}>{formatRiskScore(risk.score) ?? '—'}</span>
+                  <Badge tier={tier} />
+                  <button
+                    type="button"
+                    onClick={() => setSelected(row.student_id)}
+                    aria-label={`View details for ${name}`}
+                    style={{
+                      padding: '5px 14px', fontSize: 12.5, fontWeight: 700, color: navy, background: '#FFFFFF',
+                      border: '1px solid rgba(14,42,92,0.18)', borderRadius: 8, cursor: 'pointer',
+                    }}
+                  >View</button>
+                </div>
               </li>
             )
           })}

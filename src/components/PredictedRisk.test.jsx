@@ -132,6 +132,13 @@ describe('teacher predicted-risk clarity', () => {
     expect(html).not.toContain('Predicted at risk')
   })
 
+  it('says on the panel itself, not only in the popup, that the model is an early guide on sample data', () => {
+    riskState.data = scored()
+    const html = render(<PredictedRisk classId="c1" rows={[row]} />)
+    expect(html).not.toContain('role="dialog"')
+    expect(html).toContain('Risk is an early guide only. It uses sample data')
+  })
+
   it('reports the measured accuracy for the measured model', () => {
     riskState.data = scored()
     const html = render(<PredictedRisk classId="c1" rows={[row]} />)
