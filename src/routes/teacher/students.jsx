@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react'
 import { formatRiskScore } from '@/lib/riskScoreDisplay'
+import { riskTier } from '@/lib/riskPanel'
 import { Link } from 'react-router-dom'
 import { useTeacherClasses } from '@/hooks/useTeacherClasses'
 import { useTeacherStudents } from '@/hooks/useTeacherStudents'
 import { RISK_CAVEAT } from '@/hooks/useClassRisk'
 import { isPassingGrade } from '@/lib/grading'
-import { navy, navyDeep, ink, goldDeep, muted, faint, green, greenDeep, blueText, red, line, serif, mono, sansFamily as sans } from '@/theme'
+import { navy, navyDeep, ink, goldDeep, orangeDeep, muted, faint, green, greenDeep, blueText, red, line, serif, mono, sansFamily as sans } from '@/theme'
 import { SkeletonStats, SkeletonTable } from '@/components/ui/Skeleton'
 import ActivityTimestamp, { toMillis } from '@/components/ActivityTimestamp'
 import { useMySubscription } from '@/hooks/useMySubscription'
@@ -60,30 +61,26 @@ const FIRST_DIR = { name: 'asc', class: 'asc', grade: 'asc', risk: 'desc', activ
 const th = { padding: '11px 16px', fontSize: 11, fontWeight: 700, color: muted, letterSpacing: '0.05em', textTransform: 'uppercase', whiteSpace: 'nowrap' }
 const td = { padding: '14px 16px', fontSize: 14, color: ink, verticalAlign: 'middle' }
 
-/* The backend's own model only outputs two states -- high_risk at
-   probability >= 0.5, else on_track (activklass-backend risk_model.py). There
-   is no medium tier server-side. This buckets the same continuous
-   probability into three bands for readability, anchored on that 0.5 line so
-   "High" here always agrees with the backend's own flag; "Medium" is our own
-   early-warning band for a student climbing toward it but not there yet. */
+/* The same levels as the Performance tab (riskTier, lib/riskPanel.js; owner
+   decision 2026-12-08, so the two pages never disagree): flagged at the
+   backend's 50% line, then Low 50-64%, Moderate 65-79%, High 80% and up.
+   A scored student under 50% is 'clear' -- not flagged, no level. */
 function riskLevel(score, status = 'scored') {
   if (score == null || status !== 'scored') return null
-  if (score >= 0.5) return 'high'
-  if (score >= 0.35) return 'medium'
-  return 'low'
+  return riskTier({ status, score }) ?? 'clear'
 }
 
-/* The 0.35 / 0.50 cut points are unchanged. What changed is the claim: these
-   are display bands of an uncalibrated score from a model fitted on synthetic
-   data, not validated probabilities of failing, so the label says so. */
+/* These are display bands of the forecast score, not validated probabilities
+   of failing, so the label says so. */
 export const BAND_NOTE =
-  'Score band from an uncalibrated model trained on sample data. ' +
+  'Score band from the risk forecast. ' +
   'It is not a validated chance of failing; review the student’s record.'
 
 const RISK_LEVEL_STYLE = {
   high: { label: 'High risk', color: red, bg: 'rgba(192,57,43,0.1)', border: 'rgba(192,57,43,0.28)' },
-  medium: { label: 'Moderate risk', color: goldDeep, bg: 'rgba(245,197,24,0.12)', border: 'rgba(245,197,24,0.35)' },
-  low: { label: 'Low risk', color: greenDeep, bg: 'rgba(31,138,91,0.08)', border: 'rgba(31,138,91,0.25)' },
+  medium: { label: 'Moderate risk', color: orangeDeep, bg: 'rgba(230,126,34,0.12)', border: 'rgba(230,126,34,0.35)' },
+  low: { label: 'Low risk', color: blueText, bg: 'rgba(63,169,245,0.12)', border: 'rgba(63,169,245,0.35)' },
+  clear: { label: 'Not flagged', color: greenDeep, bg: 'rgba(31,138,91,0.08)', border: 'rgba(31,138,91,0.25)' },
 }
 
 export function RiskBadge({ score, status }) {
@@ -138,7 +135,7 @@ export default function StudentsPage() {
   }, [list, search, classFilter])
 
   const riskCounts = useMemo(() => {
-    const n = { all: scoped.length, high: 0, medium: 0, low: 0, none: 0 }
+    const n = { all: scoped.length, high: 0, medium: 0, low: 0, clear: 0, none: 0 }
     for (const r of scoped) n[riskLevel(r.riskScore, r.riskStatus) ?? 'none'] += 1
     return n
   }, [scoped])

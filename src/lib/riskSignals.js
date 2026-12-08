@@ -332,7 +332,13 @@ export function missedQuizCountsIfKnown(quizzes, attemptedQuizIds, studentId, ex
  */
 export function workEvidence(assessments, quizzes, attemptedQuizIds, studentId, now = Date.now(), excusedQuizIds = null) {
   const out = { missing: 0, submitted: 0, attempted: 0, ungraded: 0, excused: 0, unknown: 0, notDue: 0 }
+  // A quiz's scores are also posted to the class record as a column carrying
+  // `source_quiz_id`. The quiz loop below already counts that quiz, so its copy
+  // is skipped here -- otherwise 3 quizzes read as 6 due items (2026-12-08).
+  // A copy whose quiz is no longer in the list still counts as an ordinary column.
+  const listedQuizIds = new Set((quizzes ?? []).map((q) => q?.id).filter(Boolean))
   for (const a of assessments ?? []) {
+    if (a?.source_quiz_id && listedQuizIds.has(a.source_quiz_id)) continue
     const score = a?.scores?.[studentId]
     if (!score) {
       const given = a?.date_given ? new Date(`${a.date_given}T00:00:00`).getTime() : NaN

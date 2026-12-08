@@ -7,6 +7,8 @@ import UsersTab from './UsersTab'
 import ClassesTab from './ClassesTab'
 import SubscriptionTab from './SubscriptionTab'
 import HomeTab from './HomeTab'
+import PendingAdminPreview from './PendingAdminPreview'
+import { pendingSchoolAdmin } from '@/lib/schoolStatus'
 
 /**
  * Admin console.
@@ -27,6 +29,7 @@ const TABS = [
 
 export default function AdminPage() {
   const { profile } = useAuth()
+  const preview = pendingSchoolAdmin(profile)
   // A PayMongo seat-increase checkout returns to /admin?tab=subscription --
   // read once on mount so that lands on the Subscription tab instead of the
   // Users default, which would never mount SubscriptionTab to poll the
@@ -124,10 +127,14 @@ export default function AdminPage() {
             aria-labelledby={tabId(t.key)}
             hidden={tab !== t.key}
           >
-            {tab === 'home' && t.key === 'home' && <HomeTab />}
-            {tab === 'users' && t.key === 'users' && <UsersTab />}
-            {tab === 'classes' && t.key === 'classes' && <ClassesTab />}
-            {tab === 'subscription' && t.key === 'subscription' && <SubscriptionTab />}
+            {/* A representative whose school is not approved yet gets the
+                same sections, view only: the real tabs read a school that
+                does not exist until the approval. */}
+            {preview && tab === t.key && <PendingAdminPreview tab={t.key} profile={profile} />}
+            {!preview && tab === 'home' && t.key === 'home' && <HomeTab />}
+            {!preview && tab === 'users' && t.key === 'users' && <UsersTab />}
+            {!preview && tab === 'classes' && t.key === 'classes' && <ClassesTab />}
+            {!preview && tab === 'subscription' && t.key === 'subscription' && <SubscriptionTab />}
           </div>
         ))}
       </main>

@@ -39,3 +39,13 @@ export function notifyTaskPublished(taskId) {
 export function notifyAnnouncement(announcementId) {
   return post(`/api/notify/announcement/${seg(announcementId)}`)
 }
+
+/**
+ * After a quiz is published: the students it is assigned to, in each of the
+ * teacher's classes it is published to, once per quiz. Nothing announced a
+ * published quiz before (tester report: "I posted a quiz but the student
+ * didn't get it").
+ */
+export function notifyQuizPublished(quizId) {
+  return post(`/api/notify/quiz/${seg(quizId)}`)
+}
