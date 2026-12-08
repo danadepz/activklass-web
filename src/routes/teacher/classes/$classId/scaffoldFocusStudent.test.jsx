@@ -305,10 +305,11 @@ describe('Scaffold Topics — Student Focus Hand-off from Performance', () => {
     const editor = renderEditorDirect(editorElement)
     const html = renderToStaticMarkup(editor)
     expect(html).toContain('targeted-remediation-evidence')
-    expect(html).toContain('Quiz: Place value check')
-    expect(html).toContain('Topic: Cell Structure')
-    expect(html).toContain('Learning objective: Read hundreds')
-    expect(html).toContain('Question 1: Incorrect')
+    // Grouped by a quiz-and-topic heading row, then one row per question.
+    const rows = [...html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)].map((row) =>
+      [...row[1].matchAll(/<t[hd][^>]*>([\s\S]*?)<\/t[hd]>/g)].map((cell) => cell[1].replace(/<[^>]+>/g, '').trim()))
+    expect(rows).toContainEqual(['Quiz: Place value check · Topic: Cell Structure'])
+    expect(rows).toContainEqual(['Question 1', 'Incorrect', '0/4', 'apply', 'Read hundreds'])
   })
 
   it('does NOT render an empty tab when rows is empty but syllabus topics exist', () => {

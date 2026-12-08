@@ -317,7 +317,7 @@ describe('Students page', () => {
       configured: false, riskTraining: { real_data: false },
     }]
     const html = render(<StudentsPage />)
-    expect(html).toContain('Risk is an early guide only. It uses sample data, not real ActivKlass results yet.')
+    expect(html).toContain('Risk is an early guide only. Use it as a reminder')
     expect(html).toContain('Use it as a reminder to check on the student, not as a final result.')
     expect(html).not.toContain('trajectories')
     expect(html).not.toContain('ActivKlass history')

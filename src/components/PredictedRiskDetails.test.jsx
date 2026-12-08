@@ -39,9 +39,9 @@ import PredictedRisk from './PredictedRisk.jsx'
 
 const training = { real_data: false, source: 'synthetic', model_version: 'risk-rf-v1' }
 const evidence = {
-  attendance: { marks: 8, held_sessions: 8 },
+  attendance: { marks: 8, held_sessions: 8, present: 3, late: 1, absent: 4 },
   quizzes: { gradedQuizzes: 3 },
-  work: { missing: 0, attempted: 3, submitted: 3 },
+  work: { missing: 0, attempted: 3 },
 }
 const student = (id, first, score, extra = {}) => ({
   row: { student_id: id, first_name: first, last_name: 'Silang', grade: 65, lrn: `12041226000${id.slice(1)}` },
@@ -56,7 +56,8 @@ const student = (id, first, score, extra = {}) => ({
     ...extra,
   },
 })
-const people = [student('s1', 'Alab', 0.7578), student('s2', 'Bayani', 0.42), student('s3', 'Dalisay', 0.2)]
+// Guide bands: High 80%+, Moderate 65-79%, Low 50-64%.
+const people = [student('s1', 'Alab', 0.86), student('s2', 'Bayani', 0.7), student('s3', 'Dalisay', 0.55)]
 const rows = people.map((p) => p.row)
 
 /* Walk the element tree, rendering function components on the way, and
@@ -82,7 +83,7 @@ beforeEach(() => {
 describe('filter buttons', () => {
   it('pressing a level asks for that filter', () => {
     const buttons = collect(PredictedRisk({ classId: 'c1', rows }), (n) => n.type === 'button' && n.props['aria-pressed'] != null)
-    expect(buttons.map((b) => textOf(b))).toEqual(['All2', 'High1', 'Moderate1', 'Low1'])
+    expect(buttons.map((b) => textOf(b))).toEqual(['All3', 'High1', 'Moderate1', 'Low1'])
     buttons[3].props.onClick()
     expect(state.setFilter).toHaveBeenCalledWith('low')
   })
@@ -111,7 +112,7 @@ describe('filter buttons', () => {
 describe('View popup', () => {
   it('View opens the popup for that student', () => {
     const views = collect(PredictedRisk({ classId: 'c1', rows }), (n) => n.type === 'button' && /^View details for/.test(n.props['aria-label'] ?? ''))
-    expect(views).toHaveLength(2)
+    expect(views).toHaveLength(3)
     views[1].props.onClick()
     expect(state.setSelected).toHaveBeenCalledWith('s2')
   })
@@ -126,11 +127,14 @@ describe('View popup', () => {
     const dialog = html.slice(html.indexOf('role="dialog"'))
     expect(dialog).toContain('<h3>Silang, Alab</h3>')
     expect(dialog).toContain('120412260001')
-    const order = ['High risk', '75.78%', 'Current grade', '65', 'Why', 'Records'].map((t) => dialog.indexOf(t))
+    const order = ['High risk', '86.00%', 'Current grade', '65', 'Why', 'Records'].map((t) => dialog.indexOf(t))
     expect(order.every((i) => i >= 0)).toBe(true)
     expect([...order].sort((a, b) => a - b)).toEqual(order)
-    for (const item of ['Grade 65', 'Quiz average 18%', 'Attendance down ~25 pts', 'Attendance 44%',
-      '8 attendance marks of 8 held sessions', '3 graded quizzes', '0 of 6 due items missing (3 quizzes attempted; may be ungraded)']) {
+    // Plain sentences and plain record lines (layout guide: no raw record
+    // lines, no model terms) -- and the 3 quizzes are counted once, not twice.
+    for (const item of ['Low current grade (65)', 'Quiz average is 18%', 'Attendance has dropped about 25 points recently',
+      'Attendance is 44% (absent 4 of 8 sessions)', '8 sessions held: 3 present, 1 late, 4 absent', '3 quizzes graded',
+      '0 of 3 due items missing']) {
       expect(dialog).toMatch(new RegExp(`<li[^>]*>${item.replace(/[()]/g, '\\$&')}</li>`))
     }
   })

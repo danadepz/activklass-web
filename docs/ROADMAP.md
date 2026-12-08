@@ -871,6 +871,30 @@ Still open at this altitude:
   emulators (demo project, fictional class passing at 60): risk card collapsed/expanded,
   Scaffold Topics bands and student lists, focus banner, two student accounts' topic bands.
 
+- [x] **Class Overview's attendance change history is a table** — 2026-12-04, branch
+  `feat/attendance-history-table`, web only (admin lane). It was one monospace sentence per
+  change: two unlabelled dates in two formats, every student of a whole-class recording
+  inline, the reason and the teacher tacked on the end. Now one row per change, newest
+  first, with Class Day / Changed On / Action / Students / Reason / By columns; students who
+  got the same change are grouped ("10 students: Not marked → Absent", names under it);
+  moves say where ("to 11-30-2026", "for 11-25-2026"); both dates read MM-DD-YYYY. Filters
+  for class day, action and student (offering only values in this history; a student filter
+  also narrows each row to that student), ten rows a page with Previous / Next. Colour, at
+  the owner's request and with meaning only: a navy header row; each mark as a pill in the
+  colours the teacher's register and the student's class page already give it (held to the
+  student page by a test); Recorded / Corrected / session events as navy / violet / slate
+  tags, kept off the four mark colours; faint alternate-row tint; a filter in use outlined in
+  navy. The events,
+  the rules and the teacher's per-day history (`teacher/classes/$classId/attendance.jsx`,
+  Class setup lane) are unchanged. *Verified:* `routes/admin/attendanceHistory.test.js`
+  (19: grouping, labels, dates, the action words held to `describeAuditEvent`'s, the mark colours held to the register's, filters,
+  paging and clamping) and `attendanceHistoryTable.test.jsx` (11: columns, colours, filters, pager
+  states, filtered and empty views); full suite unchanged at 29 failing, all pre-existing;
+  `npm run build` clean; lint clean on the touched files; rendered with sample data and
+  checked by eye. **Not done:** browser walkthrough on live data (owner testing).
+  **Found, not fixed here:** the teacher's attendance day picker accepts any real past date,
+  so days like 11-25-1000 exist in live data; the table shows them as recorded.
+
 ## Phase 8 — After the defense `[ ]` not started
 Deliberately not built now. Recorded so it does not get started early:
 ~~deployment and a real host~~ (**pulled forward 2026-09-14 — the defense requires a
@@ -1055,6 +1079,32 @@ now, and RA 10173 erasure is the reason it will not stay the answer).
   (register an institution, sign in before approval, then approve and sign in again).
 - Left as is: `teacher/account.jsx` still has a "request is still being reviewed" line for a
   pending school on its payment card; a pending requester can no longer reach that page.
+## Edit Remediation as a two-pane step dialog — 2026-12-04 (branch `feat/remediation-editor-two-pane`, not merged)
+- [~] The Edit Remediation popup on Scaffold Topics is a step list (How to build / What
+  students get / Why and who, each with a status line) beside one panel, with a fixed
+  footer that always shows Save draft / Save & publish and why publishing is held back.
+  Edit steps carry a live "What students see" preview; Why this review is suggested is a
+  student list beside a per-question table, one heading row per quiz and topic; Who
+  receives it marks students with recorded gaps on the topic as Flagged and lists them
+  first. Presentation only for all of that: same handlers, same saved fields, same publish
+  rules. Web only — no Firestore, rules, Flask or mobile change.
+- [~] **The Enable Five-Stage Scaffold switch works both ways** (owner decision 2026-12-04;
+  it only ever turned on before). Switching a *published* five-stage plan off asks first —
+  re-publishing it clears students' unlocked stages and withdraws the stage quizzes, and
+  the server refuses while a student is mid-quiz; a draft switches without asking. Stage
+  text is kept for switching back on. Autosave now records the off state as it already did
+  the on state, because the apply endpoint checks the plan's *saved* mode, and Apply
+  flushes autosave first. The five-stage Reassessment left linked after switching off is
+  no longer offered as the practice quiz: the server refuses it at publish, so the editor
+  now says so and holds Save & publish (`isFiveStageQuiz` in `practiceQuizBlocker`).
+- Verified locally only: editor and remediation tests 53/53, including
+  `remediationEditorLayout.test.jsx` (8) and `remediationScaffoldSwitch.test.jsx` (5),
+  which press the real switch; removing the confirmation, the off-state autosave and the
+  five-stage-quiz check each turned a test red. `npm run test` has the same 29 failures as
+  `main` and no new ones; build clean; lint unchanged. Rendered with sample data and the
+  built CSS in a browser at 1440 and 820 wide. **Owed:** a signed-in click-through on a
+  throwaway plan — switch a published five-stage plan off, generate and apply a practice
+  quiz, re-publish, switch back on — since the local app writes to the live project.
 ## At-risk panel: shorter list, level filters and a View popup — 2026-12-08 (branch `feat/at-risk-panel-redesign`, web only, not merged; owner's mock-up)
 - [~] The Performance tab's forecast panel moves up, straight under Grade Distribution and
   Component Averages. It is now **At-risk students** ("Forecast from attendance, quizzes,
@@ -1073,3 +1123,29 @@ now, and RA 10173 erasure is the reason it will not stay the answer).
   `PredictedRisk.test.jsx` (rewritten for the new layout), `performanceRiskPlacement.test.js`
   (2), each seen failing first; `npm run test` has the same 19 failures as main 499d3c7 and
   none new; lint clean on the changed files; build clean. **Owed:** the owner's browser pass.
+## Performance tab: the owner's layout guide — 2026-12-08 (branch `feat/performance-layout-guide`, web only, not merged)
+- [~] New order: header and period, the four summary cards, **At-Risk Students**, then
+  **Below Very Satisfactory** beside **Top Performers**, then Grade Distribution and Component
+  Averages at the bottom. The Below VS summary card is replaced by an **At-Risk Students** card
+  (red tint, e.g. "3 · 1 high · 1 moderate · 1 low", follows the period); it and the section
+  call `useClassRisk` with the same arguments, so they share one request and never disagree.
+  Levels follow the guide: listed at 50% or more, **Low 50–64, Moderate 65–79, High 80+**,
+  sorted High → Moderate → Low (`summarizeRisk` in `lib/riskPanel.js`); students without
+  enough records stay out of the counts. The percentage stays on each row (owner). Reasons are
+  plain, e.g. "Absent 3 of 5 sessions" (the attendance evidence now carries present / late /
+  absent). A student also on Below VS is tagged "Also below VS". The Below VS list now says
+  "grades already marked, not a forecast". The tooltip and the coverage line drop "model
+  score", "uncalibrated" and "insufficient data". The Records line no longer counts a quiz
+  twice when its scores were posted to the class record (`workEvidence` skips a column whose
+  `source_quiz_id` is a listed quiz — display only; the backend computes its own rate). Kept
+  from b217a0e: the early-guide note on the panel, rows that wrap on a phone, popup bullets.
+  Model, thresholds sent to the backend and inputs unchanged. **Not changed:** the Students
+  page still bands at 0.35 / 0.50. The early-guide note and the Students page badge no longer
+  say the forecast uses sample data or an uncalibrated model (owner: misleading).
+- Verified: `riskPanel.test.js`, `riskSignals.test.js` (+2), `useClassRisk.evidence.test.js`,
+  `PredictedRisk.test.jsx`, `PredictedRiskDetails.test.jsx` (one student per level plus
+  not-flagged and not-scored), `performanceRiskPlacement.test.js` (order),
+  `performanceRiskTooltip.test.jsx`, `performanceScale.test.jsx`, the page ones seen failing
+  first; `npm run test` has the same 19 failing tests as main 9e92afa and none new (the two
+  rules files that timed out under load pass alone, 375/375); lint clean on the changed files;
+  build clean. **Owed:** the owner's browser pass.
