@@ -14,7 +14,7 @@ import { describe, expect, it, vi } from 'vitest'
 const mockApi = vi.fn(async () => ({ ok: true }))
 vi.mock('./api', () => ({ api: (...a) => mockApi(...a) }))
 
-import { notifyAnnouncement, notifyScoresPosted, notifyTaskPublished } from './classNotifications'
+import { notifyAnnouncement, notifyQuizPublished, notifyScoresPosted, notifyTaskPublished } from './classNotifications'
 
 describe('the requests', () => {
   it('scores posted: the changed students and the period, for the server to word', async () => {
@@ -31,6 +31,19 @@ describe('the requests', () => {
   it('a published task, by id', async () => {
     await notifyTaskPublished('task 1')
     expect(mockApi).toHaveBeenCalledWith('/api/notify/task/task%201', { method: 'POST' })
+  })
+
+  it('a published quiz, by id (tester report: a published quiz reached nobody)', async () => {
+    await notifyQuizPublished('quiz 7')
+    expect(mockApi).toHaveBeenCalledWith('/api/notify/quiz/quiz%207', { method: 'POST' })
+  })
+
+  it('publishing a quiz asks for the notice, after the quiz is saved as published', () => {
+    const page = readFileSync(fileURLToPath(new URL('../routes/teacher/quizzes.$quizId.jsx', import.meta.url)), 'utf8')
+    const publishedAt = page.indexOf("status: 'published',")
+    const notifyAt = page.indexOf('notifyQuizPublished(quiz.id)')
+    expect(publishedAt, 'publish write not found').toBeGreaterThan(-1)
+    expect(notifyAt, 'publishing never notifies').toBeGreaterThan(publishedAt)
   })
 
   it('an announcement, by id', async () => {
