@@ -87,7 +87,7 @@ export const PRIVACY_NOTICE = {
 
 export const TERMS = {
   title: 'Terms and Conditions',
-  version: 'Version 1.0',
+  version: 'Version 1.1',
   sections: [
     { h: 'Acceptance', blocks: [
       'By creating or using an ActivKlass account, you agree to these Terms. If you do not agree, do not use the system. If you are under 18, a parent, guardian or your school must agree on your behalf.',
@@ -152,16 +152,16 @@ export const TERMS = {
       { label: 'Individual Teacher Plan' },
       [
         'Includes one teacher.',
-        '₱1,200 per teacher seat for each 300-day subscription term.',
-        '₱60 per student seat for each 300-day subscription term.',
-        'The current registration policy allows a student capacity from 30 to 300, in increments of 5.',
+        '₱1,200 for the first 40 students for each 300-day subscription term.',
+        '₱1,200 per additional 40-student block, or part thereof, for each 300-day subscription term.',
+        'The current registration policy allows a student capacity from 40 to 400, in increments of 5.',
       ],
       { label: 'Institution Plan' },
       [
-        '₱1,200 per teacher seat for each 300-day subscription term.',
-        '₱60 per student seat for each 300-day subscription term.',
-        'The current registration policy allows 20 to 500 teacher seats and 30 to 300 student seats per teacher.',
-        'Teacher seats are selected in increments of 5; student capacity per teacher is selected in increments of 5.',
+        '₱1,500 per teacher seat for each 300-day subscription term.',
+        '₱1,200 per 40-student block of total student capacity, or part thereof, for each 300-day subscription term.',
+        'The current registration policy allows 3 to 500 teacher seats and 40 to 400 student seats per teacher.',
+        'Teacher seats are selected in increments of 1; student capacity per teacher is selected in increments of 5.',
       ],
       'The total subscription cost is calculated based on the selected plan and seat quantities. The final amount is displayed before payment confirmation.',
 

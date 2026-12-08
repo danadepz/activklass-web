@@ -233,6 +233,12 @@ describe('PaymentSuccessModal', () => {
     remaining_balance_centavos: 1350000, balance_due_at: 1802592000, receipt_sent_to: 'admin@school.edu.ph',
   }
 
+  it('does not call a real payment a test payment', () => {
+    const t = text(renderToStaticMarkup(<PaymentSuccessModal open payment={firstPayment} onConfirm={() => {}} />))
+    expect(t).not.toMatch(/test payment|no real money/i)
+    expect(t).toContain('A receipt was sent to admin@school.edu.ph.')
+  })
+
   it('says the payment went through, with the amount, the balance and its due date', () => {
     const t = text(renderToStaticMarkup(<PaymentSuccessModal open payment={firstPayment} onConfirm={() => {}} />))
     expect(t).toContain('Payment Confirmed')

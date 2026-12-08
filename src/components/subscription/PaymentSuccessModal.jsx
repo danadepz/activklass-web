@@ -93,7 +93,6 @@ export default function PaymentSuccessModal({ open, payment, signOutAfter = fals
           : payment.receipt_failed
             ? 'We could not email the receipt. Your payment is still recorded.'
             : 'Your payment is recorded.'}
-        {' '}This is a test payment. No real money was charged.
       </p>
       {signOutAfter ? (
         <p style={{ margin: '12px 0 0', fontSize: 13.5, color: ink, fontWeight: 600, lineHeight: 1.55 }}>
