@@ -23,12 +23,11 @@ describe('teacher predicted-risk status handling', () => {
     // evidence is insufficient.
     riskState.data = { s1: { status: 'insufficient_data', atRisk: true, score: 0.75, missing: ['quiz_trend'] } }
     const html = render(<PredictedRisk classId="c1" rows={[row]} />)
-    expect(html).toContain('Not scored — not enough data (1)')
+    expect(html).toMatch(/1 student doesn(&#x27;|')t have enough records yet/)
     expect(html).not.toContain('A Student')
-    expect(html).not.toContain('score 75')
+    expect(html).not.toContain('75.00%')
     expect(html).not.toContain('No student is flagged')
     expect(html).not.toContain('On track')
-    expect(html).toContain('Risk is an early guide only.')
   })
 
   it('reports the coverage that was recorded even when no student could be scored', () => {
@@ -46,7 +45,7 @@ describe('teacher predicted-risk status handling', () => {
       },
     }
     const html = render(<PredictedRisk classId="c1" rows={[row]} />)
-    expect(html).toContain('Not scored — not enough data (1)')
+    expect(html).toMatch(/1 student doesn(&#x27;|')t have enough records yet/)
     expect(html).toContain('Student, A')
     expect(html).toContain('Missing: quiz trend, prior average grade')
     expect(html).toContain('Record: 4 attendance marks of 5 held sessions (1 not recorded)')
@@ -62,9 +61,7 @@ describe('teacher predicted-risk status handling', () => {
       },
     }
     const html = render(<PredictedRisk classId="c1" rows={[row]} />)
-    expect(html).toContain('High risk')
-    expect(html).toContain('73.00%')
-    expect(html).toContain('Risk is an early guide only.')
+    expect(html).toContain('>High</span>')
     expect(html).not.toContain('likelihood')
   })
 })
@@ -127,11 +124,12 @@ describe('teacher predicted-risk clarity', () => {
   })
   beforeEach(() => { riskState.isError = false; riskState.error = null })
 
-  it('names the subject in the heading', () => {
+  it('is titled as a forecast of at-risk students', () => {
     riskState.data = scored()
     const html = render(<PredictedRisk classId="c1" rows={[row]} subject="Science 9" />)
-    expect(html).toContain('Predicted at risk<span')
-    expect(html).toContain('Science 9')
+    expect(html).toContain('At-risk students</h3>')
+    expect(html).toContain('Forecast from attendance, quizzes, and missing work')
+    expect(html).not.toContain('Predicted at risk')
   })
 
   it('reports the measured accuracy for the measured model', () => {
@@ -154,18 +152,37 @@ describe('teacher predicted-risk clarity', () => {
     }
   })
 
-  it('Why: holds only the risk factors, grade and quiz first; the records sit on a muted line under them', () => {
+  it('each row is the name, the ID number, one plain line, the score, the badge and a View button', () => {
     riskState.data = scored()
-    const html = render(<PredictedRisk classId="c1" rows={[row]} />)
-    const order = ['Why: ', 'grade 72', 'quiz average 61%', 'attendance down ~26 pts', '35% of work not submitted', '9 attendance marks of 10 held sessions', '4 graded quizzes'].map((t) => html.indexOf(t))
+    const html = render(<PredictedRisk classId="c1" rows={[{ ...row, lrn: '120412260026' }]} />)
+    const order = ['Student, A', '120412260026', 'Attendance dropping', '3 missing items', 'Quiz average 61%', '>62.00%</span>', '>High</span>', '>View</button>']
+      .map((t) => html.indexOf(t))
     expect(order.every((i) => i >= 0)).toBe(true)
     expect([...order].sort((a, b) => a - b)).toEqual(order)
-    expect(html.split('Why: ').length).toBe(2)
-    expect(html).toContain('9 attendance marks of 10 held sessions · 4 graded quizzes · 3 of 8 due items missing</div>')
-    expect(html).not.toContain('Based on')
+    expect(html).toContain('aria-label="View details for A Student"')
   })
 
-  it('styles moderate apart from high, lists no low-risk student, and orders by score', () => {
+  it('keeps the factor chips and the records out of the list -- they are in the popup', () => {
+    riskState.data = scored()
+    const html = render(<PredictedRisk classId="c1" rows={[row]} />)
+    expect(html).not.toContain('Why')
+    expect(html).not.toContain('9 attendance marks of 10 held sessions')
+    expect(html).not.toContain('role="dialog"')
+  })
+
+  it("colours each row's score with its level", () => {
+    riskState.data = {
+      s1: { ...scored().s1, atRisk: true, score: 0.81 },
+      s2: { ...scored().s1, atRisk: false, score: 0.42 },
+      s3: { ...scored().s1, atRisk: false, score: 0.2 },
+    }
+    const rows = [row, { ...row, student_id: 's2', first_name: 'B' }, { ...row, student_id: 's3', first_name: 'C' }]
+    const html = render(<PredictedRisk classId="c1" rows={rows} />)
+    expect(html).toMatch(/color:#C0392B[^>]*>81\.00%<\/span>/)
+    expect(html).toMatch(/color:#8B6A00[^>]*>42\.00%<\/span>/)
+  })
+
+  it('filters by level with counts; All is High and Moderate, ordered by score, Low left out', () => {
     riskState.data = {
       s1: { ...scored().s1, atRisk: false, score: 0.42 },
       s2: { ...scored().s1, atRisk: true, score: 0.81 },
@@ -173,20 +190,13 @@ describe('teacher predicted-risk clarity', () => {
     }
     const rows = [row, { ...row, student_id: 's2', first_name: 'B' }, { ...row, student_id: 's3', first_name: 'C' }]
     const html = render(<PredictedRisk classId="c1" rows={rows} />)
+    expect(html).toMatch(/aria-pressed="true"[^>]*>All<span[^>]*>2<\/span>/)
+    expect(html).toMatch(/>High<span[^>]*>1<\/span>/)
+    expect(html).toMatch(/>Moderate<span[^>]*>1<\/span>/)
+    expect(html).toMatch(/>Low<span[^>]*>1<\/span>/)
     expect(html.indexOf('Student, B')).toBeLessThan(html.indexOf('Student, A'))
-    expect(html).toContain('81.00%')
-    expect(html).toContain('High risk')
-    expect(html).toContain('42.00%')
-    expect(html).toContain('Moderate risk')
+    expect(html).toContain('>Moderate</span>')
     expect(html).not.toContain('Student, C')
-    expect(html).not.toContain('20.00%')
-  })
-
-  it('offers each listed student a View details link to their topic mastery', () => {
-    riskState.data = scored()
-    const html = render(<PredictedRisk classId="c1" rows={[row]} />)
-    expect(html).toContain('href="/teacher/classes/c1/scaffolds?student=s1"')
-    expect(html).toContain('View details →')
   })
 
   it('keeps the not-scored list collapsed until opened', () => {
