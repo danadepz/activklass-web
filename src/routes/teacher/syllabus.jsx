@@ -467,6 +467,48 @@ function gradeNumber(gradeLevel) {
   return m ? Number(m[1]) : null
 }
 
+// PDF upload flag: flipping it only changes this copy and the picker's accept list.
+// validateSyllabusFile (lib/syllabusExtraction.js) and POST /api/syllabus/extract
+// still accept .docx only, so turn this on together with those.
+const SYLLABUS_PDF_UPLOAD = false
+const UPLOAD_SYLLABUS_SUBTITLE = SYLLABUS_PDF_UPLOAD
+  ? 'ActivKlass only accepts syllabi that follow the provided template format. Download the template, complete it, and then attach the file (.docx or .pdf only).'
+  : 'ActivKlass only accepts syllabi that follow the provided template format. Download the template, complete it, then attach the file (.docx only).'
+const UPLOAD_SYLLABUS_ACCEPT = SYLLABUS_PDF_UPLOAD
+  ? '.docx,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf'
+  : '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+
+export function UploadSyllabusModal({ onClose, onAttach }) {
+  const { overlayProps, panelProps } = useDialogBehavior(onClose, { label: 'Manually Upload Syllabus' })
+  return (
+    <div {...overlayProps} className="fixed inset-0 bg-slate-900/50 flex items-center justify-center px-4 z-50">
+      <div {...panelProps} className="bg-white rounded-xl p-6 w-full max-w-md space-y-4 shadow-2xl">
+        <div>
+          <h3 className="text-lg font-semibold text-slate-800">Manually Upload Syllabus</h3>
+          <p className="text-sm text-slate-500 mt-1">{UPLOAD_SYLLABUS_SUBTITLE}</p>
+        </div>
+        <div className="flex flex-wrap justify-end gap-2">
+          <a
+            href={syllabusTemplateUrl()}
+            download
+            className="flex items-center gap-1.5 rounded-lg border border-sky-200 text-sky-700 bg-white px-4 py-2 text-sm font-medium hover:bg-sky-50"
+          >
+            Download Template
+          </a>
+          <button
+            type="button"
+            onClick={onAttach}
+            className="flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-medium transition hover:brightness-110"
+            style={{ background: '#0E2A5C', color: '#FAFAF6', border: 'none', cursor: 'pointer' }}
+          >
+            Attach File
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export function GenerateModal({ classes = [], onClose, onDraft }) {
   const { overlayProps, panelProps } = useDialogBehavior(onClose, { label: 'Generate a syllabus with AI', closeOnBackdrop: false })
   const [classId, setClassId] = useState('')
@@ -1514,6 +1556,7 @@ export default function SyllabusIndexPage() {
   const [showGenerate, setShowGenerate] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState(null)
+  const [showUpload, setShowUpload] = useState(false)
   const uploadInputRef = useRef(null)
 
   // Fetch SQLite class data
@@ -1553,6 +1596,7 @@ export default function SyllabusIndexPage() {
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file) return
+    setShowUpload(false)
     const problem = validateSyllabusFile(file)
     if (problem) {
       setUploadError(problem)
@@ -1690,24 +1734,20 @@ export default function SyllabusIndexPage() {
           <input
             ref={uploadInputRef}
             type="file"
-            accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            accept={UPLOAD_SYLLABUS_ACCEPT}
             className="hidden"
             onChange={handleSyllabusUpload}
           />
           <button
-            onClick={() => uploadInputRef.current?.click()}
+            onClick={() => {
+              setUploadError(null)
+              setShowUpload(true)
+            }}
             disabled={uploading}
             className="flex items-center gap-1.5 rounded-lg border border-sky-200 text-sky-700 bg-white px-4 py-2 text-sm font-medium hover:bg-sky-50 disabled:opacity-50"
           >
-            {uploading ? 'Reading template...' : 'Upload Syllabus Template'}
+            {uploading ? 'Reading template...' : 'Upload File'}
           </button>
-          <a
-            href={syllabusTemplateUrl()}
-            download
-            className="flex items-center gap-1.5 rounded-lg border border-sky-200 text-sky-700 bg-white px-4 py-2 text-sm font-medium hover:bg-sky-50"
-          >
-            Download Template
-          </a>
           <button
             onClick={() => {
               setUploadError(null)
@@ -1725,7 +1765,7 @@ export default function SyllabusIndexPage() {
             }}
             className="flex items-center gap-1.5 rounded-lg border border-indigo-200 text-indigo-700 bg-white px-4 py-2 text-sm font-medium hover:bg-indigo-50"
           >
-            <Plus className="h-4 w-4" /> Add Manually
+            <Plus className="h-4 w-4" /> Create Syllabus
           </button>
           <button
             onClick={() => {
@@ -1853,6 +1893,13 @@ export default function SyllabusIndexPage() {
             )
           })}
         </div>
+      )}
+
+      {showUpload && (
+        <UploadSyllabusModal
+          onClose={() => setShowUpload(false)}
+          onAttach={() => uploadInputRef.current?.click()}
+        />
       )}
 
       {showGenerate && (
