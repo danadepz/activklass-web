@@ -253,15 +253,18 @@ export async function confirmSeatIncrease({
     return null
   }
 
+  // A solo caller leaves the teacher seat out. It has to stay out of the request too: the
+  // server reads a missing value as the one fixed seat, but 0 is refused as a change to it.
+  const sendTeacher = next.teacherSeats !== undefined
   let response
   try {
-    response = await fetchSeatIncreaseQuote(ownerId, { teacherSeats: nextTeacher, studentSeats: nextStudent })
+    response = await fetchSeatIncreaseQuote(ownerId, { teacherSeats: sendTeacher ? nextTeacher : undefined, studentSeats: nextStudent })
   } catch (err) {
     onError(err.message || 'The server could not provide a seat-increase quote.')
     return null
   }
   const quote = response?.quote
-  if (!quote || quote.requested_limits?.teacher_seats !== nextTeacher || quote.requested_limits?.student_seats !== nextStudent || !Number.isFinite(quote.payment_due_php)) {
+  if (!quote || (sendTeacher && quote.requested_limits?.teacher_seats !== nextTeacher) || quote.requested_limits?.student_seats !== nextStudent || !Number.isFinite(quote.payment_due_php)) {
     onError('The server returned an incomplete seat-increase quote. Refresh and try again.')
     return null
   }
