@@ -6,6 +6,7 @@ import { fetchUsersByIds } from '@/lib/roster'
 import { fetchAttendanceAudit } from '@/lib/attendanceAudit'
 import { useAdminOverview } from '@/hooks/useAdminOverview'
 import { downloadCsv, stampedName } from '@/lib/csv'
+import { buildClassReportHtml, printReport, reportDate } from '@/lib/classReport'
 import { navy, ink, muted, faint, green, red, blueText, orangeDeep, line, serif, mono, cream } from '@/theme'
 import { Layers, BookOpen, Users, BarChart, School } from '@/components/icons'
 import { card, field, btnGhost, th } from './ui'
@@ -221,7 +222,7 @@ export function AttendanceHistoryTable({ events, names }) {
 
 /** Class Oversight: View All Classes, View Class Records, School-Wide Statistics. */
 export default function ClassesTab() {
-  const { profile } = useAuth()
+  const { profile, school } = useAuth()
   const { data, isLoading, isError, error } = useAdminOverview(profile.school_id)
   const [search, setSearch] = useState('')
   const [showArchived, setShowArchived] = useState(false)
@@ -248,6 +249,16 @@ export default function ClassesTab() {
         r.attemptCount, r.gradedCount, r.averagePct ?? '', r.archived ? 'yes' : 'no',
       ]),
     ])
+  }
+
+  // The report is the page for presenting; the CSV above is the data. Its table follows the
+  // same search and archive filter as the export, and says so when that narrows it.
+  function generateReport() {
+    const narrowed = search.trim() ? `Showing ${rows.length === 1 ? '1 class' : `${rows.length} classes`} matching "${search.trim()}".` : null
+    printReport(buildClassReportHtml({
+      schoolName: school?.name ?? profile.teaching_school_name ?? 'Your school',
+      date: reportDate(), stats: data.stats, rows, note: narrowed,
+    }))
   }
 
   if (isLoading) return <p style={{ color: faint }}>Loading school data…</p>
@@ -297,6 +308,11 @@ export default function ClassesTab() {
                         title={rows.length ? `Download ${rows.length === 1 ? 'this class' : `these ${rows.length} classes`} as a CSV file`
                                            : 'Nothing to export — no classes match this filter'}>
                   {rows.length === 1 ? 'Export 1 class' : `Export ${rows.length} classes`}
+                </button>
+                <button style={btnGhost} onClick={generateReport} disabled={!rows.length}
+                        title={rows.length ? 'Open a printable report (title, school, date, summary figures and the class table) to print or save as PDF'
+                                           : 'Nothing to report — no classes match this filter'}>
+                  Generate Report
                 </button>
               </div>
             }
