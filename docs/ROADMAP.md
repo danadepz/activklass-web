@@ -1051,3 +1051,29 @@ now, and RA 10173 erasure is the reason it will not stay the answer).
   `PredictedRisk.test.jsx` (rewritten for the new layout), `performanceRiskPlacement.test.js`
   (2), each seen failing first; `npm run test` has the same 19 failures as main 499d3c7 and
   none new; lint clean on the changed files; build clean. **Owed:** the owner's browser pass.
+## Performance tab: the owner's layout guide — 2026-12-08 (branch `feat/performance-layout-guide`, web only, not merged)
+- [~] New order: header and period, the four summary cards, **At-Risk Students**, then
+  **Below Very Satisfactory** beside **Top Performers**, then Grade Distribution and Component
+  Averages at the bottom. The Below VS summary card is replaced by an **At-Risk Students** card
+  (red tint, e.g. "3 · 1 high · 1 moderate · 1 low", follows the period); it and the section
+  call `useClassRisk` with the same arguments, so they share one request and never disagree.
+  Levels follow the guide: listed at 50% or more, **Low 50–64, Moderate 65–79, High 80+**,
+  sorted High → Moderate → Low (`summarizeRisk` in `lib/riskPanel.js`); students without
+  enough records stay out of the counts. The percentage stays on each row (owner). Reasons are
+  plain, e.g. "Absent 3 of 5 sessions" (the attendance evidence now carries present / late /
+  absent). A student also on Below VS is tagged "Also below VS". The Below VS list now says
+  "grades already marked, not a forecast". The tooltip and the coverage line drop "model
+  score", "uncalibrated" and "insufficient data". The Records line no longer counts a quiz
+  twice when its scores were posted to the class record (`workEvidence` skips a column whose
+  `source_quiz_id` is a listed quiz — display only; the backend computes its own rate). Kept
+  from b217a0e: the early-guide note on the panel, rows that wrap on a phone, popup bullets.
+  Model, thresholds sent to the backend and inputs unchanged. **Not changed:** the Students
+  page still bands at 0.35 / 0.50. The early-guide note and the Students page badge no longer
+  say the forecast uses sample data or an uncalibrated model (owner: misleading).
+- Verified: `riskPanel.test.js`, `riskSignals.test.js` (+2), `useClassRisk.evidence.test.js`,
+  `PredictedRisk.test.jsx`, `PredictedRiskDetails.test.jsx` (one student per level plus
+  not-flagged and not-scored), `performanceRiskPlacement.test.js` (order),
+  `performanceRiskTooltip.test.jsx`, `performanceScale.test.jsx`, the page ones seen failing
+  first; `npm run test` has the same 19 failing tests as main 9e92afa and none new (the two
+  rules files that timed out under load pass alone, 375/375); lint clean on the changed files;
+  build clean. **Owed:** the owner's browser pass.
