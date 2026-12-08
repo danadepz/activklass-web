@@ -74,10 +74,10 @@ function riskLevel(score, status = 'scored') {
 }
 
 /* The 0.35 / 0.50 cut points are unchanged. What changed is the claim: these
-   are display bands of an uncalibrated score from a model fitted on synthetic
-   data, not validated probabilities of failing, so the label says so. */
+   are display bands of the forecast score, not validated probabilities of
+   failing, so the label says so. */
 export const BAND_NOTE =
-  'Score band from an uncalibrated model trained on sample data. ' +
+  'Score band from the risk forecast. ' +
   'It is not a validated chance of failing; review the student’s record.'
 
 const RISK_LEVEL_STYLE = {

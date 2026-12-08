@@ -57,10 +57,16 @@ async function attendanceSignals(classId) {
   const days = snap.docs.map((d) => ({ id: d.id, ...d.data(), date: d.data().date ?? d.id }))
   const forStudent = (studentId) => {
     const ev = studentAttendanceEvidence(days, studentId)
+    const count = (status) => ev.statuses.filter((s) => s === status).length
     return {
       evidence: {
         held_sessions: ev.heldSessions,
         marks: ev.statuses.length,
+        // The split behind the marks, so the panel can say "Absent 3 of 5
+        // sessions" rather than only how many marks exist (2026-12-08).
+        present: count('present'),
+        late: count('late'),
+        absent: count('absent'),
         excused: ev.excused,
         not_recorded: ev.notRecorded,
       },
@@ -214,5 +220,5 @@ export function useClassRisk(classId, students, options = {}) {
  * what renders if an older backend answers without the field.
  */
 export const RISK_CAVEAT =
-  'Risk is an early guide only. It uses sample data, not real ActivKlass results yet. ' +
+  'Risk is an early guide only. ' +
   'Use it as a reminder to check on the student, not as a final result.'

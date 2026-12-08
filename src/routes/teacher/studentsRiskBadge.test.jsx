@@ -47,6 +47,7 @@ describe('student directory risk badge', () => {
 
     expect(html).toContain('High risk')
     expect(html).toContain('not a validated chance of failing')
+    expect(html).not.toMatch(/sample data|uncalibrated/)
     expect(html).toContain('score 73.00%') // owner decision 2026-11-22: two decimals
     // The footnote it pointed to was removed; RISK_CAVEAT now explains the score.
     expect(html).not.toContain('†')
@@ -74,7 +75,7 @@ describe('student directory risk badge', () => {
     expect(html).toContain('Insufficient data')
     expect(html).toContain('score 75.00%')
     expect(html).not.toContain('†')
-    expect(html).toContain('Risk is an early guide only. It uses sample data, not real ActivKlass results yet.')
+    expect(html).toContain('Risk is an early guide only. Use it as a reminder')
     expect(html.indexOf('Risk is an early guide only.')).toBeLessThan(html.indexOf('>Roster</h3>'))
   })
 })

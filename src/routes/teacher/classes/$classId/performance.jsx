@@ -10,10 +10,10 @@ import { quizzesToAutoPost } from '@/lib/quizToRecord'
 import { computeFinalGrade, gradePolicy, isPassingGrade, pointScaleBands } from '@/lib/grading'
 import { riskGradeInput } from '@/lib/riskSignals'
 import { navy, navyDeep, ink, gold, goldDeep, muted, faint, green, blueText, red, line, serif, mono, sansFamily as sans } from '@/theme'
-import { ArrowRight, BarChart, Check, AlertCircle, TrendingUp } from '@/components/icons'
+import { ArrowRight, BarChart, Check, TrendingUp } from '@/components/icons'
 import { GoldArrowDot } from '@/components/ui/Button'
 import { MetricCard, Panel } from '@/components/ui/Card'
-import PredictedRisk from '@/components/PredictedRisk'
+import PredictedRisk, { AtRiskSummaryCard } from '@/components/PredictedRisk'
 import { SkeletonStats, SkeletonTable } from '@/components/ui/Skeleton'
 import InfoTooltip from './InfoTooltip'
 
@@ -188,10 +188,11 @@ export default function PerformancePage() {
         Performance (the figures on this tab) is computed from this class's own record, for the
         grading period selected above — nothing from other classes or other periods.
         <br /><br />
-        Risk is a separate projection, from attendance (its level and its recent trend), quiz
+        Risk is a separate forecast, from attendance (its level and its recent trend), quiz
         performance (level and trend), missing or unsubmitted work, and the student's grade.
-        A student is flagged when the model score reaches 50%. The score is uncalibrated and is not
-        a probability; students without all six recorded indicators are marked insufficient data.
+        A student is listed at 50% or more: Low 50–64%, Moderate 65–79%, High 80% and up. The
+        percentage ranks students by the forecast; it is not a chance of failing. Students
+        without enough records yet are listed separately.
       </InfoTooltip>
     </h1>
   )
@@ -248,13 +249,6 @@ export default function PerformancePage() {
   const passMark = bundle.mode === 'ched_point'
     ? `${bundle.policy.point_scale_direction === 'inverted' ? '≥' : '≤'} 3.00`
     : `≥ ${bundle.mode === 'deped_k12' ? 75 : bundle.policy.passing_percent}`
-  /* Named for what it counts, not for a judgement. Three different rules were
-     on screen labelled "At risk" at once -- this one (below 85), the one in
-     reports.jsx (assessed but not passing), and PredictedRisk's model output.
-     A teacher reading them as the same claim trusts the wrong number, so the
-     two past-tense ones now say what they measure and only the forecast keeps
-     the word "risk". See BACKLOG #3. */
-  const belowVsCount = vals.filter((v) => performancePercent(v) < 85).length
   const hi = vals.length ? (lowerIsBetter ? Math.min(...vals) : Math.max(...vals)) : null
 
   // distribution
@@ -269,7 +263,12 @@ export default function PerformancePage() {
   })
 
   const top = [...graded].sort(bestFirst).slice(0, 3)
+  /* Named for what it counts, not for a judgement: a grade already marked
+     below 85. Only the forecast keeps the word "risk" (BACKLOG #3). A student
+     on both lists is tagged in the At-Risk section, so the two are read
+     together, not as the same claim. */
   const belowVs = [...graded].filter((r) => performancePercent(r.grade) < 85).sort((a, b) => bestFirst(b, a))
+  const belowVsIds = belowVs.map((r) => r.student_id)
 
   const weakestComponent = (r) => {
     let lowest = null
@@ -329,7 +328,11 @@ export default function PerformancePage() {
       <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
         <MetricCard label="Class Average" value={fmt(avg)} sub={`${graded.length} of ${bundle.students.length} assessed`} Icon={BarChart} tint="rgba(14,42,92,0.07)" iconColor={navy} />
         <MetricCard label="Passing Rate" value={passingRate} sub={`${passed} of ${vals.length} ${passMark}`} valueColor={green} Icon={Check} tint="rgba(31,138,91,0.1)" iconColor={green} />
-        <MetricCard label="Below VS" value={belowVsCount} sub={pointScale ? 'below the 85% equivalent band' : 'grade below 85 this period'} valueColor={goldDeep} Icon={AlertCircle} tint="rgba(245,197,24,0.15)" iconColor={goldDeep} highlight={belowVsCount > 0} />
+        {/* Replaces the Below VS card (2026-12-08 layout guide). Same rows,
+            period and query as the section below, so the two never disagree
+            and the forecast is requested once. Like the section, it runs only
+            once the period has grades. */}
+        <AtRiskSummaryCard classId={classId} periodId={period.id} rows={riskRows} enabled={graded.length > 0} />
         <MetricCard label={pointScale ? 'Best Grade' : 'Highest'} value={hi == null ? '—' : fmt(hi)} sub={top[0] ? `${top[0].last_name}, ${top[0].first_name}` : ''} valueColor={green} Icon={TrendingUp} tint="rgba(63,169,245,0.13)" iconColor={blueText} />
       </div>
 
@@ -339,6 +342,68 @@ export default function PerformancePage() {
         </div>
       ) : (
         <>
+          {/* The forecast, straight under the summary cards (2026-12-08, the
+              owner's layout guide). Deliberately separate from the
+              grade-threshold list below: one is a record of marked work, the
+              other a forecast. Merging them would let a teacher read a
+              prediction as a result; a student on both is tagged instead. */}
+          <div className="mt-4">
+            <PredictedRisk classId={classId} periodId={period.id} rows={riskRows} belowVsIds={belowVsIds} />
+          </div>
+
+          {/* Below Very Satisfactory beside Top Performers (layout guide) */}
+          <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[1.2fr_1fr]">
+            <div style={{ background: '#FFFFFF', border: '1px solid rgba(245,197,24,0.4)', borderRadius: 16, padding: '20px 22px', boxShadow: '0 0 0 3px rgba(245,197,24,0.06)' }}>
+              <h3 style={{ ...serif, fontSize: 18, color: ink, margin: '0 0 4px' }}>Below Very Satisfactory</h3>
+              <p style={{ fontSize: 12.5, color: muted, margin: '0 0 14px' }}>
+                {pointScale ? 'Below the point-scale band for 85%' : 'Grade under 85'} · grades already marked, not a forecast.
+              </p>
+              {belowVs.length === 0 ? (
+                <EmptyBox>No students below the Very Satisfactory threshold — nice work.</EmptyBox>
+              ) : (
+                <div className="flex flex-col gap-2.5">
+                  {belowVs.map((r) => (
+                    <div key={r.student_id} className="flex items-center gap-3" style={{ padding: '12px 14px', background: 'rgba(245,197,24,0.06)', border: '1px solid rgba(245,197,24,0.25)', borderRadius: 11 }}>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div className="flex items-center gap-2">
+                          <span style={{ fontSize: 14, fontWeight: 700, color: ink }}>{r.last_name}, {r.first_name}</span>
+                          {r.lrn && <span style={{ ...mono, fontSize: 11, color: faint }}>{r.lrn}</span>}
+                        </div>
+                        <div style={{ fontSize: 12, color: muted, marginTop: 3 }}>{weakestComponent(r)}</div>
+                      </div>
+                      <span style={{ ...serif, fontSize: 22, lineHeight: 1, color: goldDeep }}>{fmt(r.grade)}</span>
+                      {/* Hand-off to Scaffold Topics with the student carried
+                          in the URL, so that page opens on the topics this
+                          student is weak in instead of the whole class. */}
+                      <Link
+                        to={`/teacher/classes/${encodeURIComponent(classId)}/scaffolds?student=${encodeURIComponent(r.student_id)}`}
+                        title={`Scaffold topics where ${r.first_name} needs help`}
+                        style={{ fontSize: 12, fontWeight: 700, color: navy, textDecoration: 'none', whiteSpace: 'nowrap', padding: '6px 10px', border: `1px solid rgba(14,42,92,0.18)`, borderRadius: 8, background: '#FFFFFF' }}
+                      >
+                        Scaffold →
+                      </Link>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <Card title="Top Performers" right={<span style={{ ...mono, fontSize: 11, color: faint }}>Top {Math.min(3, top.length)}</span>}>
+              <div className="flex flex-col gap-2.5">
+                {top.map((r, i) => (
+                  <div key={r.student_id} className="flex items-center gap-3" style={{ padding: '12px 14px', background: 'rgba(14,42,92,0.03)', borderRadius: 11 }}>
+                    <span style={{ ...mono, fontSize: 13, fontWeight: 700, color: gold, minWidth: 26 }}>{String(i + 1).padStart(2, '0')}</span>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 14, fontWeight: 700, color: ink }}>{r.last_name}, {r.first_name}</div>
+                      {r.lrn && <div style={{ ...mono, fontSize: 11, color: faint, marginTop: 1 }}>{r.lrn}</div>}
+                    </div>
+                    <span style={{ ...serif, fontSize: 24, lineHeight: 1, color: gradeColor(performancePercent(r.grade)) }}>{fmt(r.grade)}</span>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          </div>
+
           {/* Distribution + component averages */}
           <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[1.2fr_1fr]">
             <Card title="Grade Distribution" sub={`${graded.length} graded students${pointScale ? ' · percentage equivalent bands' : ''}`}>
@@ -372,67 +437,6 @@ export default function PerformancePage() {
                 ))}
               </div>
             </Card>
-          </div>
-
-          {/* The forecast, straight under the charts (2026-12-08, owner's
-              mock-up). Deliberately separate from the grade-threshold list
-              below: one is a record of marked work, the other a forecast.
-              Merging them would let a teacher read a prediction as a result. */}
-          <div className="mt-4">
-            <PredictedRisk classId={classId} periodId={period.id} rows={riskRows} />
-          </div>
-
-          {/* Top + below Very Satisfactory */}
-          <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[1fr_1.2fr]">
-            <Card title="Top Performers" right={<span style={{ ...mono, fontSize: 11, color: faint }}>Top {Math.min(3, top.length)}</span>}>
-              <div className="flex flex-col gap-2.5">
-                {top.map((r, i) => (
-                  <div key={r.student_id} className="flex items-center gap-3" style={{ padding: '12px 14px', background: 'rgba(14,42,92,0.03)', borderRadius: 11 }}>
-                    <span style={{ ...mono, fontSize: 13, fontWeight: 700, color: gold, minWidth: 26 }}>{String(i + 1).padStart(2, '0')}</span>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 14, fontWeight: 700, color: ink }}>{r.last_name}, {r.first_name}</div>
-                      {r.lrn && <div style={{ ...mono, fontSize: 11, color: faint, marginTop: 1 }}>{r.lrn}</div>}
-                    </div>
-                    <span style={{ ...serif, fontSize: 24, lineHeight: 1, color: gradeColor(performancePercent(r.grade)) }}>{fmt(r.grade)}</span>
-                  </div>
-                ))}
-              </div>
-            </Card>
-
-            <div style={{ background: '#FFFFFF', border: '1px solid rgba(245,197,24,0.4)', borderRadius: 16, padding: '20px 22px', boxShadow: '0 0 0 3px rgba(245,197,24,0.06)' }}>
-              <h3 style={{ ...serif, fontSize: 18, color: ink, margin: '0 0 4px' }}>Below Very Satisfactory</h3>
-              <p style={{ fontSize: 12.5, color: muted, margin: '0 0 14px' }}>
-                {pointScale ? 'Below the point-scale band for 85%' : 'Grade under 85'} — a record of work already marked, not a forecast.
-              </p>
-              {belowVs.length === 0 ? (
-                <EmptyBox>No students below the Very Satisfactory threshold — nice work.</EmptyBox>
-              ) : (
-                <div className="flex flex-col gap-2.5">
-                  {belowVs.map((r) => (
-                    <div key={r.student_id} className="flex items-center gap-3" style={{ padding: '12px 14px', background: 'rgba(245,197,24,0.06)', border: '1px solid rgba(245,197,24,0.25)', borderRadius: 11 }}>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div className="flex items-center gap-2">
-                          <span style={{ fontSize: 14, fontWeight: 700, color: ink }}>{r.last_name}, {r.first_name}</span>
-                          {r.lrn && <span style={{ ...mono, fontSize: 11, color: faint }}>{r.lrn}</span>}
-                        </div>
-                        <div style={{ fontSize: 12, color: muted, marginTop: 3 }}>{weakestComponent(r)}</div>
-                      </div>
-                      <span style={{ ...serif, fontSize: 22, lineHeight: 1, color: goldDeep }}>{fmt(r.grade)}</span>
-                      {/* Hand-off to Scaffold Topics with the student carried
-                          in the URL, so that page opens on the topics this
-                          student is weak in instead of the whole class. */}
-                      <Link
-                        to={`/teacher/classes/${encodeURIComponent(classId)}/scaffolds?student=${encodeURIComponent(r.student_id)}`}
-                        title={`Scaffold topics where ${r.first_name} needs help`}
-                        style={{ fontSize: 12, fontWeight: 700, color: navy, textDecoration: 'none', whiteSpace: 'nowrap', padding: '6px 10px', border: `1px solid rgba(14,42,92,0.18)`, borderRadius: 8, background: '#FFFFFF' }}
-                      >
-                        Scaffold →
-                      </Link>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
           </div>
         </>
       )}
