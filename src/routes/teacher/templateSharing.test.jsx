@@ -148,6 +148,13 @@ describe('the Share to Teachers popup', () => {
     expect(html).toContain('gets a copy to save or decline')
   })
 
+  it('shows a school-issued colleague by login ID, never the internal address', () => {
+    state.colleagues.colleagues = [{ id: 'tala', first_name: 'Tala', last_name: 'Balagtas', login_id: 'bis-110258', email: 'bis-110258@activklass.internal' }]
+    const html = renderToStaticMarkup(<ShareTemplateDialog template={OWN} onClose={vi.fn()} />)
+    expect(html).toContain('bis-110258')
+    expect(html).not.toContain('activklass.internal')
+  })
+
   it('says so when no other teacher is at the school', () => {
     const html = renderToStaticMarkup(<ShareTemplateDialog template={OWN} onClose={vi.fn()} />)
     expect(html).toContain('No other teachers from OAD-Tabor Hill College, Inc. yet')

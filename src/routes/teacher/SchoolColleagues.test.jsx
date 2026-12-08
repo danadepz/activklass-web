@@ -63,6 +63,18 @@ describe('SchoolColleaguesCard', () => {
     expect(html).not.toMatch(/code|invite|request/i)
   })
 
+  it('shows a school-issued colleague by login ID, never the internal address', () => {
+    state.colleagues = { ...state.colleagues, colleagues: [
+      { id: 'a', last_name: 'Balagtas', first_name: 'Tala', login_id: 'bis-110258', email: 'bis-110258@activklass.internal' },
+      { id: 'b', last_name: 'Zamora', first_name: 'Ana', email: 'ana@ucb.edu.ph' },
+    ] }
+    const html = render(<SchoolColleaguesCard />)
+    expect(html).toContain('bis-110258')
+    expect(html).toContain('ana@ucb.edu.ph')
+    expect(html).not.toContain('activklass.internal')
+    state.colleagues = { ...state.colleagues, colleagues: [] }
+  })
+
   it('caps the list height so a large roster scrolls instead of stretching the page', () => {
     // T-196 (andecobs-300): "Your School" listed all 24 colleagues at full
     // height with no cap, so a bigger roster stretches the profile page

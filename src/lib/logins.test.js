@@ -4,6 +4,7 @@ import {
   contactEmail,
   isIssuedLoginId,
   issuedLoginId,
+  shownAccountLogin,
   toAuthEmail,
   wrongCredentialMessage,
 } from './logins'
@@ -17,6 +18,24 @@ describe('issuedLoginId', () => {
     expect(issuedLoginId('', '123456789012')).toBe('')
     expect(issuedLoginId('snhs', 'T-18')).toBe('')
     expect(issuedLoginId('snhs', '')).toBe('')
+  })
+})
+
+describe('shownAccountLogin', () => {
+  // The @activklass.internal address only keys a login-ID account in Firebase
+  // Auth; it receives no mail, so a screen shows the login ID people type.
+  it('shows the issued login ID, never the internal address', () => {
+    expect(shownAccountLogin({ login_id: 'bis-110258', email: `bis-110258${INTERNAL_LOGIN_SUFFIX}` })).toBe('bis-110258')
+  })
+  it('strips the internal suffix when the profile has no login_id field', () => {
+    expect(shownAccountLogin({ email: 'BIS-110258@ActivKlass.Internal' })).toBe('BIS-110258')
+  })
+  it('keeps a real email address for a teacher who registered with one', () => {
+    expect(shownAccountLogin({ email: 'ana@school.edu.ph' })).toBe('ana@school.edu.ph')
+  })
+  it('is empty when there is nothing to show', () => {
+    expect(shownAccountLogin({})).toBe('')
+    expect(shownAccountLogin(null)).toBe('')
   })
 })
 
