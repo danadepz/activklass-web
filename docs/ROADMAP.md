@@ -816,6 +816,61 @@ Still open at this altitude:
   the reference's split and is valid within a period, but components repeat in *every*
   period in this data model, so a school running Prelim as its own period should rename it —
   noted in the preset's own comment).
+- [x] **One Student Number/LRN field in Add User, and one column in the student
+  template** — 2026-12-04, branch `feat/student-id-lrn-field`, web only. The single field
+  first shipped 2026-11-15 (947a009, "LRN/ID Number") and was split back into Student
+  Number + LRN by f5a5c24 on 2026-11-19, which left `addUserLrnIdNumber.test.jsx` failing.
+  Restored under the owner's label: Level decides what the value is — Grade 12 & below,
+  the 12-digit LRN, sent as both `lrn` and `student_number`; College, the student number
+  (6+ digits), sent as `student_number`. The server and its K-12-needs-an-LRN rule are
+  unchanged. The student template's `student_number` and `lrn` columns become one
+  `STUDENT_NUMBER/LRN` column read the same way (blank `student_level` → a 12-digit value
+  counts as an LRN); older files with the two columns still upload. Personal email **stays
+  optional** (owner decision 2026-12-04: many learners have no inbox), and its form helper
+  and both bulk row hints now say what it is for — the Forgot password link is mailed there
+  (backend T-139) — instead of claiming a staff reset is the only way back in.
+  *Verified:* `addUserLrnIdNumber.test.jsx` (10, was 5 failing), `bulkStudentAccountColumns.test.js`
+  (+8), `addUserTempPassword.test.jsx` and `titleCaseSweepFour.test.js` back to green;
+  `npm run test` 22 failing, down from 29 on main, none new; `npm run build` clean; lint
+  unchanged on the touched files. **Not done:** browser walkthrough (owner testing).
+
+- [~] **Roster bulk upload takes one column, and enrolls only within the teacher's school (branch
+  `feat/roster-upload-one-id`, with `activklass-backend` of the same name)** — 2026-12-05. The teacher's
+  Bulk upload roster asked for `student_number`, `lrn`, names, `middle_name` and `email`, but the ID was
+  always the only thing that decided the match -- names were labels nothing checked. Now **one
+  column**, `student_number/lrn` (the admin's combined field): an Excel template with that column
+  formatted as Text (Excel turns a typed LRN into 1.2E+11), and the upload reads Excel only, not CSV (owner: consistent with the admin, who now downloads Excel).
+  Older multi-column Excel files still work, extra columns ignored, and a row that fills both ID columns
+  is matched on either (it used to try the student number only, so a wrong number beside a right LRN
+  failed). A number Excel already damaged to 1.2E+11 is named in the preview instead of "no student
+  account". **Backend:** `GET /api/students/lookup` and `POST /api/classes/{id}/roster` now require the
+  student's school to equal the teacher's (none = none): the lookup was platform-wide and the web's
+  school tiebreak never worked (`school_id` was not in the response), so a single match at ANY school
+  was accepted. A student at another school is "not found", like one that does not exist.
+  **Admin Users table** (same branch): *Export CSV* is now **Export Excel** (text-formatted Login / ID / LRN columns), and a new **Download Student Number/LRN** button saves the active students matching the search as an Excel file whose first column is the teacher upload's own `STUDENT_NUMBER/LRN`, with names beside it, so the admin hands the teacher a file that uploads as it is. The Class Overview export is still CSV. *Verified:* `lib/rosterUpload.test.js` (20), `admin/userExports.test.js` (9, including the admin file read straight back through the teacher's parser), `UsersTab.test.jsx` (+2), `bulkUploadModalT161.test.jsx` (rewritten for one
+  column), `tests/smoke_roster_scope.py` (backend, 23 checks, which fail on the old code), the
+  neighbouring backend smoke suites unchanged, `npm run test` unchanged from main, build clean,
+  modal rendered with sample data. **Not done:** no browser walkthrough with a real file and
+  login; deploy. **Known limit:** a solo teacher can still enroll another solo teacher's student
+  (no creator field to tell them apart).
+
+- [~] **At-risk card simplified; topic mastery measured against the class pass mark** —
+  2026-12-07, branch `feat/at-risk-clarity` (mobile `feat/mastery-threshold`), not merged.
+  The Performance page's risk card leads with the flagged students and a plain "Why:" line;
+  the score, inputs and caveats sit behind "Show the data behind this" / "About this score",
+  and the lost failure message and Not-scored list are back. Topic mastery uses one threshold,
+  the class pass mark (`lib/mastery.js`, DepEd 75); Developing is the 15 points below it.
+  Scaffold Topics shows "x / y mastered" per topic and each student on request; a topic is
+  Mastered when 75% of the students with a score reach the threshold.
+  **Known limits, not decided:** (1) the Needs scaffolding / Developing line for a topic —
+  under 50% of students mastered — is a working placeholder (`CLASS_DEVELOPING_SHARE`), not an
+  owner decision; (2) the mobile app bands every class against 75 because no mobile screen
+  passes the class pass mark yet (`activklass-mobile/src/lib/scaffolding.ts`), so a CHED class
+  with another pass mark can read differently on mobile and web.
+  *Verified:* `npm run test` (no new failures), build clean; browser against isolated
+  emulators (demo project, fictional class passing at 60): risk card collapsed/expanded,
+  Scaffold Topics bands and student lists, focus banner, two student accounts' topic bands.
+
 - [x] **Class Overview's attendance change history is a table** — 2026-12-04, branch
   `feat/attendance-history-table`, web only (admin lane). It was one monospace sentence per
   change: two unlabelled dates in two formats, every student of a whole-class recording
@@ -905,3 +960,100 @@ now, and RA 10173 erasure is the reason it will not stay the answer).
   `npm run test:rules` 292/292 (17 new cases fail against the 88c6bca rules). No browser
   walk of these screens yet. Full report:
   `C:\CAPSTONE\ACTIVKLASS_FINAL_ACADEMIC_POLICY_IMPLEMENTATION_REPORT.md`.
+
+## Term End Dates by academic calendar — 2026-12-04 (branch `feat/term-dates-by-calendar` in web and backend, not merged)
+- [~] The school admin's **Term End Dates & Automatic Archiving** card asks only for the
+  terms of the school's `academic_calendar`: Full School Year (DepEd K-12) → School Year
+  End; Semestral and Trimestral → 1st Semester, 2nd Semester and Midyear/Summer End
+  (trimestral says why — classes cannot be marked a third term yet); no calendar on record
+  → all four, as before. A **changed** end date must be today or later and within 2 years,
+  and the semester ends must run in order, in the card (`termDatesError`) and in
+  `PUT /api/admin/school` **(cross-repo)**. Only the shown dates are sent; a blank one now
+  clears the saved date (it used to come back on reload), and a save never writes an empty
+  `term_dates` map, which under a merge wiped every date. The card no longer claims that
+  classes "still in use with recent activity are kept active" — nothing records that
+  activity, so auto-archiving (client-side, when a teacher opens My Classes) ignores it.
+- Verified locally only: `npm run test` has the same 29 failures as `main` and none new
+  (19 more passing: `validation.test.js` +9, new `termDatesByCalendar.test.jsx` 10);
+  build clean; lint unchanged at 192. Backend `tests/smoke_admin.py` +21 checks with
+  "today" pinned. Removing the calendar filter, the submit check, the visible-only
+  payload, the past-date rule and the blank-clears handling each turned a test red.
+  **Owed:** the owner's browser pass — note the local app calls the live API, so the
+  server-side checks apply only once the backend branch is deployed.
+
+## Share to Teachers — 2026-12-07 (branch `feat/share-template-to-teachers` in web and backend, not merged)
+- [~] **Saved Templates' "Share with school" is replaced by Share to Teachers.** The old
+  button was refused for every account made through the app ("Only a teacher who belongs
+  to a school can share a template school-wide"): the server read the teacher's school
+  from the legacy SQL user, whose school is always the placeholder, never from the
+  Firestore profile. Now the owner of a template picks colleagues in a popup (the same
+  teachers the Account page's **Your School** card lists, `useSchoolColleagues`), and each
+  gets a **copy** as it is now, not a live link. The colleague sees it under **Shared with
+  you** on Grade Configuration, and in the teacher bell, with **Save Template** (becomes
+  their own private template; a name clash is saved as "Name (from Sender)") or **Decline &
+  Remove**. A template already marked school-wide keeps **Make private**. Server half
+  **(cross-repo)**: `POST /api/grading-templates/{id}/share`,
+  `GET /api/grading-templates/shares`, `POST …/shares/{id}/accept`,
+  `DELETE …/shares/{id}`, over a new server-only `grading_template_shares` collection
+  (closed to clients by the rules' catch-all, so no rules change); the recipients are
+  checked against the Your School rule from the Firestore profile, all or nothing; a
+  school purge removes shares sent by or to its staff.
+- Verified locally only: new `templateSharing.test.jsx` (15); `npm run test` 20 failures
+  in 11 files, the same files that fail on `main`, none touched here; build clean; lint 0
+  errors on the touched files. Backend: new `tests/smoke_template_sharing.py` (fails
+  against `main`'s `grading.py`), `tests/test_school_scope_purge.py` (+3 documents; fails
+  without the `school_scope.py` change), `smoke_grading_templates.py` and
+  `smoke_grading.py` unchanged and passing. Browser (owner, 2026-12-07): the popup opened
+  on a template and listed the school's teachers with the checkbox and "Share with 1".
+  **Owed:** pressing Share end to end — the local app reached the deployed API, which does
+  not have the new routes yet, and a local Flask needs the service-account key to verify
+  sign-ins. Test share → bell → Save / Decline once the backend branch is deployed.
+## Syllabus: View, Drafts and a save-or-discard popup — 2026-12-07 (branch `feat/syllabus-view-and-drafts`, web only, not merged)
+- [x] Each syllabus card gains **View**, a read-only page (details, applied classes,
+  modules, objectives, MELC codes, materials) with Edit and Delete. A new syllabus, or a
+  saved draft, can be kept with **Save as Draft** (`status: 'draft'` on `syllabi/{id}`; no
+  `status` reads as published, so nothing migrates). A draft needs no title, is applied to
+  no class (ticked classes are stored and applied on Save Syllabus), lists under a
+  **Drafts** tab, and is hidden from the Quizzes pages' syllabus lists. Leaving the editor
+  with something to lose (Back, Cancel, any link, tab close) asks Keep Editing / Discard /
+  Save as Draft, or Save Changes / Discard Changes on a published syllabus, which is never
+  offered as a draft. It replaces the T-102 prompt that only covered an unsaved AI draft.
+- Verified: `syllabusStatus.test.js`, `syllabusLeave.test.js`,
+  `syllabusViewAndDrafts.test.jsx` (38); `npm run test` has the same 22 failures as `main`
+  and none new; lint has no new errors; build clean. Browser, by the owner on localhost:
+  the Syllabi / Drafts tabs, View on each card and the Save This Syllabus? popup.
+## Performance tab opens in about 3 seconds, not 20 — 2026-12-07 (branch `fix/performance-tab-load`, web only, not merged)
+- [x] The automatic quiz-score post (`useAutoPostScores`) ran `syncQuizToClassRecord` once
+  per quiz, in sequence: each re-read the gradebook, class and roster, rewrote its column
+  even when nothing had changed and re-ran `syncEntries` — about 17 round trips per quiz,
+  on every visit. `syncClassQuizScores` now does one pass per class: shared reads once,
+  quizzes posted side by side, an up-to-date column left alone, `syncEntries` once and only
+  if something was written, and no repeat for the same class within 2 minutes
+  (`AUTO_POST_FRESH_MS`). Performance reads its data in two parallel rounds, starts the
+  quiz list at once and has its own cache key under `['fs-record', classId]`;
+  `fetchUsersByIds` sends its 10-id chunks together and `fetchQuizzes` reads quizzes and
+  classes together. The Post scores button is unchanged. Record's "N posted just now"
+  now counts changed scores only.
+- Verified: 20 new tests, each seen failing first; `npm run test` has the same 22 failures
+  as `main` and none new; lint clean on the changed files; build clean. Browser, by the
+  owner on localhost: MATH101 · 3A's Performance tab loaded in about 3 s (it took 20–22 s).
+## At-risk panel: accuracy, subject, severity tiers, View details — 2026-12-08 (web only, owner-approved; replaces the 2026-12-07 "Students to check on" card above)
+- [x] The Performance tab's panel is **Predicted at risk · {subject}** with a **Model
+  accuracy: 87.25%** pill: held-out accuracy of `risk-rf-v1` on synthetic data, from
+  `C:\CAPSTONE\ACTIVKLASS_RISK_MODEL_ACCURACY_REPORT.md`, reproduced twice with identical
+  output by `scripts/evaluate_risk_model.py`. It is shown only while the backend reports that
+  model version and source; any other model reads "not measured". Students are listed as
+  **High risk** (≥ 0.50, the backend flag) in red or **Moderate risk** (0.35–0.50) in amber,
+  with the score at two decimals. **Why:** chips hold only the risk factors, grade and quiz
+  first; the record counts sit on a muted line under them. Each student links to Scaffold
+  Topics for their topic mastery (**View details →**). Not-scored students sit in a
+  collapsed list with what is missing. The plain error message (d49754c) is kept. The word
+  "provisional" is gone from the app: the Students page badges read High/Moderate/Low risk
+  and the Grade Config preview says "not final". No threshold or model change.
+- Verified: `PredictedRisk.test.jsx` 15/15 (10 fail against the old panel),
+  `studentsRiskBadge.test.jsx`, `PreviewPanel.test.jsx`; `npm run test` on origin/main
+  f76c580 has the same 36 failures with and without this change, none new; build clean;
+  lint has no new errors. Browser: the panel and badges rendered in headless Chrome with
+  synthetic students and the app's built CSS. **Not driven** on the live Performance tab,
+  because there the prediction call writes `student_performance` and can send real
+  guardians HIGH RISK notifications.

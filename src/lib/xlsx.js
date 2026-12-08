@@ -23,16 +23,23 @@ async function excel() {
  * its longest text. `columns` are the lowercase keys the uploader parses; the
  * uppercasing is presentation only (the parser lowercases headers anyway).
  * `rows` is optional — the upload templates ship headers only.
+ *
+ * `options`: `sheetName` (default "Template"), and `textColumns`, the
+ * 0-based indexes of columns to format as Text. A Text column keeps an ID
+ * exactly as typed -- Excel otherwise turns a long run of digits (an LRN) into
+ * 1.2E+11 and drops leading zeros -- and the format also covers cells the
+ * person fills in later, not only the ones written here.
  */
-export async function downloadXlsx(filename, columns, rows = []) {
+export async function downloadXlsx(filename, columns, rows = [], { sheetName = 'Template', textColumns = [] } = {}) {
   const ExcelJS = await excel()
   const wb = new ExcelJS.Workbook()
-  const ws = wb.addWorksheet('Template')
+  const ws = wb.addWorksheet(sheetName)
   ws.columns = columns.map((c, i) => ({
     header: c.toUpperCase(),
     width: Math.max(c.length, ...rows.map((r) => String(r[i] ?? '').length)) + 4,
   }))
   ws.getRow(1).font = { bold: true }
+  textColumns.forEach((i) => { ws.getColumn(i + 1).numFmt = '@' })
   rows.forEach((r) => ws.addRow(r))
 
   const buffer = await wb.xlsx.writeBuffer()

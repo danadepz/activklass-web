@@ -11,11 +11,13 @@ import { ArrowRight, Sparkles, BookOpen, Lock, Eye, EyeOff, Plus, ChevronLeft } 
 import { navy, navyDeep, ink, gold, goldDeep, muted, faint, green, blueText, red, line, serif, mono, sansFamily as sans } from '@/theme'
 import { useTeacherClasses } from '@/hooks/useTeacherClasses'
 import { useSyllabi } from '@/hooks/useSyllabi'
+import { publishedSyllabi } from '@/lib/syllabusStatus'
 import { bankQuestions, filterBankedQuestions, useBankedQuestions } from '@/hooks/useBankedQuestions'
 import { describeBankResult } from '@/lib/questionBank'
 import { SCORING_POLICIES, describePostScoresLine, describeSyncResult, quizzesToAutoPost } from '@/lib/quizToRecord'
 import { describeWindow, fromQuiz } from '@/lib/deliverables'
 import { topicOptions, topicPatch } from '@/lib/quizTopics'
+import { curriculumForAny, curriculumLabel } from '@/lib/topicCurriculum'
 import { LAB, componentTrack, hasLab } from '@/lib/grading'
 import {
   DETAIL_OPTIONS,
@@ -46,6 +48,8 @@ import {
 import { discardAttempt, grantExtraAttempt, setStudentQuizAccess, unlockAttempt } from '@/hooks/useAttemptSession'
 import { removeQuizFromAllRecords, syncQuizToAllRecords, syncQuizToClassRecord, useAutoPostScores } from '@/hooks/useQuizRecordSync'
 import { applyScoringEdits, applyWordingEdits, backToDraftRefusal, describeRegrade, wordingEditError } from './quizWording'
+import { deferredBank, isUnconfirmedNewQuiz, leaveGuardMode, leaveTarget, withoutNewQuiz } from './quizLeaveGuard'
+import SaveOrDiscardQuizDialog from './SaveOrDiscardQuizDialog'
 import { api } from '@/lib/api'
 import { confirmDialog, promptDialog } from '@/components/ui/dialogs'
 import { fetchClassExcusals, fetchExcusalEvents, setQuizExcusal } from '@/lib/quizExcusals'
@@ -273,7 +277,9 @@ export function toPayload(q) {
   return base
 }
 
-export function QuestionCard({ q, index, update, remove, moveUp, moveDown, saveToBank, showBankAction = true, showStructureActions = true }) {
+export function QuestionCard({ q, index, update, remove, moveUp, moveDown, saveToBank, showBankAction = true, showStructureActions = true, curriculumRefs = [] }) {
+  // The teacher-confirmed curriculum match for the objective this question names.
+  const objectiveCurriculum = q.objective ? curriculumLabel(curriculumRefs.filter((row) => row.objective === q.objective.trim())) : ''
   const [bankIt, banking] = useAsyncAction(saveToBank)
   const setOptions = (options) => update({ options })
   return (
@@ -318,6 +324,11 @@ export function QuestionCard({ q, index, update, remove, moveUp, moveDown, saveT
       {q.ai_generated && !q.off_objective && q.objective && (
         <p style={{ margin: '8px 0 0', fontSize: 11.5, color: faint, lineHeight: 1.5 }}>
           Assesses: {q.objective}
+        </p>
+      )}
+      {objectiveCurriculum && (
+        <p style={{ margin: '4px 0 0', fontSize: 11.5, color: faint, lineHeight: 1.5 }}>
+          Curriculum (teacher-confirmed): {objectiveCurriculum}
         </p>
       )}
 
@@ -1810,6 +1821,13 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
   const [isImportModalOpen, setIsImportModalOpen] = useState(false)
 
   const dirty = builderSnapshot(settings, assignedClassIds, questions) !== savedSnapshot
+  /* A quiz that was just generated or created is already in Firestore, so
+     `dirty` is false the moment it opens. Until the teacher keeps it, leaving
+     asks Save as Draft or Discard instead (quizLeaveGuard.js). */
+  const unconfirmed = isUnconfirmedNewQuiz(location.state)
+  const guardMode = leaveGuardMode({ dirty, unconfirmed })
+  const [leaveTo, setLeaveTo] = useState(null)
+  const [leaving, setLeaving] = useState(null)
   // T-260: what stops this quiz being published, shown beside Publish.
   const publishBlocker = quizPublishError({ title: settings.title, questions, classIds: assignedClassIds })
 
@@ -1852,6 +1870,8 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
   // from is not ticked. Shown as its own row, kept on save, so unticking a
   // class does not silently unfile the quiz.
   const topicOrphaned = !!settings.topic_id && !topicChoices.some((t) => t.id === settings.topic_id)
+  // Confirmed curriculum matches of the picked sub-module (lib/topicCurriculum.js).
+  const topicCurriculum = curriculumForAny(Object.values(syllabusByClass).map((s) => s?.data), settings.topic_id)
 
   /* Everything below exists because the most expensive thing this screen can
      do is lose questions a teacher typed by hand. Authoring a quiz is twenty
@@ -1859,34 +1879,36 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
      pressed, and there was nothing between that state and a stray click. */
 
   // Reload, tab close, and navigation out of the SPA. The browser shows its
-  // own wording; assigning returnValue is what still arms it in Chrome.
+  // own wording; assigning returnValue is what still arms it in Chrome. For a
+  // new quiz it is the only warning a closing tab gets: the quiz then stays in
+  // Drafts, as every quiz did before the Save-or-Discard popup.
   useEffect(() => {
-    if (!dirty) return
+    if (!guardMode) return
     const warn = (e) => {
       e.preventDefault()
       e.returnValue = ''
     }
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
-  }, [dirty])
+  }, [guardMode])
 
-  /* In-app navigation -- the sidebar, the breadcrumb, any <Link> on the page.
-     React Router's own useBlocker needs a data router and main.jsx mounts
-     <BrowserRouter>, so this intercepts the click instead: capture phase, so
-     it runs before Link's handler and can stop the navigation rather than
-     undo it. Only armed while there is something to lose. */
+  /* In-app navigation -- the sidebar, the breadcrumb, Back to Quizzes, any
+     <Link> on the page. React Router's own useBlocker needs a data router and
+     main.jsx mounts <BrowserRouter>, so this intercepts the click instead:
+     capture phase, so it runs before Link's handler and can stop the
+     navigation rather than undo it. Only armed while there is something to
+     lose. Which clicks count as leaving is leaveTarget (quizLeaveGuard.js). */
   useEffect(() => {
-    if (!dirty) return
+    if (!guardMode) return
     const intercept = (e) => {
-      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
-      const anchor = e.target.closest?.('a[href]')
-      if (!anchor || anchor.target === '_blank' || anchor.hasAttribute('download')) return
-      const href = anchor.getAttribute('href')
-      // In-app routes only: '//host' is another origin, and a link back to
-      // this same quiz is not leaving.
-      if (!href?.startsWith('/') || href.startsWith('//') || href === window.location.pathname) return
+      const href = leaveTarget(e, window.location.pathname)
+      if (!href) return
       e.preventDefault()
       e.stopPropagation()
+      if (guardMode === 'save-or-discard') {
+        setLeaveTo(href)
+        return
+      }
       confirmDialog({
         title: 'Leave Without Saving?',
         message: 'This quiz has changes that have not been saved. Leaving now discards them.',
@@ -1898,7 +1920,7 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
     }
     document.addEventListener('click', intercept, true)
     return () => document.removeEventListener('click', intercept, true)
-  }, [dirty, navigate])
+  }, [guardMode, navigate])
 
   // Goes through the same path as auto-banking, so one 💾 click and a whole
   // generated quiz obey the same duplicate rule. It used to file the question
@@ -2005,6 +2027,7 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
     try {
       await persist()
       setSavedSnapshot(builderSnapshot(settings, assignedClassIds, questions))
+      await confirmNewQuiz()
       refetch()
       setSaved(true)
       setTimeout(() => setSaved(false), 2500)
@@ -2012,6 +2035,73 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
       setError(err.message)
     } finally {
       setSaving(false)
+    }
+  }
+
+  /**
+   * The teacher has kept a quiz that was just created: drop the new-quiz
+   * marker so leaving stops asking Save or Discard, and run the Quiz Bank save
+   * the Generate dialog deferred. Replacing the history entry, rather than
+   * holding a flag in React state, is what stops browser Back to this page
+   * asking again. A bank failure does not undo the save.
+   */
+  async function confirmNewQuiz() {
+    if (!unconfirmed) return
+    const bank = deferredBank(location.state)
+    navigate(`${location.pathname}${location.search}`, { replace: true, state: withoutNewQuiz(location.state) })
+    if (!bank) return
+    try {
+      const result = await bankQuestions({
+        teacherId: profile?.id,
+        questions: questions.map(toPayload),
+        topicId: bank.topicId ?? null,
+        topicLabel: bank.topicLabel ?? null,
+        syllabusId: bank.syllabusId ?? null,
+        origin: 'ai_generated',
+        sourceQuizId: quiz.id,
+      })
+      toast.success(describeBankResult(result))
+    } catch (err) {
+      toast.error(`Quiz saved, but the Quiz Bank save failed: ${err.message}`)
+    }
+  }
+
+  async function saveAndLeave() {
+    const href = leaveTo
+    setLeaving('save')
+    try {
+      await persist()
+      setSavedSnapshot(builderSnapshot(settings, assignedClassIds, questions))
+      await confirmNewQuiz()
+      setLeaveTo(null)
+      refetch()
+      toast.success('Quiz saved to your drafts.')
+      navigate(href)
+    } catch (err) {
+      setLeaveTo(null)
+      setError(err.message)
+      toast.error(`Could not save the quiz: ${err.message}`)
+    } finally {
+      setLeaving(null)
+    }
+  }
+
+  // Nothing was banked yet -- the bank save waits for confirmNewQuiz -- so
+  // deleting the quiz and its key leaves nothing behind.
+  async function discardAndLeave() {
+    const href = leaveTo
+    setLeaving('discard')
+    try {
+      await deleteQuizWithKey(quiz.id)
+      setLeaveTo(null)
+      toast.success('Quiz discarded.')
+      navigate(href)
+    } catch (err) {
+      setLeaveTo(null)
+      setError(err.message)
+      toast.error(`Could not discard the quiz: ${err.message}`)
+    } finally {
+      setLeaving(null)
     }
   }
 
@@ -2063,6 +2153,9 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
     try {
       // First save draft state changes to both db
       await persist()
+      // Saved is kept: a new quiz stops asking Save or Discard from here,
+      // whether or not the publish below goes through.
+      await confirmNewQuiz()
 
       if (quiz._protectedRemediationAssessment) {
         setSavedSnapshot(builderSnapshot(settings, assignedClassIds, questions))
@@ -2123,6 +2216,13 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
 
   return (
     <div>
+      <SaveOrDiscardQuizDialog
+        open={leaveTo !== null}
+        busy={leaving}
+        onSave={saveAndLeave}
+        onDiscard={discardAndLeave}
+        onStay={() => setLeaveTo(null)}
+      />
       {returnNotice && remediationPath && (
         <div role="status" className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3" data-testid="remediation-return-notice">
           <span style={{ fontSize: 13, color: ink }}>Quiz published. Returning to the remediation plan in 3 seconds.</span>
@@ -2186,6 +2286,11 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
                 ? 'The assigned class has no syllabus yet, so there is nothing to file this under.'
                 : 'Files the quiz under this sub-module on the Modules tab and Scaffold Topics, and in the student’s review guide. Any quiz — generated or written by hand — can be moved here.'}
           </p>
+          {topicCurriculum.length > 0 && (
+            <p style={{ fontSize: 12, color: muted, margin: '4px 0 0', lineHeight: 1.5 }}>
+              Curriculum (teacher-confirmed on the syllabus): {curriculumLabel(topicCurriculum)}
+            </p>
+          )}
         </div>
         <div>
           <label style={labelStyle}>Instructions (Optional)</label>
@@ -2378,6 +2483,7 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
           moveUp={() => i > 0 && setQuestions(questions.map((x, j) => (j === i - 1 ? questions[i] : j === i ? questions[i - 1] : x)))}
           moveDown={() => i < questions.length - 1 && setQuestions(questions.map((x, j) => (j === i ? questions[i + 1] : j === i + 1 ? questions[i] : x)))}
           saveToBank={() => handleSaveToBank(q)}
+          curriculumRefs={topicCurriculum}
         />
       ))}
 
@@ -3133,8 +3239,10 @@ export default function QuizBuilderPage() {
     },
   })
 
-  // Load all syllabi
-  const { data: syllabi } = useSyllabi()
+  // Load all syllabi, less the drafts (owner decision 2026-12-07): a draft is
+  // unfinished and applied to no class, so it offers no topics or bank folders.
+  const { data: syllabiData } = useSyllabi()
+  const syllabi = syllabiData && publishedSyllabi(syllabiData)
 
   // Load all teacher classes
   const { data: classes } = useTeacherClasses()

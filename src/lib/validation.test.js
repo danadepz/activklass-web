@@ -11,6 +11,7 @@ import {
   submissionNoteError, SUBMISSION_NOTE_MAX,
   subjectCodeError, SUBJECT_CODE_MAX, sectionError, SECTION_MAX, subjectError, SUBJECT_MAX,
   announcementError, ANNOUNCEMENT_MAX, truncateForDisplay,
+  termEndFields, termDatesError, addDaysIso,
 } from './validation'
 import { TASK_KINDS } from './deliverables'
 
@@ -562,5 +563,66 @@ describe('truncateForDisplay', () => {
     const huge = 'x'.repeat(100)
     truncateForDisplay(huge, 10)
     expect(huge.length).toBe(100)
+  })
+})
+
+describe('term end dates (admin Term End Dates card)', () => {
+  const TODAY = '2026-01-15'
+
+  it('asks each academic calendar only for the terms it uses', () => {
+    expect(termEndFields('school_year')).toEqual(['school_year_end'])
+    expect(termEndFields('semestral')).toEqual(['first_sem_end', 'second_sem_end', 'summer_end'])
+    // Classes can only be 1st, 2nd or Summer, so trimestral uses the same.
+    expect(termEndFields('trimestral')).toEqual(['first_sem_end', 'second_sem_end', 'summer_end'])
+    // A school with no calendar on record keeps every date.
+    expect(termEndFields(undefined)).toEqual(['school_year_end', 'first_sem_end', 'second_sem_end', 'summer_end'])
+  })
+
+  it('counts days across month and year ends', () => {
+    expect(addDaysIso('2026-12-31', 1)).toBe('2027-01-01')
+    expect(addDaysIso(TODAY, 730)).toBe('2028-01-15')
+  })
+
+  it('refuses a changed end date in the past, including the 1997 date saved in testing', () => {
+    expect(termDatesError({ school_year_end: '2026-01-14' }, {}, TODAY))
+      .toBe("School Year End (K-12) can't be in the past. Choose today or a later date.")
+    expect(termDatesError({ second_sem_end: '1997-01-17' }, {}, TODAY))
+      .toBe("2nd Semester End can't be in the past. Choose today or a later date.")
+  })
+
+  it('allows today and exactly two years ahead, refuses a day past that', () => {
+    expect(termDatesError({ school_year_end: TODAY }, {}, TODAY)).toBe('')
+    expect(termDatesError({ school_year_end: '2028-01-15' }, {}, TODAY)).toBe('')
+    expect(termDatesError({ school_year_end: '2028-01-16' }, {}, TODAY))
+      .toBe("School Year End (K-12) can't be more than 2 years from today.")
+  })
+
+  it('does not re-check a saved date that has since passed', () => {
+    const saved = { first_sem_end: '2025-10-01', second_sem_end: '2026-03-15' }
+    expect(termDatesError({ first_sem_end: '2025-10-01', second_sem_end: '2026-03-20' }, saved, TODAY)).toBe('')
+  })
+
+  it('lets a blank date through, since a blank clears it', () => {
+    expect(termDatesError({ school_year_end: '' }, { school_year_end: '2026-06-30' }, TODAY)).toBe('')
+  })
+
+  it('keeps the semester ends in order: 1st, 2nd, then midyear/summer', () => {
+    expect(termDatesError({ first_sem_end: '2026-05-01', second_sem_end: '2026-03-01' }, {}, TODAY))
+      .toBe('2nd Semester End must come after 1st Semester End.')
+    expect(termDatesError({ second_sem_end: '2026-06-01', summer_end: '2026-05-01' }, {}, TODAY))
+      .toBe('Midyear / Summer End must come after 2nd Semester End.')
+    // With the 2nd semester blank, summer is still judged against the 1st.
+    expect(termDatesError({ first_sem_end: '2026-06-01', second_sem_end: '', summer_end: '2026-05-01' }, {}, TODAY))
+      .toBe('Midyear / Summer End must come after 1st Semester End.')
+    expect(termDatesError({ first_sem_end: '2026-05-01', second_sem_end: '2026-10-01', summer_end: '2026-12-01' }, {}, TODAY)).toBe('')
+  })
+
+  it('leaves the order alone on a K-12 save that sends no semester dates', () => {
+    const staleSemesters = { first_sem_end: '2026-09-18', second_sem_end: '1997-01-17' }
+    expect(termDatesError({ school_year_end: '2026-06-30' }, staleSemesters, TODAY)).toBe('')
+  })
+
+  it('refuses something that is not a real day', () => {
+    expect(termDatesError({ summer_end: '2026-02-30' }, {}, TODAY)).toBe('Midyear / Summer End: enter a real date.')
   })
 })

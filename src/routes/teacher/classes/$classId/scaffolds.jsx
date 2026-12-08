@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { collection, doc, getDoc, getDocs, query, serverTimestamp, where } from 'firebase/firestore'
-import { loadQuizWithKey } from '@/lib/quizAnswerKey'
+import { loadQuizWithKey, writeQuizWithKey } from '@/lib/quizAnswerKey'
 import { db } from '@/lib/firebase'
 import { draftToQuestions, generateQuiz, generateScaffoldMaterials } from '@/lib/ai'
+import { curriculumFor, curriculumLabel } from '@/lib/topicCurriculum'
+import { confirmedRelatedTopics } from '@/lib/topicRelations'
 import { classEducationalContext } from '@/lib/classForm'
 import { scaffoldRecipients } from '@/features/classes/scaffoldInitiation'
 import { scaffoldMaterialRequest } from '@/features/classes/scaffoldMaterialRequest'
@@ -54,6 +56,7 @@ import { confirmDialog } from '@/components/ui/dialogs'
 import { toast } from '@/components/ui/toast'
 import { SkeletonList } from '@/components/ui/Skeleton'
 import { MetricCard } from '@/components/ui/Card'
+import { CLASS_DEVELOPING_SHARE, CLASS_MASTERED_SHARE, classTopicMastery, masteryThreshold, studentBand } from '@/lib/mastery'
 import BloomsBreakdown from '@/components/BloomsBreakdown'
 import { aggregateBloomPerformance } from '@/lib/bloomsPerformance'
 import { useDialogBehavior } from '@/components/ui/useDialogBehavior'
@@ -65,11 +68,14 @@ import { quizPublishError } from '@/lib/validation'
 import { resolveSyllabus } from './classSyllabus'
 import InfoTooltip from './InfoTooltip'
 
-const PASS = 75 // an attempt at/above this % counts as mastered for that student
-
 async function loadScaffolds(classId) {
-  const classSnap = await getDoc(doc(db, 'classes', classId))
+  const [classSnap, gradebookSnap] = await Promise.all([
+    getDoc(doc(db, 'classes', classId)),
+    getDoc(doc(db, 'gradebooks', classId)).catch(() => null),
+  ])
   const clazz = classSnap.exists() ? classSnap.data() : null
+  // The class's own pass mark is the mastery threshold (lib/mastery.js).
+  const threshold = masteryThreshold(gradebookSnap?.exists() ? gradebookSnap.data() : null)
 
   // syllabus_id first, per-class document second (classSyllabus.js): a
   // remediation must carry topic ids from the document the student reads, or
@@ -86,6 +92,9 @@ async function loadScaffolds(classId) {
           title: t.title,
           moduleTitle: m.title,
           objectives: (t.learning_objectives ?? t.objectives ?? []).filter((o) => typeof o === 'string' && o.trim()),
+          curriculum_refs: t.curriculum_refs,
+          related_topic_ids: t.related_topic_ids,
+          related_topic_links: t.related_topic_links,
         })),
       )
     }
@@ -96,6 +105,7 @@ async function loadScaffolds(classId) {
     ...(syl?.modules ?? []).flatMap((m) => (m.topics ?? []).map((t) => ({ ...t, moduleTitle: m.title }))),
     ...extraTopics,
   ]
+  const topicPool = { modules: [{ topics: allTopicSources }] }
   for (const t of allTopicSources) {
     if (t.id && !knownTopicIds.has(t.id)) {
       knownTopicIds.add(t.id)
@@ -104,6 +114,10 @@ async function loadScaffolds(classId) {
         title: t.title,
         moduleTitle: t.moduleTitle,
         objectives: (t.learning_objectives ?? t.objectives ?? []).filter((o) => typeof o === 'string' && o.trim()),
+        // Teacher-confirmed curriculum matches; stale ones never come back.
+        curriculum: curriculumFor(t),
+        // Teacher-confirmed related sub-modules only (lib/topicRelations.js).
+        relatedTopics: confirmedRelatedTopics(topicPool, t.id),
       })
     }
   }
@@ -173,13 +187,13 @@ async function loadScaffolds(classId) {
     }
     const pcts = Object.values(bestByStudent)
     if (!pcts.length) continue // no graded submissions yet — can't compute mastery
-    const mastery = Math.round(pcts.reduce((s, x) => s + x, 0) / pcts.length)
-    const affectedIds = Object.entries(bestByStudent)
-      .filter(([, p]) => p < PASS)
-      .map(([sid]) => sid)
+    const classMastery = classTopicMastery(bestByStudent, threshold)
+    const affectedIds = classMastery.belowIds
     rows.push({
       ...topic,
-      mastery,
+      // The class average, still what a remediation plan records as evidence.
+      mastery: classMastery.average,
+      classMastery,
       quizCount: tq.length + raList.length,
       attemptCount,
       studentsAffected: affectedIds.length,
@@ -212,6 +226,7 @@ async function loadScaffolds(classId) {
   }
   return {
     rows,
+    threshold,
     // The syllabus topics themselves, for the practice-quiz fence: a plan
     // remembers only its topic's id and title, not the objectives.
     topics,
@@ -252,10 +267,59 @@ function completionOf(plan, attemptsByQuiz, quizzes) {
   return { rows, completed: rows.filter((r) => r.completed).length, total: rows.length }
 }
 
-function bucketOf(m) {
-  if (m < 60) return 'needs'
-  if (m < 80) return 'developing'
-  return 'mastered'
+/* A topic row's class band. Rows built before classMastery existed (tests,
+   cached data) fall back to banding the average. */
+function topicBand(row, threshold) {
+  return row.classMastery?.band ?? studentBand(row.mastery, threshold)
+}
+
+/* Share of students who mastered the topic; sorts and fills the bars. */
+function shareOf(row) {
+  return row.classMastery?.share ?? row.mastery ?? 0
+}
+
+const BAND_STYLE = {
+  mastered: { label: 'Mastered', color: green },
+  developing: { label: 'Developing', color: goldDeep },
+  needs: { label: 'Needs work', color: red },
+  none: { label: 'No score', color: faint },
+}
+
+/* "15 / 22 mastered" -- the class figure. The average sits beside it. */
+function ClassMasteryFigure({ row, color }) {
+  const cm = row.classMastery
+  if (!cm) return <span style={{ ...mono, fontSize: 13, fontWeight: 700, color }}>{row.mastery}%</span>
+  return (
+    <span style={{ ...mono, fontSize: 12.5, color: muted }}>
+      <strong style={{ color, fontSize: 13.5 }}>{cm.mastered} / {cm.assessed}</strong> mastered ({cm.share}%) · avg {cm.average}%
+    </span>
+  )
+}
+
+/* Each student's best score on the topic, lowest first, behind a toggle. */
+function TopicStudents({ row, nameById, threshold }) {
+  const entries = Object.entries(row.evidenceByStudent ?? {})
+    .filter(([, p]) => p != null)
+    .sort(([, a], [, b]) => a - b)
+  if (!entries.length) return null
+  return (
+    <details style={{ marginTop: 10 }}>
+      <summary style={{ cursor: 'pointer', fontSize: 12.5, fontWeight: 700, color: navy }}>
+        Show students ({entries.length})
+      </summary>
+      <ul style={{ listStyle: 'none', margin: '8px 0 0', padding: 0, display: 'grid', gap: 4 }} aria-label={`Students on ${row.title}`}>
+        {entries.map(([sid, pct]) => {
+          const band = BAND_STYLE[studentBand(pct, threshold)]
+          return (
+            <li key={sid} className="flex items-center justify-between gap-3" style={{ fontSize: 12.5, color: ink }}>
+              <span>{nameById[sid] ?? sid}</span>
+              <span style={{ ...mono, color: band.color, fontWeight: 700 }}>{Math.round(pct)}% · {band.label}</span>
+            </li>
+          )
+        })}
+      </ul>
+    </details>
+  )
 }
 
 function SectionHead({ dot, title, note }) {
@@ -1027,6 +1091,7 @@ function RemediationEditor({ plan, quizzes, attemptsByQuiz, nameById, rosterIds,
           </button>
           <span style={{ fontSize: 11.5, color: muted }}>{plan.mastery_at_creation == null ? 'Teacher-selected support; no assessment evidence is used.' : targetedEvidence.hasScoredEvidence ? 'Recorded results guide this draft; pending work is excluded.' : 'No finalized scored evidence is available; this draft will use the selected topic and objectives.'} Generated content is for your review and editing.</span>
         </div>
+        {curriculumLabel(plan.curriculum_refs) && <p className="mt-3" style={{ fontSize: 12, color: muted }}>Curriculum (confirmed on the syllabus when this plan was made): {curriculumLabel(plan.curriculum_refs)}</p>}
         {(syllabusTopics.find((item) => item.id === plan.topic_id)?.objectives ?? []).length > 0 && <fieldset className="mt-3 rounded-lg border p-3" style={{ borderColor: 'rgba(14,42,92,0.14)' }}><legend style={{ fontSize: 12, fontWeight: 700, color: muted }}>Learning objectives (optional)</legend>{syllabusTopics.find((item) => item.id === plan.topic_id).objectives.map((objective) => <label key={objective} className="flex items-start gap-2 py-1" style={{ fontSize: 12, color: ink }}><input type="checkbox" checked={selectedObjectives.includes(objective)} onChange={() => setSelectedObjectives((old) => old.includes(objective) ? old.filter((x) => x !== objective) : [...old, objective])} />{objective}</label>)}</fieldset>}
         {materialsSaved && <p role="status" aria-live="polite" style={{ fontSize: 11.5, color: green, margin: '6px 0 0' }}>Private draft saved automatically.</p>}
         {materialsError && <p role="alert" style={{ fontSize: 12, color: red, margin: '6px 0 0' }}>{materialsError}</p>}
@@ -1319,6 +1384,7 @@ export default function ScaffoldTopicsPage() {
         topicTitle: topic.title,
         targetStudentIds: targets,
         mastery: mode === 'teacher' ? null : recordedMastery,
+        curriculumRefs: topic.curriculum ?? [],
       })
       await refresh()
       setEditingPlan(newRemediationPlanEditorState(ref.id, {
@@ -1328,6 +1394,7 @@ export default function ScaffoldTopicsPage() {
         topicTitle: topic.title,
         targetStudentIds: targets,
         mastery: mode === 'teacher' ? null : recordedMastery,
+        curriculumRefs: topic.curriculum ?? [],
       }))
     } catch (err) {
       setError(err.message)
@@ -1460,7 +1527,12 @@ export default function ScaffoldTopicsPage() {
     setBusy(`materials:${plan.id}`)
     setError(null)
     try {
-      return await generateScaffoldMaterials(scaffoldMaterialRequest({ plan, evidence, objectives, clazz: data?.clazz }))
+      // The plan's snapshot first; an older plan without one uses the topic's current matches.
+      const curriculumRefs = plan.curriculum_refs?.length
+        ? plan.curriculum_refs
+        : (data?.topics ?? []).find((t) => t.id === plan.topic_id)?.curriculum ?? []
+      const relatedTopics = (data?.topics ?? []).find((t) => t.id === plan.topic_id)?.relatedTopics ?? []
+      return await generateScaffoldMaterials(scaffoldMaterialRequest({ plan, evidence, objectives, clazz: data?.clazz, curriculumRefs, relatedTopics }))
     } catch (err) {
       setError(err.message)
       throw err
@@ -1510,13 +1582,14 @@ export default function ScaffoldTopicsPage() {
   const hasMatching = focusName ? matchingRows.length > 0 : true
   const rows = hasMatching ? matchingRows : allRows
   const { linkedQuizzes } = data
+  const threshold = data.threshold ?? masteryThreshold(null)
   const focusBanner = (focusName || invalidFocus) && (
     <div className="mb-4 flex flex-wrap items-center justify-between gap-3" style={{ background: 'rgba(245,197,24,0.1)', border: '1px solid rgba(245,197,24,0.4)', borderRadius: 12, padding: '10px 14px' }}>
       <span role={invalidFocus ? 'alert' : undefined} style={{ fontSize: 13.5, color: ink }}>
         {invalidFocus ? 'This student link is invalid or no longer belongs to this class. Clear the filter before creating scaffolding.' : <>
         {hasMatching ? (
           <>
-            Showing the {rows.length} topic{rows.length === 1 ? '' : 's'} where <strong>{focusName}</strong> is below mastery (score under 75%).
+            Showing the {rows.length} topic{rows.length === 1 ? '' : 's'} where <strong>{focusName}</strong> is below mastery (best score under {threshold}%, this class's pass mark).
           </>
         ) : (
           <>
@@ -1533,9 +1606,9 @@ export default function ScaffoldTopicsPage() {
   // When a student is focused, any topic where they are affected belongs in "needs" for that student!
   const needs = rows.filter((r) => focusName
     ? (r.affectedIds ?? []).includes(focusId)
-    : bucketOf(r.mastery) === 'needs').sort((a, b) => a.mastery - b.mastery)
-  const developing = rows.filter((r) => !(focusName && (r.affectedIds ?? []).includes(focusId)) && bucketOf(r.mastery) === 'developing').sort((a, b) => a.mastery - b.mastery)
-  const mastered = rows.filter((r) => !(focusName && (r.affectedIds ?? []).includes(focusId)) && bucketOf(r.mastery) === 'mastered').sort((a, b) => b.mastery - a.mastery)
+    : topicBand(r, threshold) === 'needs').sort((a, b) => shareOf(a) - shareOf(b))
+  const developing = rows.filter((r) => !(focusName && (r.affectedIds ?? []).includes(focusId)) && topicBand(r, threshold) === 'developing').sort((a, b) => shareOf(a) - shareOf(b))
+  const mastered = rows.filter((r) => !(focusName && (r.affectedIds ?? []).includes(focusId)) && topicBand(r, threshold) === 'mastered').sort((a, b) => shareOf(b) - shareOf(a))
 
   // Topics in the syllabus that do not yet have quiz/assessment attempts:
   const untrackedSyllabusTopics = (data.topics ?? []).filter((t) => !allRows.some((r) => r.id === t.id))
@@ -1596,10 +1669,13 @@ export default function ScaffoldTopicsPage() {
       {/* count strip */}
       <div className="mb-[22px] grid grid-cols-2 gap-3.5 lg:grid-cols-4">
         <MetricCard label="Topics tracked" value={rows.length} tint="rgba(14,42,92,0.07)" />
-        <MetricCard label="Needs scaffolding" value={needs.length} sub="below 60% mastery" valueColor={red} tint="rgba(192,57,43,0.07)" />
-        <MetricCard label="Developing" value={developing.length} sub="60–80% mastery" valueColor={goldDeep} tint="rgba(245,197,24,0.15)" />
-        <MetricCard label="Mastered" value={mastered.length} sub="≥ 80% mastery" valueColor={green} tint="rgba(31,138,91,0.1)" />
+        <MetricCard label="Needs scaffolding" value={needs.length} sub={`under ${CLASS_DEVELOPING_SHARE}% of students mastered`} valueColor={red} tint="rgba(192,57,43,0.07)" />
+        <MetricCard label="Developing" value={developing.length} sub={`${CLASS_DEVELOPING_SHARE}–${CLASS_MASTERED_SHARE - 1}% of students mastered`} valueColor={goldDeep} tint="rgba(245,197,24,0.15)" />
+        <MetricCard label="Mastered" value={mastered.length} sub={`${CLASS_MASTERED_SHARE}%+ of students mastered`} valueColor={green} tint="rgba(31,138,91,0.1)" />
       </div>
+      <p style={{ fontSize: 12.5, color: muted, margin: '-10px 0 22px' }}>
+        A student has mastered a topic when their best score on it is at least <strong style={{ color: ink }}>{threshold}%</strong>, this class's pass mark. A topic is mastered when {CLASS_MASTERED_SHARE}% of the students with a score have.
+      </p>
 
       {/* needs scaffolding */}
       {needs.length > 0 && (
@@ -1611,6 +1687,7 @@ export default function ScaffoldTopicsPage() {
                 <div className="mb-3.5 flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <div style={{ fontSize: 16, fontWeight: 700, color: ink }}>{t.title}</div>
+                    {curriculumLabel(t.curriculum) && <div style={{ fontSize: 11.5, color: muted, marginTop: 3 }}>Curriculum: {curriculumLabel(t.curriculum)}</div>}
                     <div className="mt-1 flex items-center gap-2.5" style={{ fontSize: 12, color: muted }}>
                       <span style={{ ...mono, color: blueText, fontWeight: 600 }}>{t.moduleTitle}</span>
                       <span>·</span>
@@ -1618,13 +1695,14 @@ export default function ScaffoldTopicsPage() {
                     </div>
                   </div>
                   <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                    <div style={{ ...serif, fontSize: 26, lineHeight: 1, color: red }}>{t.mastery}%</div>
-                    <div style={{ ...mono, fontSize: 11, color: faint, marginTop: 4 }}>class mastery</div>
+                    <div style={{ ...serif, fontSize: 26, lineHeight: 1, color: red }}>{t.classMastery ? `${t.classMastery.mastered} / ${t.classMastery.assessed}` : `${t.mastery}%`}</div>
+                    <div style={{ ...mono, fontSize: 11, color: faint, marginTop: 4 }}>{t.classMastery ? `students mastered · avg ${t.classMastery.average}%` : 'class mastery'}</div>
                   </div>
                 </div>
                 <div style={{ height: 8, background: 'rgba(192,57,43,0.08)', borderRadius: 999, overflow: 'hidden', marginBottom: 16 }}>
-                  <div style={{ width: `${t.mastery}%`, height: '100%', background: red, borderRadius: 999 }} />
+                  <div style={{ width: `${shareOf(t)}%`, height: '100%', background: red, borderRadius: 999 }} />
                 </div>
+                <div style={{ marginTop: -8, marginBottom: 14 }}><TopicStudents row={t} nameById={data.nameById ?? {}} threshold={threshold} /></div>
 
                 <div style={{ background: 'rgba(63,169,245,0.05)', border: '1px solid rgba(63,169,245,0.25)', borderRadius: 12, padding: '14px 16px' }}>
                   <div className="mb-2 flex items-center gap-2">
@@ -1685,14 +1763,15 @@ export default function ScaffoldTopicsPage() {
           <SectionHead dot={gold} title="Developing" note={`${developing.length} topic${developing.length === 1 ? '' : 's'} · watch`} />
           <div className="overflow-x-auto" style={{ background: '#FFFFFF', border: `1px solid ${line}`, borderRadius: 16 }}>
             {developing.map((t) => (
-              <div key={t.id} className="grid items-center gap-4 min-w-[720px]" style={{ gridTemplateColumns: '1fr 160px 120px 80px 120px', padding: '14px 22px', borderBottom: '1px solid rgba(14,42,92,0.05)' }}>
-                <div style={{ fontSize: 14, fontWeight: 700, color: ink }}>{t.title}</div>
+              <div key={t.id} className="grid items-center gap-4 min-w-[720px]" style={{ gridTemplateColumns: '1fr 160px 110px 240px 120px', padding: '14px 22px', borderBottom: '1px solid rgba(14,42,92,0.05)' }}>
+                <div style={{ fontSize: 14, fontWeight: 700, color: ink }}>{t.title}{curriculumLabel(t.curriculum) && <div style={{ fontSize: 11.5, color: muted, marginTop: 2, fontWeight: 400 }}>Curriculum: {curriculumLabel(t.curriculum)}</div>}</div>
                 <div style={{ ...mono, fontSize: 12, color: blueText, fontWeight: 600 }}>{t.moduleTitle}</div>
-                <div style={{ fontSize: 12, color: muted }}>{t.studentsAffected} need help</div>
-                <div style={{ ...mono, fontSize: 13, fontWeight: 700, color: goldDeep, textAlign: 'right' }}>{t.mastery}%</div>
+                <div style={{ fontSize: 12, color: muted }}>{t.studentsAffected} below {threshold}%</div>
+                <div style={{ textAlign: 'right' }}><ClassMasteryFigure row={t} color={goldDeep} /></div>
                 <div style={{ height: 6, background: 'rgba(14,42,92,0.07)', borderRadius: 999, overflow: 'hidden' }}>
-                  <div style={{ width: `${t.mastery}%`, height: '100%', background: gold, borderRadius: 999 }} />
+                  <div style={{ width: `${shareOf(t)}%`, height: '100%', background: gold, borderRadius: 999 }} />
                 </div>
+                <div style={{ gridColumn: '1 / -1' }}><TopicStudents row={t} nameById={data.nameById ?? {}} threshold={threshold} /></div>
               </div>
             ))}
           </div>
@@ -1709,6 +1788,7 @@ export default function ScaffoldTopicsPage() {
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div>
                     <div style={{ fontSize: 16, fontWeight: 700, color: ink }}>{t.title}</div>
+                    {curriculumLabel(t.curriculum) && <div style={{ fontSize: 11.5, color: muted, marginTop: 3 }}>Curriculum: {curriculumLabel(t.curriculum)}</div>}
                     <div className="mt-1 flex items-center gap-2.5" style={{ fontSize: 12, color: muted }}>
                       <span style={{ ...mono, color: blueText, fontWeight: 600 }}>{t.moduleTitle}</span>
                       <span>·</span>
@@ -1872,12 +1952,12 @@ export default function ScaffoldTopicsPage() {
           <SectionHead dot={green} title="Mastered" note={`${mastered.length} topic${mastered.length === 1 ? '' : 's'} · on track`} />
           <div className="overflow-x-auto" style={{ background: '#FFFFFF', border: `1px solid ${line}`, borderRadius: 16 }}>
             {mastered.map((t) => (
-              <div key={t.id} className="grid items-center gap-4 min-w-[720px]" style={{ gridTemplateColumns: '1fr 180px 80px 120px 90px', padding: '14px 22px', borderBottom: '1px solid rgba(14,42,92,0.05)' }}>
-                <div style={{ fontSize: 14, fontWeight: 700, color: ink }}>{t.title}</div>
+              <div key={t.id} className="grid items-center gap-4 min-w-[720px]" style={{ gridTemplateColumns: '1fr 160px 240px 120px 90px', padding: '14px 22px', borderBottom: '1px solid rgba(14,42,92,0.05)' }}>
+                <div style={{ fontSize: 14, fontWeight: 700, color: ink }}>{t.title}{curriculumLabel(t.curriculum) && <div style={{ fontSize: 11.5, color: muted, marginTop: 2, fontWeight: 400 }}>Curriculum: {curriculumLabel(t.curriculum)}</div>}</div>
                 <div style={{ ...mono, fontSize: 12, color: blueText, fontWeight: 600 }}>{t.moduleTitle}</div>
-                <div style={{ ...mono, fontSize: 13, fontWeight: 700, color: green, textAlign: 'right' }}>{t.mastery}%</div>
+                <div style={{ textAlign: 'right' }}><ClassMasteryFigure row={t} color={green} /></div>
                 <div style={{ height: 6, background: 'rgba(14,42,92,0.07)', borderRadius: 999, overflow: 'hidden' }}>
-                  <div style={{ width: `${t.mastery}%`, height: '100%', background: green, borderRadius: 999 }} />
+                  <div style={{ width: `${shareOf(t)}%`, height: '100%', background: green, borderRadius: 999 }} />
                 </div>
                 <div style={{ textAlign: 'right' }}>
                   <button
@@ -1890,6 +1970,7 @@ export default function ScaffoldTopicsPage() {
                     Teacher-selected support
                   </button>
                 </div>
+                <div style={{ gridColumn: '1 / -1' }}><TopicStudents row={t} nameById={data.nameById ?? {}} threshold={threshold} /></div>
               </div>
             ))}
           </div>

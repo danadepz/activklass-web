@@ -39,6 +39,18 @@ const {
   unlockAttempt,
 } = await import('./useAttemptSession')
 
+describe('startAttempt device binding', () => {
+  it('records this browser as the attempt\'s device (one device per sitting)', async () => {
+    addDocMock.mockClear()
+    await startAttempt({
+      quiz: { id: 'quiz-1' }, classId: 'class-1', studentId: 'student-1', attemptNumber: 1, questions: [{ id: 'q1' }],
+    })
+    const [, payload] = addDocMock.mock.calls[0]
+    expect(payload.device_kind).toBe('web')
+    expect(payload.device_id).toMatch(/^w-[0-9a-f]{24}$/)
+  })
+})
+
 describe('startAttempt metadata snapshot', () => {
   it('captures the presented questions and preserves missing Bloom as Unknown', async () => {
     addDocMock.mockClear()

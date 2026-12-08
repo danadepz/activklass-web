@@ -45,7 +45,7 @@ describe('student directory risk badge', () => {
       <RiskBadge score={0.73} status="scored" training={{ real_data: false }} />,
     )
 
-    expect(html).toContain('High (provisional)')
+    expect(html).toContain('High risk')
     expect(html).toContain('not a validated chance of failing')
     expect(html).toContain('score 73.00%') // owner decision 2026-11-22: two decimals
     // The footnote it pointed to was removed; RISK_CAVEAT now explains the score.
@@ -62,11 +62,11 @@ describe('student directory risk badge', () => {
 
   it('owner examples: the band is read from the unrounded score, the number never contradicts it', () => {
     const shown = (score) => renderToStaticMarkup(<RiskBadge score={score} status="scored" />).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ')
-    expect(shown(0.3499)).toMatch(/Low \(provisional\).*score 34\.99%/)
-    expect(shown(0.35)).toMatch(/Moderate \(provisional\).*score 35\.00%/)
-    expect(shown(0.4999)).toMatch(/Moderate \(provisional\).*score 49\.99%/)
-    expect(shown(0.5)).toMatch(/High \(provisional\).*score 50\.00%/)
-    expect(shown(0.34999)).toMatch(/Low \(provisional\).*score 34\.99%/)
+    expect(shown(0.3499)).toMatch(/Low risk.*score 34\.99%/)
+    expect(shown(0.35)).toMatch(/Moderate risk.*score 35\.00%/)
+    expect(shown(0.4999)).toMatch(/Moderate risk.*score 49\.99%/)
+    expect(shown(0.5)).toMatch(/High risk.*score 50\.00%/)
+    expect(shown(0.34999)).toMatch(/Low risk.*score 34\.99%/)
   })
 
   it('shows the plain caution beside the roster risk labels', () => {

@@ -22,8 +22,8 @@ import {
   weightsValid,
 } from '@/lib/grading'
 import { passingPercentError } from '@/lib/validation'
+import { ShareTemplateDialog, SharedWithYou } from './TemplateSharing'
 import {
-  TEMPLATE_SCOPES,
   countClassesUsing,
   createTemplate,
   deleteTemplate,
@@ -740,6 +740,7 @@ export function TemplatesCard({
   })
   const [error, setError] = useState(null)
   const [saving, setSaving] = useState(false)
+  const [sharing, setSharing] = useState(null) // the template whose Share to Teachers popup is open
   const templates = data?.templates ?? []
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['fs-grading-templates'] })
@@ -843,9 +844,11 @@ export function TemplatesCard({
     if (ok) await run(() => deleteTemplate(t.id))
   }
 
-  async function share(t) {
-    const next = t.scope === 'school' ? 'private' : 'school'
-    await run(() => updateTemplate(t.id, { ...t, scope: next }))
+  // "Share with school" is gone (2026-12-07): the server refused it for every
+  // account made through the app. A template already marked school-wide can
+  // still be made private; everything else is shared to chosen teachers.
+  async function makePrivate(t) {
+    await run(() => updateTemplate(t.id, { ...t, scope: 'private' }))
   }
 
   return (
@@ -933,6 +936,9 @@ export function TemplatesCard({
       )}
 
       <div style={{ height: 1, background: 'rgba(14,42,92,0.06)', margin: '14px 0' }} />
+
+      <SharedWithYou onSaved={refresh} />
+      {sharing && <ShareTemplateDialog template={sharing} onClose={() => setSharing(null)} />}
 
       {isLoading ? (
         <p style={{ fontSize: 13, color: faint, margin: 0 }}>Loading templates…</p>
@@ -1022,9 +1028,15 @@ export function TemplatesCard({
                         <button type="button" onClick={() => rename(t)} disabled={busy || saving} style={templateBtn(muted)}>
                           Rename
                         </button>
-                        <button type="button" onClick={() => share(t)} disabled={busy || saving} style={templateBtn(muted)}>
-                          {t.scope === 'school' ? 'Make private' : 'Share with school'}
-                        </button>
+                        {t.scope === 'school' ? (
+                          <button type="button" onClick={() => makePrivate(t)} disabled={busy || saving} style={templateBtn(muted)}>
+                            Make private
+                          </button>
+                        ) : (
+                          <button type="button" onClick={() => setSharing(t)} disabled={busy || saving} style={templateBtn(muted)}>
+                            Share to Teachers
+                          </button>
+                        )}
                         <button type="button" onClick={() => remove(t)} disabled={busy || saving} style={templateBtn(red)}>
                           Delete
                         </button>
@@ -1040,8 +1052,8 @@ export function TemplatesCard({
 
       <p style={{ fontSize: 11.5, color: faint, margin: '12px 0 0' }}>
         Editing a template never changes a class that already uses it — each class keeps its own copy of
-        the setup, written when you pressed Save &amp; Sync.
-        {' '}{TEMPLATE_SCOPES[1].hint}
+        the setup, written when you pressed Save &amp; Sync. Share to Teachers sends a copy to the colleagues
+        you pick; each decides whether to save it.
       </p>
     </div>
   )

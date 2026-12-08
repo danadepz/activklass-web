@@ -642,6 +642,78 @@ export function announcementError(value) {
   return ''
 }
 
+/* ── term end dates (school admin's Term End Dates card) ──────────────────
+ * A term end date is the day classes archive on (T-138): once it passes, a
+ * teacher's My Classes archives every class in that term. A date typed in the
+ * past (01-17-1997 was saved in testing) archives a whole term at once, so a
+ * CHANGED end date must be today or later and within two years, and the
+ * semester ends must run in order. A date already saved is never re-checked:
+ * one that has simply passed since must not block saving the others.
+ * PUT /api/admin/school enforces the same rules (activklass-backend).
+ */
+export const TERM_END_LABELS = {
+  school_year_end: 'School Year End (K-12)',
+  first_sem_end: '1st Semester End',
+  second_sem_end: '2nd Semester End',
+  summer_end: 'Midyear / Summer End',
+}
+const TERM_END_ORDER = ['first_sem_end', 'second_sem_end', 'summer_end']
+export const TERM_END_MAX_AHEAD_DAYS = 730
+
+/**
+ * The term end dates a school sets, by the academic calendar it registered
+ * with (schools/{id}.academic_calendar). Classes can only be marked 1st,
+ * 2nd or Summer, so a trimestral school uses the semestral dates for now. A
+ * school with no calendar on record (created before registration asked)
+ * keeps every date.
+ */
+export function termEndFields(calendar) {
+  if (calendar === 'school_year') return ['school_year_end']
+  if (calendar === 'semestral' || calendar === 'trimestral') return TERM_END_ORDER
+  return Object.keys(TERM_END_LABELS)
+}
+
+/* A real YYYY-MM-DD day. Local rather than classForm's isCalendarDate:
+   classForm imports this module, so importing back would be a cycle. */
+function isIsoDay(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const [y, m, d] = value.split('-').map(Number)
+  const day = new Date(Date.UTC(y, m - 1, d))
+  return day.getUTCFullYear() === y && day.getUTCMonth() === m - 1 && day.getUTCDate() === d
+}
+
+/** '2026-12-04' plus `days`, as YYYY-MM-DD. */
+export function addDaysIso(iso, days) {
+  const [y, m, d] = iso.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10)
+}
+
+/**
+ * The first problem with a term-dates save, or ''. `next` holds only the
+ * dates being saved (blank clears one), `saved` what the school holds now,
+ * `today` the local date as YYYY-MM-DD.
+ */
+export function termDatesError(next, saved = {}, today) {
+  const latest = addDaysIso(today, TERM_END_MAX_AHEAD_DAYS)
+  for (const [key, label] of Object.entries(TERM_END_LABELS)) {
+    const value = next?.[key]
+    if (!value || value === saved?.[key]) continue
+    if (!isIsoDay(value)) return `${label}: enter a real date.`
+    if (value < today) return `${label} can't be in the past. Choose today or a later date.`
+    if (value > latest) return `${label} can't be more than 2 years from today.`
+  }
+  if (TERM_END_ORDER.some((key) => key in (next ?? {}))) {
+    const after = { ...saved, ...next }
+    const present = TERM_END_ORDER.filter((key) => after[key])
+    for (let i = 1; i < present.length; i += 1) {
+      if (after[present[i]] <= after[present[i - 1]]) {
+        return `${TERM_END_LABELS[present[i]]} must come after ${TERM_END_LABELS[present[i - 1]]}.`
+      }
+    }
+  }
+  return ''
+}
+
 /** "ENGL101 — a very long subject description that g…" -- cap a stored
  *  value's rendered length so a document saved before these limits existed
  *  (or written straight through the API) cannot still blow out a layout.
