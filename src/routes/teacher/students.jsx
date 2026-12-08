@@ -76,14 +76,14 @@ function riskLevel(score, status = 'scored') {
 /* The 0.35 / 0.50 cut points are unchanged. What changed is the claim: these
    are display bands of an uncalibrated score from a model fitted on synthetic
    data, not validated probabilities of failing, so the label says so. */
-export const PROVISIONAL_BAND_NOTE =
-  'Provisional score band from an uncalibrated model trained on sample data. ' +
+export const BAND_NOTE =
+  'Score band from an uncalibrated model trained on sample data. ' +
   'It is not a validated chance of failing; review the student’s record.'
 
 const RISK_LEVEL_STYLE = {
-  high: { label: 'High (provisional)', color: red, bg: 'rgba(192,57,43,0.1)', border: 'rgba(192,57,43,0.28)' },
-  medium: { label: 'Moderate (provisional)', color: goldDeep, bg: 'rgba(245,197,24,0.12)', border: 'rgba(245,197,24,0.35)' },
-  low: { label: 'Low (provisional)', color: greenDeep, bg: 'rgba(31,138,91,0.08)', border: 'rgba(31,138,91,0.25)' },
+  high: { label: 'High risk', color: red, bg: 'rgba(192,57,43,0.1)', border: 'rgba(192,57,43,0.28)' },
+  medium: { label: 'Moderate risk', color: goldDeep, bg: 'rgba(245,197,24,0.12)', border: 'rgba(245,197,24,0.35)' },
+  low: { label: 'Low risk', color: greenDeep, bg: 'rgba(31,138,91,0.08)', border: 'rgba(31,138,91,0.25)' },
 }
 
 export function RiskBadge({ score, status }) {
@@ -99,7 +99,7 @@ export function RiskBadge({ score, status }) {
   return (
     <span
       className="inline-flex items-center gap-1.5"
-      title={PROVISIONAL_BAND_NOTE}
+      title={BAND_NOTE}
       style={{ padding: '4px 10px', fontSize: 11, fontWeight: 700, borderRadius: 999, background: bg, color, border: `1px solid ${border}` }}>
       {label}
       <span style={{ ...mono, fontWeight: 700, opacity: 0.75 }}>score {formatRiskScore(score)}</span>
@@ -275,7 +275,7 @@ export default function StudentsPage() {
       </div>
 
       <div className="flex flex-wrap items-center gap-2" style={{ marginBottom: 18 }}>
-        <span style={{ fontSize: 12.5, fontWeight: 600, color: muted, marginRight: 4 }}>Model score band (provisional)</span>
+        <span style={{ fontSize: 12.5, fontWeight: 600, color: muted, marginRight: 4 }}>Model score band</span>
         {[['all', 'All'], ['high', 'High'], ['medium', 'Moderate'], ['low', 'Low']].map(([id, label]) => {
           const on = riskFilter === id
           const tone = RISK_LEVEL_STYLE[id]

@@ -1,0 +1,303 @@
+{
+  "_note": "Captured 2026-12-06 from POST /api/syllabus/validate with the real all-MiniLM-L6-v2 model over tests/synthetic_curriculum.py. SYNTHETIC records only; not official curriculum; similarities are uncalibrated.",
+  "syllabus": {
+    "title": "Synthetic Grade 8 Mathematics",
+    "modules": [
+      {
+        "title": "Module 1: Linear relations",
+        "topics": [
+          {
+            "title": "Equations",
+            "learning_objectives": [
+              "Solve linear equations in one variable",
+              "Graph a line from its slope and y-intercept"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "semantic": {
+    "advisory": true,
+    "calibration": {
+      "reason": "No representative labeled evaluation set exists for this model and reference population. Similarity and margin are ranking evidence, not correctness probabilities; no universal threshold is applied.",
+      "status": "uncalibrated",
+      "thresholds": null
+    },
+    "contract": "activklass.semantic_matching",
+    "model": {
+      "artifact_status": "installed",
+      "checksum": "6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452",
+      "dimension": 384,
+      "display_name": "all-MiniLM-L6-v2",
+      "estimated_size_mb": 90,
+      "family": "sentence-transformers",
+      "language_coverage": {
+        "model_languages": [
+          "en"
+        ],
+        "reason": "No language hint was supplied; the selected model's coverage is unverified for this syllabus.",
+        "requested": [],
+        "status": "unknown"
+      },
+      "languages": [
+        "en"
+      ],
+      "license": "Apache-2.0",
+      "max_tokens": 256,
+      "model_id": "all-MiniLM-L6-v2",
+      "role": "English baseline",
+      "tokenizer_checksum": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
+    },
+    "objectives": [
+      {
+        "ambiguity": {
+          "reason": "No calibrated ambiguity threshold exists; inspect the raw margin for teacher review.",
+          "status": "not_assessed"
+        },
+        "candidates": [
+          {
+            "document_id": "syn-jhs-math",
+            "document_title": "[SYNTHETIC - NOT OFFICIAL CURRICULUM] Grade 8 Mathematics",
+            "issuing_authority": "ActivKlass synthetic test fixture (not a real issuing authority)",
+            "language": "en",
+            "margin": 0.3665493458723151,
+            "original_text": "Solve linear equations and inequalities in one variable.",
+            "parent_reference_id": null,
+            "rank": 1,
+            "reference_id": "syn-jhs-math-02",
+            "reference_type": "competency",
+            "scope": {
+              "education_level": "junior high",
+              "grade_level": "grade 8",
+              "quarter": "q1",
+              "subject": "mathematics"
+            },
+            "similarity": 0.7514655762390282,
+            "similarity_kind": "cosine",
+            "source_locator": {
+              "note": "synthetic fixture"
+            },
+            "specificity": 3,
+            "tied_top": false,
+            "version": 1
+          },
+          {
+            "document_id": "syn-jhs-math",
+            "document_title": "[SYNTHETIC - NOT OFFICIAL CURRICULUM] Grade 8 Mathematics",
+            "issuing_authority": "ActivKlass synthetic test fixture (not a real issuing authority)",
+            "language": "en",
+            "margin": null,
+            "original_text": "Graph a linear function and interpret its slope and intercept.",
+            "parent_reference_id": null,
+            "rank": 2,
+            "reference_id": "syn-jhs-math-03",
+            "reference_type": "competency",
+            "scope": {
+              "education_level": "junior high",
+              "grade_level": "grade 8",
+              "quarter": "q2",
+              "subject": "mathematics"
+            },
+            "similarity": 0.38491623036671313,
+            "similarity_kind": "cosine",
+            "source_locator": {
+              "note": "synthetic fixture"
+            },
+            "specificity": 3,
+            "tied_top": null,
+            "version": 1
+          },
+          {
+            "document_id": "syn-jhs-math",
+            "document_title": "[SYNTHETIC - NOT OFFICIAL CURRICULUM] Grade 8 Mathematics",
+            "issuing_authority": "ActivKlass synthetic test fixture (not a real issuing authority)",
+            "language": "en",
+            "margin": null,
+            "original_text": "Factor polynomials completely using different techniques.",
+            "parent_reference_id": null,
+            "rank": 3,
+            "reference_id": "syn-jhs-math-01",
+            "reference_type": "competency",
+            "scope": {
+              "education_level": "junior high",
+              "grade_level": "grade 8",
+              "quarter": "q1",
+              "subject": "mathematics"
+            },
+            "similarity": 0.13271073539317846,
+            "similarity_kind": "cosine",
+            "source_locator": {
+              "note": "synthetic fixture"
+            },
+            "specificity": 3,
+            "tied_top": null,
+            "version": 1
+          }
+        ],
+        "duplicate_group": null,
+        "flags": [],
+        "margin": 0.3665493458723151,
+        "module_index": 0,
+        "module_title": "Module 1: Linear relations",
+        "objective_index": 0,
+        "phase1_status": "insufficient_reference",
+        "ranking_note": "Candidates are ranked by cosine similarity only. This is uncalibrated evidence for teacher review, not an alignment or correctness decision.",
+        "semantic_status": "candidates",
+        "text": "Solve linear equations in one variable",
+        "tied_top": false,
+        "top_similarity": 0.7514655762390282,
+        "topic_index": 0,
+        "topic_title": "Equations"
+      },
+      {
+        "ambiguity": {
+          "reason": "No calibrated ambiguity threshold exists; inspect the raw margin for teacher review.",
+          "status": "not_assessed"
+        },
+        "candidates": [
+          {
+            "document_id": "syn-jhs-math",
+            "document_title": "[SYNTHETIC - NOT OFFICIAL CURRICULUM] Grade 8 Mathematics",
+            "issuing_authority": "ActivKlass synthetic test fixture (not a real issuing authority)",
+            "language": "en",
+            "margin": 0.5095201133944773,
+            "original_text": "Graph a linear function and interpret its slope and intercept.",
+            "parent_reference_id": null,
+            "rank": 1,
+            "reference_id": "syn-jhs-math-03",
+            "reference_type": "competency",
+            "scope": {
+              "education_level": "junior high",
+              "grade_level": "grade 8",
+              "quarter": "q2",
+              "subject": "mathematics"
+            },
+            "similarity": 0.8093029326523022,
+            "similarity_kind": "cosine",
+            "source_locator": {
+              "note": "synthetic fixture"
+            },
+            "specificity": 3,
+            "tied_top": false,
+            "version": 1
+          },
+          {
+            "document_id": "syn-jhs-math",
+            "document_title": "[SYNTHETIC - NOT OFFICIAL CURRICULUM] Grade 8 Mathematics",
+            "issuing_authority": "ActivKlass synthetic test fixture (not a real issuing authority)",
+            "language": "en",
+            "margin": null,
+            "original_text": "Solve linear equations and inequalities in one variable.",
+            "parent_reference_id": null,
+            "rank": 2,
+            "reference_id": "syn-jhs-math-02",
+            "reference_type": "competency",
+            "scope": {
+              "education_level": "junior high",
+              "grade_level": "grade 8",
+              "quarter": "q1",
+              "subject": "mathematics"
+            },
+            "similarity": 0.29978281925782485,
+            "similarity_kind": "cosine",
+            "source_locator": {
+              "note": "synthetic fixture"
+            },
+            "specificity": 3,
+            "tied_top": null,
+            "version": 1
+          },
+          {
+            "document_id": "syn-jhs-math",
+            "document_title": "[SYNTHETIC - NOT OFFICIAL CURRICULUM] Grade 8 Mathematics",
+            "issuing_authority": "ActivKlass synthetic test fixture (not a real issuing authority)",
+            "language": "en",
+            "margin": null,
+            "original_text": "Find the probability of simple events.",
+            "parent_reference_id": null,
+            "rank": 3,
+            "reference_id": "syn-jhs-math-04",
+            "reference_type": "competency",
+            "scope": {
+              "education_level": "junior high",
+              "grade_level": "grade 8",
+              "quarter": "q2",
+              "subject": "mathematics"
+            },
+            "similarity": 0.020870827461464066,
+            "similarity_kind": "cosine",
+            "source_locator": {
+              "note": "synthetic fixture"
+            },
+            "specificity": 3,
+            "tied_top": null,
+            "version": 1
+          }
+        ],
+        "duplicate_group": null,
+        "flags": [],
+        "margin": 0.5095201133944773,
+        "module_index": 0,
+        "module_title": "Module 1: Linear relations",
+        "objective_index": 1,
+        "phase1_status": "insufficient_reference",
+        "ranking_note": "Candidates are ranked by cosine similarity only. This is uncalibrated evidence for teacher review, not an alignment or correctness decision.",
+        "semantic_status": "candidates",
+        "text": "Graph a line from its slope and y-intercept",
+        "tied_top": false,
+        "top_similarity": 0.8093029326523022,
+        "topic_index": 0,
+        "topic_title": "Equations"
+      }
+    ],
+    "reason": null,
+    "reference": {
+      "corpus_id": "corpus-12084ad3d2df",
+      "effective_on": "2026-12-06",
+      "ranked_reference_count": 4,
+      "reason": null,
+      "reference_count": 4,
+      "scope": {
+        "education_level": "junior high",
+        "grade_level": "grade 8",
+        "subject": "mathematics"
+      },
+      "status": "available",
+      "truncated": false
+    },
+    "schema_version": 1,
+    "scope": {
+      "education_level": "junior high",
+      "grade_level": "grade 8",
+      "subject": "mathematics"
+    },
+    "status": "ok",
+    "structural": {
+      "note": "Structural and duplicate findings come from the Phase 1 validator and are not semantic alignment findings.",
+      "summary": {
+        "by_status": {
+          "aligned": 0,
+          "duplicate": 0,
+          "insufficient_reference": 2,
+          "partial": 0,
+          "structural_issue": 0,
+          "unmatched": 0
+        },
+        "duplicate_groups": 0,
+        "modules": 1,
+        "objectives": 2,
+        "structural_issues": 0,
+        "topics": 1
+      },
+      "warnings": []
+    },
+    "summary": {
+      "no_reference": 0,
+      "not_ranked": 0,
+      "objectives": 2,
+      "structural_skipped": 0,
+      "with_candidates": 2
+    }
+  }
+}

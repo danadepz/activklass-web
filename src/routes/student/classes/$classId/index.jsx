@@ -10,6 +10,7 @@ import { loadStudentEntry, loadStudentAttendance, loadSyllabus, loadStudentConte
 import { BookOpen, ClipboardList, CalendarCheck, Megaphone, FileText, BarChart, Check, Clock, X, ChevronLeft } from '@/components/icons'
 import { navy, ink, gold, goldDeep, muted, faint, green, greenDeep, blueText, red, line, serif, mono } from '@/theme'
 import { attemptsAllowedFor, attemptsLabel, finishedAttempts, openAttempt } from '@/lib/quizAttempts'
+import { masteryThreshold } from '@/lib/mastery'
 import { BUCKETS, RESOURCE_META, assignedToStudent, isRemediationQuiz, quizzesForTopic, resourceState, topicAnchorId, topicMastery } from '../../scaffolding'
 import { formatGrade, gradeColor, isPointScale, passNote } from '../../gradeDisplay'
 import ClassStandingForecast from '@/components/ClassStandingForecast'
@@ -415,7 +416,7 @@ function toWindowString(date) {
   return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}T${p(date.getHours())}:${p(date.getMinutes())}`
 }
 
-function TopicsTab({ syllabus, classId, quizzes = [], attemptsByQuiz = {}, tasks = [], submissionByTask = {}, onSubmitted, scaffoldedTopicIds, focusTopicId = null, dropped = false }) {
+function TopicsTab({ syllabus, entry = null, classId, quizzes = [], attemptsByQuiz = {}, tasks = [], submissionByTask = {}, onSubmitted, scaffoldedTopicIds, focusTopicId = null, dropped = false }) {
   // Needed for the per-student attempt grant below, and for the submission bin.
   const { profile } = useAuth()
   const queryClient = useQueryClient()
@@ -467,7 +468,8 @@ function TopicsTab({ syllabus, classId, quizzes = [], attemptsByQuiz = {}, tasks
               const resources = t.resources ?? []
               // Derived from this student's own best attempt, so it moves the
               // moment they finish a quiz linked to this topic.
-              const mastery = topicMastery(t.id, quizzes, attemptsByQuiz)
+              // Against this class's pass mark, the same threshold the teacher's Scaffold Topics uses.
+              const mastery = topicMastery(t.id, quizzes, attemptsByQuiz, masteryThreshold(entry))
               const bucket = BUCKETS[mastery.bucket]
               const scaffolded = !!t.id && scaffoldedTopicIds?.has(t.id)
               const isFocus = !!t.id && highlighted === t.id
@@ -839,7 +841,11 @@ function GradeContestModal({ classId, studentId, studentName, assessment, onClos
 
           <div style={{ margin: '16px 0 0' }}>
             <AttachmentField
-              storagePath={`contest_files/${classId}/${studentId}/${assessment.id}`}
+              /* One level under the uid: storage.rules matches
+                 contest_files/{classId}/{studentId}/{fileName} and no deeper,
+                 so the extra assessment folder this had made every upload a
+                 refusal. The contest stores the URL; the path is never read. */
+              storagePath={`contest_files/${classId}/${studentId}`}
               accept=".pdf,.doc,.docx,image/*"
               onAttached={(url) => setExcuseUrl(url)}
               label="Attach supporting evidence (optional)"
@@ -1074,7 +1080,9 @@ function ContestModal({ classId, studentId, studentName, day, onClose, onSubmitt
 
           <div style={{ margin: '16px 0 0' }}>
             <AttachmentField
-              storagePath={`excuse_letters/${classId}/${studentId}/${day.date}`}
+              /* One level under the uid, as storage.rules requires (see the
+                 score contest form above). */
+              storagePath={`excuse_letters/${classId}/${studentId}`}
               accept=".pdf,.doc,.docx,image/*"
               onAttached={(url) => setExcuseUrl(url)}
               label="Attach excuse document (optional)"
@@ -1897,6 +1905,7 @@ export default function StudentClassDetail() {
       {tab === 'topics' && (
         <TopicsTab
           syllabus={syllabus}
+          entry={entry}
           classId={classId}
           quizzes={quizzes}
           attemptsByQuiz={attemptsByQuiz}

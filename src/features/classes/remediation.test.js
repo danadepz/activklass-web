@@ -50,3 +50,16 @@ describe('remediation publication validation', () => {
       .toBe(remediationAssignmentDocumentId('plan-a', 'student-a'))
   })
 })
+
+describe('a new plan snapshots the topic’s confirmed curriculum matches', () => {
+  it('keeps confirmed rows only, and an absent list is an empty snapshot', async () => {
+    const { newRemediationPlanData } = await import('./remediation')
+    const refs = [
+      { objective: 'a', decision: 'confirmed', reference_id: 'syn-a' },
+      { objective: 'a', decision: 'rejected', reference_id: 'syn-b' },
+    ]
+    const plan = newRemediationPlanData({ classId: 'c1', teacherId: 't1', topicId: 'tp1', topicTitle: 'Counting', curriculumRefs: refs })
+    expect(plan.curriculum_refs.map((r) => r.reference_id)).toEqual(['syn-a'])
+    expect(newRemediationPlanData({ classId: 'c1', teacherId: 't1', topicId: 'tp1', topicTitle: 'Counting' }).curriculum_refs).toEqual([])
+  })
+})

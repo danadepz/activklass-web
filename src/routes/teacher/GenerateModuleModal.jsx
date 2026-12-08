@@ -13,13 +13,35 @@ import { navyDeep, ink, gold, muted, faint, red, serif, sansFamily as sans, navy
  * path a manually written module takes — no second, AI-only save route to keep
  * in step.
  */
+function objectiveTexts(topic) {
+  if (Array.isArray(topic?.learning_objectives)) {
+    return topic.learning_objectives.map((item) => String(item ?? '').trim()).filter(Boolean)
+  }
+  return String(topic?.objectivesText ?? '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+}
+
 export default function GenerateModuleModal({ tree, subject, onAppend, onClose }) {
   const [brief, setBrief] = useState('')
   const [topicCount, setTopicCount] = useState(4)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
 
-  const existingTitles = (tree.modules ?? []).map((m) => m.title).filter(Boolean)
+  // The new module is inserted into this exact course. Send the surrounding
+  // titles, topics and objectives so the model continues the teacher's
+  // terminology instead of writing a generic module for the subject name.
+  const existingOutline = (tree.modules ?? []).slice(0, 20).map((module) => ({
+    title: String(module?.title ?? '').trim(),
+    description: String(module?.description ?? '').trim(),
+    topics: (module?.topics ?? []).slice(0, 20).map((topic) => ({
+      title: String(topic?.title ?? '').trim(),
+      learning_objectives: objectiveTexts(topic).slice(0, 8),
+    })),
+  }))
+  const existingTitles = existingOutline.map((module) => module.title).filter(Boolean)
+  const hasSelectedFramework = !!subject?.curriculum && subject.curriculum !== 'general'
 
   const field = {
     width: '100%', padding: '10px 12px', fontSize: 14, fontFamily: sans, color: ink,
@@ -38,7 +60,22 @@ export default function GenerateModuleModal({ tree, subject, onAppend, onClose }
         subjectCode: subject?.code ?? '',
         subjectDescription: subject?.description ?? tree.title ?? '',
         gradeLevel: subject?.gradeLevel,
+        curriculum: subject?.curriculum,
+        curriculumVersion: subject?.curriculumVersion,
+        curriculumFamily: subject?.curriculumFamily,
+        strand: subject?.strand,
+        program: subject?.program,
+        courseCode: subject?.courseCode,
+        educationLevel: subject?.educationLevel,
+        trainingLevel: subject?.trainingLevel,
+        qualificationLevel: subject?.qualificationLevel,
+        institutionId: subject?.institutionId,
+        country: subject?.country,
+        jurisdiction: subject?.jurisdiction,
+        syllabusTitle: tree.title,
+        syllabusDescription: tree.description,
         existingTitles,
+        existingOutline,
         topicCount,
       })
       onAppend(draft)
@@ -88,12 +125,14 @@ export default function GenerateModuleModal({ tree, subject, onAppend, onClose }
             </select>
           </label>
 
-          {existingTitles.length > 0 && (
-            <p style={{ fontSize: 12.5, color: faint, margin: 0, lineHeight: 1.5 }}>
-              The {existingTitles.length} module{existingTitles.length === 1 ? '' : 's'} already in
-              this syllabus are sent along, so the draft builds on them instead of repeating them.
-            </p>
-          )}
+          <p style={{ fontSize: 12.5, color: faint, margin: 0, lineHeight: 1.5 }}>
+            This syllabus&apos;s subject, level and terminology are sent along
+            {hasSelectedFramework ? ' with the framework you selected' : ', with no official framework assumed'}.
+            {existingTitles.length > 0 && (
+              <> The {existingTitles.length} module{existingTitles.length === 1 ? '' : 's'} already
+                in it are included so the draft builds on them instead of repeating them.</>
+            )}
+          </p>
 
           {error && (
             <div role="alert" style={{

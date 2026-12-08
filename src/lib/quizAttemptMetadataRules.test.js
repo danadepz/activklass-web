@@ -59,3 +59,56 @@ describe('attempt question metadata immutability', () => {
     }))
   })
 })
+
+/*
+ * One device per sitting (tester report: a quiz finished on the web still
+ * offered "Resume" on the phone). The device that opens an attempt is written
+ * at create and frozen for the student, so a second device cannot take the
+ * attempt over by rewriting the field. A teacher's discard still ends it.
+ */
+describe('attempt device binding', () => {
+  const DEVICE_ATTEMPT = 'device-attempt'
+
+  beforeEach(async () => {
+    await testEnv.withSecurityRulesDisabled(async (admin) => {
+      await setDoc(doc(admin.firestore(), 'quiz_attempts', DEVICE_ATTEMPT), {
+        quiz_id: 'metadata-quiz', class_id: 'metadata-class', student_id: STUDENT,
+        status: 'in_progress', started_at: new Date('2026-01-01T00:00:00Z'),
+        question_ids: ['q1'], device_id: 'w-browser', device_kind: 'web',
+      })
+    })
+  })
+
+  it('lets a student record their device when they start', async () => {
+    await assertSucceeds(setDoc(doc(ctx(STUDENT), 'quiz_attempts', 'fresh-attempt'), {
+      quiz_id: 'metadata-quiz', class_id: 'metadata-class', student_id: STUDENT,
+      status: 'in_progress', started_at: new Date(), question_ids: ['q1'],
+      device_id: 'm-phone', device_kind: 'mobile',
+    }))
+  })
+
+  it('refuses a student moving the attempt to another device', async () => {
+    await assertFails(updateDoc(doc(ctx(STUDENT), 'quiz_attempts', DEVICE_ATTEMPT), { device_id: 'm-phone' }))
+  })
+
+  it('refuses a student relabelling the device kind', async () => {
+    await assertFails(updateDoc(doc(ctx(STUDENT), 'quiz_attempts', DEVICE_ATTEMPT), { device_kind: 'mobile' }))
+  })
+
+  it('refuses a student removing the device to free the attempt', async () => {
+    await assertFails(setDoc(doc(ctx(STUDENT), 'quiz_attempts', DEVICE_ATTEMPT), {
+      quiz_id: 'metadata-quiz', class_id: 'metadata-class', student_id: STUDENT,
+      status: 'in_progress', started_at: new Date('2026-01-01T00:00:00Z'), question_ids: ['q1'],
+    }))
+  })
+
+  it('still lets the student save answers on the bound attempt', async () => {
+    await assertSucceeds(updateDoc(doc(ctx(STUDENT), 'quiz_attempts', DEVICE_ATTEMPT), { answers: { q1: 'a' } }))
+  })
+
+  it('still lets the teacher discard it, which releases the student', async () => {
+    await assertSucceeds(updateDoc(doc(ctx(TEACHER), 'quiz_attempts', DEVICE_ATTEMPT), {
+      status: 'discarded', discarded_by: TEACHER,
+    }))
+  })
+})

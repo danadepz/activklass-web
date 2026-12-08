@@ -353,14 +353,36 @@ export function writeQuizWithKey(
  * document left behind by a deleted quiz is an orphan nobody will ever look
  * for, holding the answers to a paper that no longer exists.
  */
+/**
+ * Delete a quiz and its answer key.
+ *
+ * Decided from the quiz document itself, read first the way loadQuizWithKey
+ * reads it. The rules refuse a teacher's get() of a MISSING
+ * `remediation_assessments/{id}` and a delete of a MISSING
+ * `quiz_stage_content/{id}` -- both rules read `resource.data`, and a missing
+ * document has none -- so probing those for an ordinary quiz failed every
+ * delete with "Missing or insufficient permissions" (2026-11-29 to
+ * 2026-12-07). Remediation assessments, in either collection, are refused here
+ * as the rules would refuse them: they are managed with their plan.
+ */
 export async function deleteQuizWithKey(quizId) {
-  const protectedAssessment = await getDoc(doc(db, 'remediation_assessments', quizId))
-  if (protectedAssessment.exists()) {
-    throw new QuizKeyReadError('This remediation assessment is linked to published learning plans and cannot be deleted from Quiz Manager. Unpublish or edit the plan first.')
+  const protectedMessage = 'This remediation assessment is linked to published learning plans and cannot be deleted from Quiz Manager. Unpublish or edit the plan first.'
+  const snap = await getDoc(doc(db, 'quizzes', quizId))
+  if (!snap.exists()) {
+    // Not a shared-collection quiz: either a protected assessment, which its
+    // owner can read, or gone.
+    const protectedAssessment = await getDoc(doc(db, 'remediation_assessments', quizId))
+    if (protectedAssessment.exists()) throw new QuizKeyReadError(protectedMessage)
+    throw new Error('This quiz is no longer available.')
+  }
+  const data = snap.data() ?? {}
+  if (typeof data.remediation_plan_id === 'string' || typeof data.remediation_stage === 'string') {
+    throw new QuizKeyReadError(protectedMessage)
   }
   const batch = writeBatch(db)
   batch.delete(doc(db, 'quizzes', quizId))
-  batch.delete(doc(db, 'quiz_keys', quizId))
-  batch.delete(doc(db, 'quiz_stage_content', quizId))
+  // A legacy quiz still holding its answers inline may have no key document,
+  // and deleting a missing key is refused the same way.
+  if (!hasInlineKeys(data.questions ?? [])) batch.delete(doc(db, 'quiz_keys', quizId))
   return batch.commit()
 }

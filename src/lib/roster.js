@@ -27,14 +27,16 @@ export const IN_CHUNK = 10
  */
 export async function fetchUsersByIds(ids) {
   const clean = [...new Set(ids ?? [])].filter((id) => typeof id === 'string' && id.trim() !== '')
+  const chunks = []
+  for (let i = 0; i < clean.length; i += IN_CHUNK) chunks.push(clean.slice(i, i + IN_CHUNK))
+  // Sent together: the chunks do not depend on each other, and one after
+  // another cost every class screen a round trip per ten students. Still ten
+  // per query -- the rules limit above is about the size of each query.
+  const snaps = await Promise.all(chunks.map((chunk) =>
+    getDocs(query(collection(db, 'users'), where(documentId(), 'in', chunk))),
+  ))
   const users = []
-  for (let i = 0; i < clean.length; i += IN_CHUNK) {
-    const chunk = clean.slice(i, i + IN_CHUNK)
-    const snap = await getDocs(
-      query(collection(db, 'users'), where(documentId(), 'in', chunk)),
-    )
-    snap.forEach((d) => users.push({ id: d.id, ...d.data() }))
-  }
+  for (const snap of snaps) snap.forEach((d) => users.push({ id: d.id, ...d.data() }))
   return users
 }
 

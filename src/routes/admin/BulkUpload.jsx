@@ -46,19 +46,18 @@ const TEMPLATES = {
 const ROW_SPEC = {
   student: [
     ['first_name · last_name', 'Required. middle_name is optional.'],
-    ['student_number', 'Required on every student row.'],
-    ['student_level', 'Use k12 or college. Older CSV files may omit this column; legacy grade/LRN fields are used only to infer the level.'],
-    ['lrn', 'Required 12-digit LRN for k12. College rows may leave it blank; the student number carries the 6+ login digits.'],
+    ['student_level', 'Use k12 or college. It decides what student_number/lrn holds. Left blank, a 12-digit number is read as an LRN.'],
+    ['student_number/lrn', 'Required. k12: the 12-digit DepEd LRN. college: the student number, at least 6 digits. The last six digits become the login. Older files with separate student_number and lrn columns still work.'],
     ['birthdate', 'Required, as YYYY-MM-DD. Parental access checks against it.'],
     ['course', 'Optional course or program for college students. Class grade and section are set during enrollment.'],
-    ['personal_email', 'Recommended — their own inbox, like sample.juan@gmail.com, as a contact on file. Students can also add or update it later from their profile. Never the sign-in: they sign in with the issued login, and a staff reset from this console is how they get back in.'],
+    ['personal_email', 'Recommended — their own inbox, like sample.juan@gmail.com, as a contact on file. Students can also add or update it later from their profile. Never the sign-in: their Forgot password link is mailed here, and without one a staff reset from this console is how they get back in.'],
     ['password', 'Optional. Blank gives the account the school’s standard temporary password, shown per row in the result. Everyone must choose their own password the first time they sign in.'],
   ],
   teacher: [
     ['first_name · last_name', 'Required. middle_name is optional.'],
     ['employee_number', 'Required, and needs at least 6 digits — the last six become the login.'],
     ['department', 'Optional.'],
-    ['personal_email', 'Recommended — their own inbox, like sample.maria@gmail.com, as a contact on file. This upload is the only place it gets on file (they can only confirm it later, not add it). Never the sign-in: they sign in with the issued login, and a staff reset from this console is how they get back in.'],
+    ['personal_email', 'Recommended — their own inbox, like sample.maria@gmail.com, as a contact on file. This upload is the only place it gets on file (they can only confirm it later, not add it). Never the sign-in: their Forgot password link is mailed here, and without one a staff reset from this console is how they get back in.'],
     ['password', 'Optional. Blank gives the account the school’s standard temporary password, shown per row in the result. Everyone must choose their own password the first time they sign in.'],
   ],
 }
@@ -80,7 +79,7 @@ export function rowProblem(row, prefix) {
     return row.role === 'admin' ? 'admin accounts are not created here' : `bad role '${row.role}'`
   }
   if (row.role === 'student') {
-    if (!row.student_number) return 'missing student_number'
+    if (!row.student_number) return 'missing student number/LRN'
     if (row.lrn && !/^\d{12}$/.test(row.lrn)) return 'LRN must be 12 digits'
     const rawStudentLevel = String(row.student_level || '').trim().toLowerCase()
     const studentLevel = studentLevelForRow(row)
@@ -521,10 +520,13 @@ export default function BulkUpload({ role, onDone, settings, users }) {
                       <td style={{ padding: '8px 14px' }}>{r.role}</td>
                       <td style={{ padding: '8px 14px' }}>
                         {number || (r.role === 'admin' ? '—' : <em>missing</em>)}
+                        {/* From the one student_number/lrn column a K-12
+                            row carries the same value in both, so the tag
+                            only labels it rather than repeating it. */}
                         {r.role === 'student' && (
                           <span style={{ ...mono, fontSize: 11, marginLeft: 6,
                                          color: !r.lrn || /^\d{12}$/.test(r.lrn) ? faint : red }}>
-                            {r.lrn ? `LRN ${r.lrn}` : 'no LRN (college)'}
+                            {!r.lrn ? 'no LRN (college)' : r.lrn === r.student_number ? 'LRN' : `LRN ${r.lrn}`}
                           </span>
                         )}
                       </td>

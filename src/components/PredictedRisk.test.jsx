@@ -7,7 +7,11 @@ vi.mock('@/hooks/useClassRisk', async (importOriginal) => ({
   useClassRisk: () => ({ data: riskState.data, isLoading: false, isError: riskState.isError, error: riskState.error }),
 }))
 
+import { MemoryRouter } from 'react-router-dom'
 import PredictedRisk from './PredictedRisk.jsx'
+
+// The panel links each student onward, so it renders inside a router.
+const render = (el) => renderToStaticMarkup(<MemoryRouter>{el}</MemoryRouter>)
 
 const row = { student_id: 's1', first_name: 'A', last_name: 'Student', grade: 75 }
 
@@ -18,8 +22,8 @@ describe('teacher predicted-risk status handling', () => {
     // A stale/default score must not leak through when the model says the
     // evidence is insufficient.
     riskState.data = { s1: { status: 'insufficient_data', atRisk: true, score: 0.75, missing: ['quiz_trend'] } }
-    const html = renderToStaticMarkup(<PredictedRisk classId="c1" rows={[row]} />)
-    expect(html).toContain('insufficient recorded evidence')
+    const html = render(<PredictedRisk classId="c1" rows={[row]} />)
+    expect(html).toContain('Not scored — not enough data (1)')
     expect(html).not.toContain('A Student')
     expect(html).not.toContain('score 75')
     expect(html).not.toContain('No student is flagged')
@@ -29,7 +33,7 @@ describe('teacher predicted-risk status handling', () => {
 
   it('reports the coverage that was recorded even when no student could be scored', () => {
     riskState.data = { s1: { status: 'insufficient_data', atRisk: false, score: null, coverage: 0.26, missing: ['quiz_trend'] } }
-    const html = renderToStaticMarkup(<PredictedRisk classId="c1" rows={[row]} />)
+    const html = render(<PredictedRisk classId="c1" rows={[row]} />)
     expect(html).toContain('Only 26% of what the model weighs is known')
     expect(html).not.toContain('Only 0%')
   })
@@ -41,13 +45,13 @@ describe('teacher predicted-risk status handling', () => {
         evidence: { attendance: { marks: 4, held_sessions: 5, not_recorded: 1 }, quizzes: { gradedQuizzes: 1 }, work: { missing: 2, submitted: 1 } },
       },
     }
-    const html = renderToStaticMarkup(<PredictedRisk classId="c1" rows={[row]} />)
-    expect(html).toContain('Insufficient Data — not scored (1)')
+    const html = render(<PredictedRisk classId="c1" rows={[row]} />)
+    expect(html).toContain('Not scored — not enough data (1)')
     expect(html).toContain('Student, A')
-    expect(html).toContain('Not yet available: quiz trend, prior average grade')
+    expect(html).toContain('Missing: quiz trend, prior average grade')
     expect(html).toContain('Record: 4 attendance marks of 5 held sessions (1 not recorded)')
     expect(html).toContain('they are not a prediction')
-    expect(html).not.toContain('uncalibrated score')
+    expect(html).not.toMatch(/(High|Moderate) risk</)
   })
 
   it('labels a valid result as an uncalibrated score, not a likelihood', () => {
@@ -57,30 +61,11 @@ describe('teacher predicted-risk status handling', () => {
         signals: [], missing: [], training: { real_data: false, summary: 'Synthetic development model.' },
       },
     }
-    const html = renderToStaticMarkup(<PredictedRisk classId="c1" rows={[row]} />)
-    expect(html).toContain('uncalibrated score')
-    expect(html).toContain('73')
+    const html = render(<PredictedRisk classId="c1" rows={[row]} />)
+    expect(html).toContain('High risk')
+    expect(html).toContain('73.00%')
     expect(html).toContain('Risk is an early guide only.')
     expect(html).not.toContain('likelihood')
-  })
-
-  it('shows recorded model inputs separately from review cues and global importance', () => {
-    riskState.data = { s1: {
-      status: 'scored', atRisk: true, score: 0.7345, coverage: 1, missing: [],
-      inputs: { prior_average_grade: 72.4, attendance_rate: 0.935, quiz_average: 68.25, attendance_trend: -0.125, quiz_trend: 7.75, missing_work_rate: 0.19 },
-      signals: [{ code: 'attendance_low', value: 0.8 }], globalFactors: [{ feature: 'quiz_average', importance: 0.4 }],
-    } }
-    const html = renderToStaticMarkup(<PredictedRisk classId="c1" rows={[row]} />)
-    expect(html).toContain('73.45%')
-    expect(html).toContain('period grade')
-    expect(html).toContain('72.4')
-    expect(html).toContain('93.50%')
-    expect(html).toContain('19.00%')
-    expect(html).toContain('-12.50 pp')
-    expect(html).toContain('+7.75 pp')
-    expect(html).toContain('Recorded-indicator review cues')
-    expect(html).toContain('Global model feature importance')
-    expect(html).toContain('not this student’s contribution')
   })
 })
 
@@ -99,7 +84,7 @@ describe('teacher predicted-risk load failure', () => {
     ['a prediction API failure', Object.assign(new Error('Request failed with status 502: Traceback (most recent call last) gunicorn worker'), { status: 502 })],
   ])('%s shows the neutral message and nothing of the exception', (_label, error) => {
     riskState.error = error
-    const html = renderToStaticMarkup(<PredictedRisk classId="c1" rows={[row]} />)
+    const html = render(<PredictedRisk classId="c1" rows={[row]} />)
     expect(html).toContain(NEUTRAL)
     expect(html).toContain('Try again')
     expect(html).not.toContain(error.message)
@@ -116,8 +101,98 @@ describe('teacher predicted-risk load failure', () => {
   it('the neutral message never appears on a successful load', () => {
     riskState.isError = false
     riskState.data = { s1: { status: 'scored', atRisk: true, score: 0.73, coverage: 1, signals: [], missing: [], training: { real_data: false, summary: 'Synthetic development model.' } } }
-    const html = renderToStaticMarkup(<PredictedRisk classId="c1" rows={[row]} />)
+    const html = render(<PredictedRisk classId="c1" rows={[row]} />)
     expect(html).not.toContain(NEUTRAL)
     expect(html).toContain('Student, A')
+  })
+})
+
+// 2026-12-08: the panel names the subject, states the model's measured
+// accuracy (and only for the model version it was measured on), and lists
+// grade and quiz factors first.
+describe('teacher predicted-risk clarity', () => {
+  const scored = (extra = {}) => ({
+    s1: {
+      status: 'scored', atRisk: true, score: 0.62, coverage: 1, missing: [],
+      training: { real_data: false, source: 'synthetic', model_version: 'risk-rf-v1' },
+      signals: [
+        { code: 'attendance_falling', value: -0.26 },
+        { code: 'work_not_submitted', value: 0.35 },
+        { code: 'quiz_average_low', value: 61 },
+        { code: 'grade_low', value: 72 },
+      ],
+      evidence: { attendance: { marks: 9, held_sessions: 10 }, quizzes: { gradedQuizzes: 4 }, work: { missing: 3, submitted: 5 } },
+      ...extra,
+    },
+  })
+  beforeEach(() => { riskState.isError = false; riskState.error = null })
+
+  it('names the subject in the heading', () => {
+    riskState.data = scored()
+    const html = render(<PredictedRisk classId="c1" rows={[row]} subject="Science 9" />)
+    expect(html).toContain('Predicted at risk<span')
+    expect(html).toContain('Science 9')
+  })
+
+  it('reports the measured accuracy for the measured model', () => {
+    riskState.data = scored()
+    const html = render(<PredictedRisk classId="c1" rows={[row]} />)
+    expect(html).toContain('Model accuracy: 87.25%')
+    expect(html).not.toContain('test cases')
+  })
+
+  it('claims no accuracy for a model version that was never measured', () => {
+    for (const training of [
+      { real_data: false, source: 'synthetic', model_version: 'risk-rf-v2' },
+      { real_data: true, source: 'authorized_real', model_version: 'risk-rf-v1' },
+      null,
+    ]) {
+      riskState.data = scored({ training })
+      const html = render(<PredictedRisk classId="c1" rows={[row]} />)
+      expect(html).toContain('Model accuracy: not measured')
+      expect(html).not.toContain('87.25%')
+    }
+  })
+
+  it('Why: holds only the risk factors, grade and quiz first; the records sit on a muted line under them', () => {
+    riskState.data = scored()
+    const html = render(<PredictedRisk classId="c1" rows={[row]} />)
+    const order = ['Why: ', 'grade 72', 'quiz average 61%', 'attendance down ~26 pts', '35% of work not submitted', '9 attendance marks of 10 held sessions', '4 graded quizzes'].map((t) => html.indexOf(t))
+    expect(order.every((i) => i >= 0)).toBe(true)
+    expect([...order].sort((a, b) => a - b)).toEqual(order)
+    expect(html.split('Why: ').length).toBe(2)
+    expect(html).toContain('9 attendance marks of 10 held sessions · 4 graded quizzes · 3 of 8 due items missing</div>')
+    expect(html).not.toContain('Based on')
+  })
+
+  it('styles moderate apart from high, lists no low-risk student, and orders by score', () => {
+    riskState.data = {
+      s1: { ...scored().s1, atRisk: false, score: 0.42 },
+      s2: { ...scored().s1, atRisk: true, score: 0.81 },
+      s3: { ...scored().s1, atRisk: false, score: 0.2 },
+    }
+    const rows = [row, { ...row, student_id: 's2', first_name: 'B' }, { ...row, student_id: 's3', first_name: 'C' }]
+    const html = render(<PredictedRisk classId="c1" rows={rows} />)
+    expect(html.indexOf('Student, B')).toBeLessThan(html.indexOf('Student, A'))
+    expect(html).toContain('81.00%')
+    expect(html).toContain('High risk')
+    expect(html).toContain('42.00%')
+    expect(html).toContain('Moderate risk')
+    expect(html).not.toContain('Student, C')
+    expect(html).not.toContain('20.00%')
+  })
+
+  it('offers each listed student a View details link to their topic mastery', () => {
+    riskState.data = scored()
+    const html = render(<PredictedRisk classId="c1" rows={[row]} />)
+    expect(html).toContain('href="/teacher/classes/c1/scaffolds?student=s1"')
+    expect(html).toContain('View details →')
+  })
+
+  it('keeps the not-scored list collapsed until opened', () => {
+    riskState.data = { s1: { status: 'insufficient_data', atRisk: false, score: null, coverage: 0.8, missing: ['quiz_trend'] } }
+    const html = render(<PredictedRisk classId="c1" rows={[row]} />)
+    expect(html).toContain('<details')
+    expect(html).not.toMatch(/<details[^>]*open/)
   })
 })

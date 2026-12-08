@@ -27,7 +27,8 @@
  */
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { SyllabusEditor, UNSAVED_DRAFT_LEAVE_PROMPT, draftLeaveTarget, toDraftState } from './syllabus'
+import { SyllabusEditor, draftLeaveTarget, toDraftState } from './syllabus'
+import { syllabusLeaveChoice } from './syllabusLeave'
 
 /** A plain object shaped like the click event `draftLeaveTarget` reads -- no DOM needed. */
 function clickOn(href, overrides = {}) {
@@ -88,13 +89,16 @@ describe('draftLeaveTarget — the exit guard is armed only by an unsaved AI dra
   })
 })
 
-describe('UNSAVED_DRAFT_LEAVE_PROMPT — the one message every exit path shows', () => {
-  it('leads with "not saved yet" and offers to keep editing, never naming a vendor', () => {
-    expect(UNSAVED_DRAFT_LEAVE_PROMPT.title).toMatch(/isn't saved yet/i)
-    expect(UNSAVED_DRAFT_LEAVE_PROMPT.confirmLabel).toMatch(/discard/i)
-    expect(UNSAVED_DRAFT_LEAVE_PROMPT.cancelLabel).toMatch(/keep editing/i)
-    const whole = `${UNSAVED_DRAFT_LEAVE_PROMPT.title} ${UNSAVED_DRAFT_LEAVE_PROMPT.message}`
-    expect(whole).not.toMatch(/firebase|firestore|gemini|anthropic/i)
+// 2026-12-07: the two-button "Discard and Leave / Keep Editing" prompt became
+// the three-choice popup (syllabusLeave.js), which can also keep the draft.
+describe('the one question every exit path asks for an unsaved AI draft', () => {
+  it('offers to keep it as a draft, discard it or keep editing, never naming a vendor', () => {
+    const choice = syllabusLeaveChoice({ isNew: true, dirty: false, hasContent: true })
+    expect(choice.message).toMatch(/not in your drafts yet/i)
+    expect(choice.saveLabel).toMatch(/save as draft/i)
+    expect(choice.discardLabel).toMatch(/discard/i)
+    expect(choice.stayLabel).toMatch(/keep editing/i)
+    expect(`${choice.title} ${choice.message}`).not.toMatch(/firebase|firestore|gemini|anthropic/i)
   })
 })
 
