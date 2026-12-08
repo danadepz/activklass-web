@@ -126,9 +126,10 @@ describe('T-176 — Your School card (SchoolColleagues.jsx, 256)', () => {
 describe('T-176 — Change Password (shared ChangePassword.jsx, 256)', () => {
   it('title-cases the heading, the three field labels and the submit button', () => {
     expect(changePasswordSrc).toMatch(/>\s*Change Password\s*<\/h2>/)
-    expect(changePasswordSrc).toMatch(/color: ink \}\}>\s*Current Password\s*<input/)
-    expect(changePasswordSrc).toMatch(/color: ink \}\}>\s*New Password\s*<input/)
-    expect(changePasswordSrc).toMatch(/color: ink \}\}>\s*Confirm New Password\s*<input/)
+    // Each box is a PasswordBox (input + show/hide eye) since 2026-12-08.
+    expect(changePasswordSrc).toMatch(/color: ink \}\}>\s*Current Password\s*<PasswordBox/)
+    expect(changePasswordSrc).toMatch(/color: ink \}\}>\s*New Password\s*<PasswordBox/)
+    expect(changePasswordSrc).toMatch(/color: ink \}\}>\s*Confirm New Password\s*<PasswordBox/)
     expect(changePasswordSrc).toContain("busy ? 'Changing…' : 'Change Password'")
   })
 })
