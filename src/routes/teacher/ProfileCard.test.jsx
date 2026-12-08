@@ -53,4 +53,32 @@ describe('ProfileCard', () => {
     expect(html).not.toContain('account was approved')
     expect(disabledInputs(html)).toHaveLength(1)
   })
+
+  it('shows an admin-issued teacher the recovery email on file, editable, with what it is for', () => {
+    state.profile = {
+      id: 'T3', first_name: 'Lakan', last_name: 'Magbanua', email: 'bis-114962@activklass.internal',
+      login_id: 'bis-114962', personal_email: 'lakan@gmail.com',
+    }
+    const html = render()
+    expect(html).toContain('Recovery Email')
+    expect(html).toContain('value="lakan@gmail.com"')
+    expect(html).toContain('Forgot Password link')
+    expect(html).toContain('You still sign in with your Login ID')
+    expect(html).not.toContain('Your email is your sign-in')
+    expect(disabledInputs(html)).toHaveLength(1)
+  })
+
+  it('offers an issued-login teacher with no email on file an empty field to add one', () => {
+    state.profile = { id: 'T4', first_name: 'A', last_name: 'B', email: 'x@activklass.internal', login_id: 'bis-114963' }
+    const html = render()
+    expect(html).toContain('Recovery Email')
+    expect(html).not.toContain('undefined')
+  })
+
+  it('does not show a self-registered teacher a recovery field: their email is the sign-in', () => {
+    state.profile = { id: 'T5', first_name: 'A', last_name: 'B', email: 'a@b.com' }
+    const html = render()
+    expect(html).not.toContain('Recovery Email')
+    expect(html).toContain('Your email is your sign-in')
+  })
 })

@@ -41,6 +41,26 @@ describe('profileUpdatePayload', () => {
     expect(profileUpdatePayload({ ...base, last_name: '  ' }).error).toBe('First and last name are required.')
   })
 
+  it('a recovery email is written as personal_email, trimmed and lowercased', () => {
+    const result = profileUpdatePayload({ ...base, personal_email: '  Maria@Gmail.com ' })
+    expect(result.error).toBeUndefined()
+    expect(result.fields.personal_email).toBe('maria@gmail.com')
+  })
+
+  it('a blank recovery email clears it (null), so a wrong address can be removed', () => {
+    expect(profileUpdatePayload({ ...base, personal_email: '   ' }).fields.personal_email).toBeNull()
+  })
+
+  it('a malformed recovery email is refused with the shared email wording', () => {
+    const result = profileUpdatePayload({ ...base, personal_email: 'maria@' })
+    expect(result.error).toMatch(/valid email address/)
+    expect(result.fields).toBeUndefined()
+  })
+
+  it('a form without the field never writes personal_email (self-registered teachers)', () => {
+    expect(profileUpdatePayload(base).fields).not.toHaveProperty('personal_email')
+  })
+
   it('first and last name are trimmed, matching the middle name treatment', () => {
     const result = profileUpdatePayload({ first_name: ' Marites ', middle_name: ' Santos ', last_name: ' Cruz ' })
     expect(result.fields).toEqual({ first_name: 'Marites', middle_name: 'Santos', last_name: 'Cruz' })
