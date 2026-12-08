@@ -1057,6 +1057,33 @@ now, and RA 10173 erasure is the reason it will not stay the answer).
   synthetic students and the app's built CSS. **Not driven** on the live Performance tab,
   because there the prediction call writes `student_performance` and can send real
   guardians HIGH RISK notifications.
+
+## Edit Remediation as a two-pane step dialog — 2026-12-04 (branch `feat/remediation-editor-two-pane`, not merged)
+- [~] The Edit Remediation popup on Scaffold Topics is a step list (How to build / What
+  students get / Why and who, each with a status line) beside one panel, with a fixed
+  footer that always shows Save draft / Save & publish and why publishing is held back.
+  Edit steps carry a live "What students see" preview; Why this review is suggested is a
+  student list beside a per-question table, one heading row per quiz and topic; Who
+  receives it marks students with recorded gaps on the topic as Flagged and lists them
+  first. Presentation only for all of that: same handlers, same saved fields, same publish
+  rules. Web only — no Firestore, rules, Flask or mobile change.
+- [~] **The Enable Five-Stage Scaffold switch works both ways** (owner decision 2026-12-04;
+  it only ever turned on before). Switching a *published* five-stage plan off asks first —
+  re-publishing it clears students' unlocked stages and withdraws the stage quizzes, and
+  the server refuses while a student is mid-quiz; a draft switches without asking. Stage
+  text is kept for switching back on. Autosave now records the off state as it already did
+  the on state, because the apply endpoint checks the plan's *saved* mode, and Apply
+  flushes autosave first. The five-stage Reassessment left linked after switching off is
+  no longer offered as the practice quiz: the server refuses it at publish, so the editor
+  now says so and holds Save & publish (`isFiveStageQuiz` in `practiceQuizBlocker`).
+- Verified locally only: editor and remediation tests 53/53, including
+  `remediationEditorLayout.test.jsx` (8) and `remediationScaffoldSwitch.test.jsx` (5),
+  which press the real switch; removing the confirmation, the off-state autosave and the
+  five-stage-quiz check each turned a test red. `npm run test` has the same 29 failures as
+  `main` and no new ones; build clean; lint unchanged. Rendered with sample data and the
+  built CSS in a browser at 1440 and 820 wide. **Owed:** a signed-in click-through on a
+  throwaway plan — switch a published five-stage plan off, generate and apply a practice
+  quiz, re-publish, switch back on — since the local app writes to the live project.
 ## At-risk panel: shorter list, level filters and a View popup — 2026-12-08 (branch `feat/at-risk-panel-redesign`, web only, not merged; owner's mock-up)
 - [~] The Performance tab's forecast panel moves up, straight under Grade Distribution and
   Component Averages. It is now **At-risk students** ("Forecast from attendance, quizzes,
