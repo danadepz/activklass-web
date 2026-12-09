@@ -4,6 +4,7 @@ import AssessmentReviewError from './AssessmentReviewError'
 import { enqueueRemediationMaterialSave } from './remediationMaterialAutosave'
 import { runSingleFlight } from './singleFlight'
 import {
+  generateWithoutRepeats,
   leaveRemediationEditor,
   remediationGenerationContext,
   remediationLeaveTarget,
@@ -71,6 +72,22 @@ describe('remediation assessment and editor workflows', () => {
     expect(modal).toContain('role="alert"')
     expect(modal).toContain('repeated an existing question')
     expect(appliedStage.id).toBe('applied-quiz-1')
+  })
+
+  it('asks the AI again when a draft repeats an existing question, and gives up after three drafts', async () => {
+    const repeats = (draft) => draft === 'repeat'
+    const drafts = ['repeat', 'repeat', 'fresh']
+    const generate = vi.fn(async () => drafts.shift())
+    await expect(generateWithoutRepeats(generate, repeats, 'gave up')).resolves.toBe('fresh')
+    expect(generate).toHaveBeenCalledTimes(3)
+
+    const always = vi.fn(async () => 'repeat')
+    await expect(generateWithoutRepeats(always, repeats, 'gave up')).rejects.toThrow('gave up')
+    expect(always).toHaveBeenCalledTimes(3)
+
+    const first = vi.fn(async () => 'fresh')
+    await expect(generateWithoutRepeats(first, repeats, 'gave up')).resolves.toBe('fresh')
+    expect(first).toHaveBeenCalledTimes(1)
   })
 
   it('does not make a regeneration request when reviewed Bloom metadata is incomplete', () => {

@@ -26,7 +26,7 @@ import {
 } from '@/features/classes/remediation'
 import { remediationAssessmentStems } from '@/features/classes/remediationAssessmentStems'
 import { attachReviewedTopicMetadata } from '@/features/classes/assessmentRegenerationInputs'
-import { leaveRemediationEditor, remediationGenerationContext, remediationLeaveTarget, runReviewedAssessmentRegeneration } from '@/features/classes/remediationAssessmentWorkflow'
+import { generateWithoutRepeats, leaveRemediationEditor, remediationGenerationContext, remediationLeaveTarget, runReviewedAssessmentRegeneration } from '@/features/classes/remediationAssessmentWorkflow'
 import { enqueueRemediationMaterialSave } from '@/features/classes/remediationMaterialAutosave'
 import { runSingleFlight } from '@/features/classes/singleFlight'
 import {
@@ -1946,25 +1946,25 @@ export default function ScaffoldTopicsPage() {
       const stageLabel = stage === 'guided_practice' ? 'Guided Practice'
         : stage === 'independent_practice' ? 'Independent Practice'
           : stage === 'reassessment' ? 'Reassessment' : null
-      const quiz = await generateQuiz({
-        topic: generationInputs.topic,
-        topicId: topic.id ?? null,
-        objectives: generationInputs.objectives,
-        ...educationalContext,
-        numQuestions: 10,
-        types: practiceConfig.types,
-        bloomsLevels: practiceConfig.bloomsLevels,
-        bloomAllocation: practiceConfig.bloomAllocation,
-        difficulty: 'medium',
-        instructions: generationContext.instructions,
-        hints: { subject: data?.clazz?.subject, ...(!practiceConfig.usedRecordedBloomLevels ? { targetLevel: 'apply' } : {}) },
-      })
-      const questions = attachReviewedTopicMetadata(draftToQuestions(quiz), review, topic.id, topic.title)
-      if (plan && existingQuestionTexts.length) {
-        if (questions.some((question) => duplicateQuestionStem(question.text, existingQuestionTexts))) {
-          throw new Error('The generated assessment repeated an existing question. The draft was not saved; review the existing questions before trying again.')
-        }
-      }
+      const toQuestions = (quiz) => attachReviewedTopicMetadata(draftToQuestions(quiz), review, topic.id, topic.title)
+      const checkRepeats = Boolean(plan && existingQuestionTexts.length)
+      const questions = await generateWithoutRepeats(
+        async () => toQuestions(await generateQuiz({
+          topic: generationInputs.topic,
+          topicId: topic.id ?? null,
+          objectives: generationInputs.objectives,
+          ...educationalContext,
+          numQuestions: 10,
+          types: practiceConfig.types,
+          bloomsLevels: practiceConfig.bloomsLevels,
+          bloomAllocation: practiceConfig.bloomAllocation,
+          difficulty: 'medium',
+          instructions: generationContext.instructions,
+          hints: { subject: data?.clazz?.subject, ...(!practiceConfig.usedRecordedBloomLevels ? { targetLevel: 'apply' } : {}) },
+        })),
+        (drafted) => checkRepeats && drafted.some((question) => duplicateQuestionStem(question.text, existingQuestionTexts)),
+        'The generated assessment repeated an existing question three times. The draft was not saved; review the existing questions before trying again.',
+      )
       const stageTitle = `Remediation · ${topic.title}${stageLabel ? ` · ${stageLabel}` : ''}`
       if (plan) {
         return {
