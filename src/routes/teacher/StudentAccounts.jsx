@@ -26,7 +26,7 @@ import { fetchUsersByIds, parseCsv } from '@/lib/roster'
 import { downloadXlsx, readXlsxRows } from '@/lib/xlsx'
 import { downloadCsv, stampedName } from '@/lib/csv'
 import { issuedLoginId } from '@/lib/logins'
-import { tempPasswordError, PASSWORD_RULE, nameError, lrnError, idNumberError, emailError, birthdateError, BIRTHDATE_HINT } from '@/lib/validation'
+import { tempPasswordError, PASSWORD_RULE, nameError, idNumberError, emailError, birthdateError, BIRTHDATE_HINT } from '@/lib/validation'
 import { confirmDialog, promptDialog } from '@/components/ui/dialogs'
 import { toast } from '@/components/ui/toast'
 import { useDialogBehavior } from '@/components/ui/useDialogBehavior'
@@ -37,11 +37,11 @@ import { navy, navyDeep, ink, muted, faint, green, red, goldDeep, line, serif, m
    cannot enter it themselves, so the provision endpoint now refuses a row
    without one -- a file missing the column is refused before any row is. */
 export const REQUIRED = ['first_name', 'last_name', 'student_number', 'birthdate']
-const OPTIONAL = ['lrn', 'email', 'grade_level', 'section', 'middle_name', 'course', 'year_level']
+const OPTIONAL = ['email', 'grade_level', 'section', 'middle_name', 'course', 'year_level']
 /* The template a solo teacher downloads: the columns the provision endpoint
    reads, in the order a person fills them. Headers only -- a sample row
    uploaded unedited would create that person (see admin/BulkUpload.jsx). */
-const TEMPLATE_COLUMNS = ['first_name', 'middle_name', 'last_name', 'student_number', 'lrn',
+const TEMPLATE_COLUMNS = ['first_name', 'middle_name', 'last_name', 'student_number',
                           'birthdate', 'grade_level', 'section', 'course', 'year_level', 'email']
 const downloadTemplate = () =>
   downloadXlsx(stampedName('student-upload-template').replace(/\.csv$/, '.xlsx'), TEMPLATE_COLUMNS)
@@ -71,18 +71,16 @@ function Pill({ fg, bg, children }) {
  *  Same reading as ManualCreate's isG12. */
 export const levelOfClass = (c) => (c && c.education_level === 'College' ? 'college' : 'k12')
 
-/** The identifier the issued login comes from (owner policy 2026-11-19, the
- *  same rule as classes.provision_students and api/admin.py): the LRN for
- *  K-12, the student number for college -- never the LRN. No level is the
- *  legacy LRN-first reading. */
-const loginSource = (row, level) =>
-  level === 'k12' ? row.lrn : level === 'college' ? row.student_number : (row.lrn || row.student_number)
+/** The identifier the issued login comes from: an Individual Teacher's
+ *  students have one, the Student ID Number, for every level (owner decision
+ *  2026-12-09; classes.provision_students reads it the same way). A school's
+ *  students keep the K-12 LRN rule in api/admin.py. No level is the legacy
+ *  LRN-first reading, matching the server. */
+const loginSource = (row, level) => (level ? row.student_number : (row.lrn || row.student_number))
 
 export function rowProblem(row, prefix, level) {
   if (!row.first_name || !row.last_name) return 'missing name'
-  if (!row.student_number) return 'missing student_number'
-  if (row.lrn && !/^\d{12}$/.test(row.lrn)) return 'LRN must be 12 digits'
-  if (level === 'k12' && !row.lrn) return 'K–12 students need a 12-digit LRN — their login is issued from it'
+  if (!row.student_number) return 'missing Student ID Number (student_number)'
   // Required: the endpoint refuses the row without it (T-50), so it fails
   // here in the preview rather than in the upload's result list.
   if (!row.birthdate) return 'missing birthdate — needed for guardian access'
@@ -91,8 +89,8 @@ export function rowProblem(row, prefix, level) {
   if (prefix && !issuedLoginId(prefix, loginSource(row, level))) {
     // With a level the server issues the login from that identifier or not
     // at all -- no email fallback -- so the preview may not promise one.
-    if (level === 'college') return 'college students need a student number with 6+ digits — the last six become their login'
-    return row.email ? '' : 'needs an LRN or student number with 6+ digits, or an email'
+    if (level) return 'the Student ID Number needs 6+ digits — the last six become their login'
+    return row.email ? '' : 'needs a Student ID Number with 6+ digits, or an email'
   }
   if (!prefix && !row.email) return 'needs an email (no school prefix to issue a login from)'
   return ''
@@ -146,15 +144,14 @@ const labelStyle = { display: 'grid', gap: 4, fontSize: 12, fontWeight: 700, col
 const optional = <span style={{ color: faint, fontWeight: 400 }}>(Optional)</span>
 
 /**
- * The admin's single-user form with the role fixed to student. Grade 12 and
- * below sign in by the last six digits of their LRN; college learners carry
- * no LRN, so theirs come from the student number. Same rules as
- * admin/UsersTab.jsx, all from lib/validation.
+ * The admin's single-user form with the role fixed to student. Every level
+ * signs in by the last six digits of the Student ID Number -- the same one
+ * field the upload template carries. Validation from lib/validation.
  */
 function ManualCreate({ classes, prefix, onDone }) {
   const blank = {
     classId: classes[0]?.id ?? '', firstName: '', middleName: '', lastName: '',
-    studentNumber: '', lrn: '', birthdate: '', personalEmail: '',
+    studentNumber: '', birthdate: '', personalEmail: '',
   }
   const [form, setForm] = useState(blank)
   const [error, setError] = useState('')
@@ -167,8 +164,7 @@ function ManualCreate({ classes, prefix, onDone }) {
   // are the student's too. Nothing here asks twice.
   const chosen = classes.find((c) => c.id === form.classId) ?? null
   const isG12 = chosen ? chosen.education_level !== 'College' : true
-  const idSource = isG12 ? form.lrn : form.studentNumber
-  const loginPreview = prefix ? issuedLoginId(prefix, idSource) : form.personalEmail.trim()
+  const loginPreview = prefix ? issuedLoginId(prefix, form.studentNumber) : form.personalEmail.trim()
 
   async function submit(e) {
     e.preventDefault()
@@ -178,12 +174,10 @@ function ManualCreate({ classes, prefix, onDone }) {
       nameError(form.firstName, { label: 'First name' }) ||
       nameError(form.middleName, { label: 'Middle name', required: false }) ||
       nameError(form.lastName, { label: 'Last name' }) ||
-      idNumberError(form.studentNumber, { label: 'Student number' }) ||
-      (isG12
-        ? lrnError(form.lrn)
-        : (String(form.studentNumber).replace(/\D/g, '').length < 6
-            ? 'The student number needs at least 6 digits — the last six become their login.'
-            : '')) ||
+      idNumberError(form.studentNumber, { label: 'Student ID Number' }) ||
+      (prefix && String(form.studentNumber).replace(/\D/g, '').length < 6
+        ? 'The Student ID Number needs at least 6 digits — the last six become their login.'
+        : '') ||
       (form.personalEmail.trim() ? emailError(form.personalEmail) : '') ||
       (!prefix && !form.personalEmail.trim()
         ? 'No school abbreviation is on your account, so this student needs an email to sign in with.'
@@ -204,7 +198,6 @@ function ManualCreate({ classes, prefix, onDone }) {
       student_number: form.studentNumber.trim(),
       birthdate: form.birthdate,
       ...(form.middleName.trim() ? { middle_name: form.middleName.trim() } : {}),
-      ...(isG12 && form.lrn.trim() ? { lrn: form.lrn.trim() } : {}),
       ...(form.personalEmail.trim() ? { email: form.personalEmail.trim() } : {}),
       ...(section ? { section } : {}),
       ...(level ? (isG12 ? { grade_level: level } : { year_level: level }) : {}),
@@ -262,17 +255,14 @@ function ManualCreate({ classes, prefix, onDone }) {
           {chosen && (
             <span style={{ fontSize: 12, fontWeight: 400, color: faint }}>
               {chosen.education_level || 'High School'}{chosen.grade_level ? ` · ${chosen.grade_level}` : ''}{chosen.section ? ` · ${chosen.section}` : ''} — taken from the class, so{' '}
-              {isG12 ? 'the login comes from the LRN.' : 'no LRN is asked for; the login comes from the student number.'}
+              the login comes from the Student ID Number.
             </span>
           )}
         </label>
         <label style={labelStyle}>First Name<input style={fieldStyle} value={form.firstName} onChange={set('firstName')} /></label>
         <label style={labelStyle}>Middle Name {optional}<input style={fieldStyle} value={form.middleName} onChange={set('middleName')} /></label>
         <label style={labelStyle}>Last Name<input style={fieldStyle} value={form.lastName} onChange={set('lastName')} /></label>
-        <label style={labelStyle}>Student Number<input style={fieldStyle} value={form.studentNumber} onChange={set('studentNumber')} /></label>
-        {isG12 && (
-          <label style={labelStyle}>LRN<input style={fieldStyle} value={form.lrn} onChange={set('lrn')} placeholder="12-digit LRN" inputMode="numeric" /></label>
-        )}
+        <label style={labelStyle}>Student ID Number<input style={fieldStyle} value={form.studentNumber} onChange={set('studentNumber')} /></label>
         <label style={labelStyle}>
           Birthdate
           <input style={fieldStyle} type="date" value={form.birthdate} onChange={set('birthdate')} />
@@ -291,8 +281,8 @@ function ManualCreate({ classes, prefix, onDone }) {
 
       {loginPreview ? (
         /* The one line the teacher must carry away from this form -- the exact
-           string the student types to sign in, NOT their full LRN or student
-           number. Same callout as Admin -> Users (Feedback Fixes pane). */
+           string the student types to sign in, NOT their full Student ID
+           Number. Same callout as Admin -> Users (Feedback Fixes pane). */
         <div style={{
           marginTop: 14, padding: '12px 16px', borderRadius: 10,
           background: 'rgba(14,42,92,0.05)', border: '1px solid rgba(14,42,92,0.18)',
@@ -301,13 +291,13 @@ function ManualCreate({ classes, prefix, onDone }) {
           <span style={{ fontSize: 13.5, fontWeight: 600, color: ink }}>They will sign in as</span>
           <strong style={{ ...mono, fontSize: 19, fontWeight: 800, color: navy, letterSpacing: '0.03em' }}>{loginPreview}</strong>
           <span style={{ fontSize: 12.5, color: faint }}>
-            — this exact form, not the full {isG12 ? 'LRN' : 'student number'} · we generate their starting password and show it to you once
+            — this exact form, not the full Student ID Number · we generate their starting password and show it to you once
           </span>
         </div>
       ) : (
         <p style={{ ...mono, fontSize: 12.5, color: prefix ? faint : red, margin: '12px 0 0' }}>
           {prefix
-            ? `Their login will be ${prefix}-<last 6 digits of their ${isG12 ? 'LRN' : 'student number'}>`
+            ? `Their login will be ${prefix}-<last 6 digits of their Student ID Number>`
             : 'No school abbreviation is on your account, so the personal email becomes the login.'}
         </p>
       )}
@@ -476,9 +466,9 @@ export function BulkCreate({ classes, prefix, onDone }) {
       </div>
       <p style={{ fontSize: 12, color: faint, margin: '10px 0 0', maxWidth: 760 }}>
         Columns: <span style={mono}>first_name, last_name, student_number, birthdate</span> (as YYYY-MM-DD — needed for guardian access) — optional{' '}
-        <span style={mono}>lrn, email, grade_level, section</span>.{' '}
+        <span style={mono}>email, grade_level, section</span>. <span style={mono}>student_number</span> is the Student ID Number.{' '}
         {prefix
-          ? <>Logins are issued as <span style={mono}>{prefix}-</span> plus the last six digits of the LRN for a K–12 class, or of the student number for a college class; every new account starts on the school’s standard temporary password, shown in the download, and must be changed at first sign-in.</>
+          ? <>Logins are issued as <span style={mono}>{prefix}-</span> plus the last six digits of the Student ID Number; every new account starts on the school’s standard temporary password, shown in the download, and must be changed at first sign-in.</>
           : <>No school abbreviation is on your account, so each row needs an <span style={mono}>email</span>, which becomes the login.</>}
       </p>
       {parseError && <p style={{ fontSize: 13, color: red, margin: '10px 0 0' }}>{parseError}</p>}
@@ -488,14 +478,14 @@ export function BulkCreate({ classes, prefix, onDone }) {
           <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 560 }}>
             <thead>
               <tr style={{ background: 'rgba(14,42,92,0.03)' }}>
-                <th style={th}>Student</th><th style={th}>ID / LRN</th><th style={th}>Login</th><th style={th}>Check</th>
+                <th style={th}>Student</th><th style={th}>Student ID Number</th><th style={th}>Login</th><th style={th}>Check</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((r, i) => (
                 <tr key={i} style={{ borderTop: `1px solid ${line}` }}>
                   <td style={td}>{r.last_name}, {r.first_name}</td>
-                  <td style={{ ...td, ...mono, fontSize: 12.5 }}>{r.lrn || r.student_number}</td>
+                  <td style={{ ...td, ...mono, fontSize: 12.5 }}>{r.student_number}</td>
                   <td style={{ ...td, ...mono, fontSize: 12.5 }}>{problems[i] ? '—' : rowLogin(r, prefix, level)}</td>
                   <td style={{ ...td, fontSize: 12.5, color: problems[i] ? red : green }}>{problems[i] || 'ready'}</td>
                 </tr>

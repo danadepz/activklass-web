@@ -79,7 +79,8 @@ describe('T-176 — Add Student (StudentAccounts.jsx, 252)', () => {
     expect(studentAccountsSrc).toContain('First Name<input')
     expect(studentAccountsSrc).toContain('Middle Name {optional}<input')
     expect(studentAccountsSrc).toContain('Last Name<input')
-    expect(studentAccountsSrc).toContain('Student Number<input')
+    // Renamed to the one identifier on 2026-12-09; still title-cased.
+    expect(studentAccountsSrc).toContain('Student ID Number<input')
     expect(studentAccountsSrc).toContain('Personal Email <span')
     expect(studentAccountsSrc).toContain("busy ? 'Adding…' : 'Add Student'")
     expect(studentAccountsSrc).not.toContain('First name<input')

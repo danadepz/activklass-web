@@ -32,7 +32,7 @@ vi.mock('@/lib/xlsx', () => ({ downloadXlsx: vi.fn(), readXlsxRows: vi.fn() }))
 vi.mock('@/components/ui/dialogs', () => ({ confirmDialog: vi.fn(), promptDialog: vi.fn() }))
 vi.mock('@/components/ui/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
-import StudentAccounts, { AccountRow, AddStudentModal, BulkCreate, signInConfirm, resetCopy, rowProblem, REQUIRED } from './StudentAccounts.jsx'
+import StudentAccounts, { AccountRow, AddStudentModal, BulkCreate, signInConfirm, resetCopy, rowProblem, rowLogin, REQUIRED } from './StudentAccounts.jsx'
 import StudentsPage from './students.jsx'
 import { SubscriptionChip, SubscriptionBox } from '@/components/SubscriptionBadge.jsx'
 
@@ -81,22 +81,42 @@ describe('Student accounts tab', () => {
     expect(html).toContain('Into Class')
     expect(html).toContain('MATH10 · Rizal')
     expect(html).toContain('High School · Grade 10 · Rizal')
-    expect(html).toContain('the login comes from the LRN')
-    expect(html).toContain('>LRN<')
+    // One identifier for every level (2026-12-09): no LRN field, even for K-12.
+    expect(html).toContain('the login comes from the Student ID Number')
+    expect(html).toContain('>Student ID Number<')
+    expect(html).not.toContain('>LRN<')
+    expect(html).not.toContain('Student Number<')
     expect(html).toContain('Add Student')
     // the pattern line, before any digits are typed
-    expect(html).toContain('ucb-&lt;last 6 digits of their LRN&gt;')
+    expect(html).toContain('ucb-&lt;last 6 digits of their Student ID Number&gt;')
     expect(html).not.toContain('Level') // no level dropdown: the class decides
     // Download template and the file path live in Bulk now, not here.
     expect(html).not.toContain('Download template')
   })
 
-  it('a College class hides the LRN field and takes the login from the student number', () => {
+  it('a College class asks for the same one Student ID Number field', () => {
     const html = render(<AddStudentModal classes={[COLLEGE]} prefix="ucb" onClose={() => {}} onDone={() => {}} />)
     expect(html).toContain('College · 2nd · BSIT-2A')
-    expect(html).toContain('no LRN is asked for; the login comes from the student number')
+    expect(html).toContain('the login comes from the Student ID Number')
+    expect(html).toContain('>Student ID Number<')
     expect(html).not.toContain('>LRN<')
-    expect(html).toContain('ucb-&lt;last 6 digits of their student number&gt;')
+    expect(html).toContain('ucb-&lt;last 6 digits of their Student ID Number&gt;')
+  })
+
+  it('the upload uses the same identifier: student_number, no LRN, at every level', () => {
+    const src = readFileSync(fileURLToPath(new URL('./StudentAccounts.jsx', import.meta.url)), 'utf8')
+    const template = src.match(/const TEMPLATE_COLUMNS = \[([^\]]*)\]/)[1]
+    expect(template).toContain("'student_number'")
+    expect(template).not.toContain('lrn')
+    const row = { first_name: 'Ana', last_name: 'Cruz', student_number: '2024-123456', birthdate: '2010-03-14' }
+    // K-12 no longer needs an LRN; the login comes from the Student ID Number.
+    expect(rowProblem(row, 'ucb', 'k12')).toBe('')
+    expect(rowLogin(row, 'ucb', 'k12')).toBe('ucb-123456')
+    expect(rowLogin(row, 'ucb', 'college')).toBe('ucb-123456')
+    // A stray LRN never becomes the login.
+    expect(rowLogin({ ...row, lrn: '136428299999' }, 'ucb', 'k12')).toBe('ucb-123456')
+    expect(rowProblem({ ...row, student_number: '12' }, 'ucb', 'k12')).toMatch(/Student ID Number needs 6\+ digits/)
+    expect(rowProblem({ ...row, student_number: '' }, 'ucb', 'k12')).toMatch(/missing Student ID Number/)
   })
 
   it('with no class yet the Individual form stays on screen and points to My Classes', () => {

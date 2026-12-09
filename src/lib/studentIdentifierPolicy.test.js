@@ -1,7 +1,8 @@
 /**
  * Student identifier policy, as the two upload previews apply it (2026-11-19).
  *
- * K-12: a 12-digit LRN is required and is the login source.
+ * K-12 (school accounts): a 12-digit LRN is required and is the login source.
+ * Solo teachers (2026-12-09): the Student ID Number at every level, no LRN.
  * College: a student number with 6+ digits is required and is the login
  * source -- an LRN on the row never stands in for it.
  *
@@ -43,14 +44,17 @@ describe('solo teacher (StudentAccounts)', () => {
     expect(levelOfClass({ education_level: 'High School' })).toBe('k12')
     expect(levelOfClass(undefined)).toBe('k12')
   })
-  it('K-12 without an LRN is flagged in solo bulk', () => {
-    expect(soloProblem({ ...base, student_number: '2024-777777' }, 'ucb', 'k12'))
-      .toMatch(/K–12 students need a 12-digit LRN/)
+  // Solo teachers use one identifier, the Student ID Number, at every level
+  // (2026-12-09). A school's K-12 students keep the LRN (institution bulk above).
+  it('K-12 needs no LRN in solo bulk and logs in by the Student ID Number', () => {
+    const row = { ...base, student_number: '2024-777777' }
+    expect(soloProblem(row, 'ucb', 'k12')).toBe('')
+    expect(soloLogin(row, 'ucb', 'k12')).toBe('ucb-777777')
   })
-  it('K-12 with an LRN logs in by the LRN, even with a 6+ digit student number', () => {
+  it('K-12 never logs in by a stray LRN', () => {
     const row = { ...base, student_number: '2024-777777', lrn: '136428255555' }
     expect(soloProblem(row, 'ucb', 'k12')).toBe('')
-    expect(soloLogin(row, 'ucb', 'k12')).toBe('ucb-255555')
+    expect(soloLogin(row, 'ucb', 'k12')).toBe('ucb-777777')
   })
   it('college logs in by the student number, never the LRN', () => {
     const row = { ...base, student_number: '2024-000123', lrn: '136428200011' }
@@ -59,7 +63,7 @@ describe('solo teacher (StudentAccounts)', () => {
   })
   it('college with a short student number is flagged, and an email does not rescue it', () => {
     const row = { ...base, student_number: '12', lrn: '136428244444', email: 'ho@test.dev' }
-    expect(soloProblem(row, 'ucb', 'college')).toMatch(/college students need a student number with 6\+ digits/)
+    expect(soloProblem(row, 'ucb', 'college')).toMatch(/Student ID Number needs 6\+ digits/)
   })
   it('no level keeps the legacy LRN-first preview', () => {
     const row = { ...base, student_number: '2024-333333', lrn: '136428233333' }
