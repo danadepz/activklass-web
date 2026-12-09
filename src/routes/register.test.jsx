@@ -473,8 +473,11 @@ describe('T-82 — Option C: the pending-school checkout is gone, sign-up is req
     expect(registerSource).not.toMatch(/Refunded in full if we decline your request/)
   })
 
-  it('the "request sent" screen is the original, form-derived confirmation — no payment wording', () => {
-    expect(registerSource).toMatch(/Nothing to pay today — your quote comes with the setup/)
+  // 2026-12-06: the screen now names the payment option chosen in the popup,
+  // and still says nothing is charged until approval.
+  it('the "request sent" screen is form-derived, names the chosen option, and charges nothing', () => {
+    expect(registerSource).toMatch(/You chose\{' '\}\s*<strong[^>]*>\{OPTION_LABEL\[paymentOption\]/)
+    expect(registerSource).toMatch(/Nothing is charged today — after approval, sign in to check your seats and payment\s+option, then pay\./)
     expect(registerSource).not.toMatch(/your payment for the school year is on file/)
   })
 
@@ -980,6 +983,36 @@ describe('T-240 — institution seat selection notes counts are an estimate and 
     expect(institutionStepEnd).toBeGreaterThan(institutionStepAt)
     const institutionStep = registerSource.slice(institutionStepAt, institutionStepEnd)
     expect(institutionStep).toMatch(/These numbers are an estimate and capacity can change later\./)
+  })
+})
+
+/* Owner decision 2026-12-06: the Institution's last step is seats → the two
+   agreements → the page button opens a popup with Full Payment / 50% Down
+   Payment and the price → that popup's Confirm Registration sends the
+   request. No payment happens at registration. */
+describe('2026-12-06 — the Institution chooses Full or 50% in a popup, then confirms the registration', () => {
+  it('the page button opens the payment popup instead of sending the request', () => {
+    expect(registerSource).toMatch(/kind === 'institution' && !completing\s*\n\s*\? 'Choose Payment Option'/)
+    expect(registerSource).not.toMatch(/'Request access'/)
+    const handlerAt = registerSource.indexOf('async function handleSubmit')
+    const handler = registerSource.slice(handlerAt, registerSource.indexOf('async function confirmRegistration'))
+    expect(handler).toMatch(/if \(kind === 'institution' && !completing\) \{[\s\S]*setChoosingPayment\(true\)[\s\S]*return/)
+  })
+
+  it("the popup's Confirm Registration is what sends the request, and the popup closes after", () => {
+    expect(registerSource).toMatch(/<RegistrationPaymentModal[\s\S]*onConfirm=\{confirmRegistration\}/)
+    expect(registerSource).toMatch(/async function confirmRegistration\(\) \{\s*await submitAccount\(\)\s*setChoosingPayment\(false\)/)
+  })
+
+  it('saves the chosen option on the request, and writes no payment', () => {
+    const requestAt = registerSource.indexOf("addDoc(collection(db, 'subscription_requests')")
+    const request = registerSource.slice(requestAt, registerSource.indexOf("status: 'pending'", requestAt))
+    expect(request).toMatch(/payment_option: paymentOption,/)
+    expect(registerSource).not.toMatch(/startCheckout/)
+  })
+
+  it('falls back to Full Payment when the price list does not offer the option held', () => {
+    expect(registerSource).toMatch(/if \(!registrationQuoteQuery\.data\?\.quote\?\.payment_options\?\.\[paymentOption\]\) setPaymentOption\('full'\)/)
   })
 })
 

@@ -73,8 +73,13 @@ function TermsBody({ terms }) {
 }
 
 /**
- * The last step before PayMongo. Both acknowledgments are required; the
+ * The last step before paying. Both acknowledgments are required; the
  * backend checks them again, so this gate is a courtesy, not the control.
+ * Since 2026-12-06 Pay Now confirms the payment in the app (no payment
+ * gateway), and the caller shows the "Payment Confirmed" popup after.
+ *
+ * Wide (`lg`) with the payment summary beside the cost list, so it reads as
+ * a desktop dialog rather than a phone screen; both stack on a narrow one.
  *
  * The Terms open in their own dialog that takes the place of this one while
  * it is up — the shared Modal's key handling is window-wide, so two stacked
@@ -93,14 +98,14 @@ export default function PaymentConfirmModal({ open, costing, schedule, dueDate, 
         open={open && !showTerms}
         onClose={busy ? undefined : onBack}
         title="Confirm Your Subscription"
-        subtitle="Check the details below. You will finish payment on our secure payment page."
-        size="md"
+        subtitle="Check the details below, then confirm your payment."
+        size="lg"
         closeOnBackdrop={!busy}
         // The agreements live in the pinned footer, beside Pay Now, so they stay
         // in view however far the cost details have to scroll.
         footer={(
-          <div style={{ width: '100%', display: 'grid', gap: 16 }}>
-            <div style={{ display: 'grid', gap: 10 }}>
+          <div style={{ width: '100%', display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16 }}>
+            <div style={{ display: 'grid', gap: 10, flex: '1 1 340px', minWidth: 0 }}>
               <label style={checkRow}>
                 <input type="checkbox" checked={costsReviewed} onChange={(e) => setCostsReviewed(e.target.checked)} style={checkBox} />
                 <span>{ACK_COSTS}</span>
@@ -126,16 +131,16 @@ export default function PaymentConfirmModal({ open, costing, schedule, dueDate, 
               ) : null}
               {error ? <p role="alert" style={{ margin: 0, fontSize: 13, color: red, fontWeight: 600 }}>{error}</p> : null}
             </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginLeft: 'auto' }}>
               <Button variant="quiet" onClick={onBack} disabled={busy}>Go Back</Button>
               <Button onClick={() => ready && onConfirm()} disabled={!ready}>
-                {busy ? 'Opening checkout…' : 'Pay Now'}
+                {busy ? 'Confirming payment…' : 'Pay Now'}
               </Button>
             </div>
           </div>
         )}
       >
-        <SubscriptionCostBreakdown costing={costing} schedule={schedule} dueDate={dueDate} title="Subscription" compact />
+        <SubscriptionCostBreakdown costing={costing} schedule={schedule} dueDate={dueDate} title="Subscription" compact columns />
       </Modal>
 
       <Modal

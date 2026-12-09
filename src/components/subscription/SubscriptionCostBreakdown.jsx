@@ -30,14 +30,20 @@ const listClass = 'divide-y divide-[rgba(14,42,92,0.08)]'
  *
  * `dueDate` is `{ seconds, estimate }`; before the first payment is
  * confirmed the date can only be an estimate, and it says so.
+ *
+ * `columns` puts the payment summary beside the itemised cost on a wide
+ * dialog (the confirm popup), and stacks them again on a narrow screen.
  */
-export default function SubscriptionCostBreakdown({ costing, schedule, dueDate, title = 'Cost Breakdown', compact = false }) {
+export default function SubscriptionCostBreakdown({ costing, schedule, dueDate, title = 'Cost Breakdown', compact = false, columns = false }) {
   if (!costing) return null
   const blocks = costing.student_blocks
   const students = Number(costing.student_capacity).toLocaleString('en-PH')
   const allow = costing.allowances
   return (
-    <section aria-label={title}>
+    <section
+      aria-label={title}
+      style={columns && schedule ? { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: '0 28px', alignItems: 'start' } : undefined}
+    >
       {schedule ? (
         <section aria-label="Payment Summary" style={{
           padding: compact ? '12px 14px' : '14px 16px', marginBottom: 20,
@@ -73,6 +79,7 @@ export default function SubscriptionCostBreakdown({ costing, schedule, dueDate, 
         </section>
       ) : null}
 
+      <div>
       <h4 style={sectionHeading}>{title}</h4>
       <dl className={listClass} style={list}>
         <Row compact={compact} label="Plan" value={PLAN_LABEL[costing.plan] ?? costing.plan} />
@@ -107,6 +114,7 @@ export default function SubscriptionCostBreakdown({ costing, schedule, dueDate, 
           </dl>
         </>
       ) : null}
+      </div>
     </section>
   )
 }

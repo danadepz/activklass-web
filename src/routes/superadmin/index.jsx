@@ -11,6 +11,7 @@ import {
   updateSubscriber,
 } from '@/lib/superadmin'
 import { absorbMessage } from '@/lib/approvalMessage'
+import { formatCentavos, formatDate, OPTION_LABEL } from '@/lib/subscriptionPayment'
 import { SEGMENTS, STATUSES, analyticsFor, filterRows, segmentOf } from '@/lib/superadminAnalytics'
 import AnalyticsBand from './AnalyticsBand'
 import AbsorbDialog from './AbsorbDialog'
@@ -41,7 +42,9 @@ const STATUS_STYLE = {
   trial: 'bg-sky-400/10 text-sky-300 border-sky-400/30',
   suspended: 'bg-amber-400/10 text-amber-300 border-amber-400/30',
   cancelled: 'bg-zinc-500/10 text-zinc-400 border-zinc-500/30',
+  approved_unpaid: 'bg-violet-400/10 text-violet-300 border-violet-400/30',
 }
+const STATUS_LABEL = { approved_unpaid: 'awaiting payment' }
 
 function StatusPill({ status }) {
   return (
@@ -50,8 +53,54 @@ function StatusPill({ status }) {
         STATUS_STYLE[status] ?? STATUS_STYLE.cancelled
       }`}
     >
-      {status ?? 'unknown'}
+      {STATUS_LABEL[status] ?? status ?? 'unknown'}
     </span>
+  )
+}
+
+/**
+ * What the subscriber owes or has paid (the row's `billing`, from
+ * superadmin.py's `_billing_summary`). An approved school that has not paid
+ * shows the option and amounts for its CURRENT seats, so a change its admin
+ * made on the pay page shows here (owner decision 2026-12-06). A payment
+ * confirmed in the app with no gateway behind it says so.
+ */
+function BillingSummary({ billing }) {
+  if (!billing) return null
+  const option = OPTION_LABEL[billing.option] ?? billing.option
+  const money = (c) => <span className="font-mono text-zinc-200">{formatCentavos(c)}</span>
+  if (billing.stage === 'awaiting_payment') {
+    return (
+      <div className="mt-1.5 text-[11px] leading-relaxed text-zinc-400">
+        <div className="font-semibold text-violet-300">{option}</div>
+        <div>
+          Due now {money(billing.due_now_centavos)}
+          {billing.remaining_centavos > 0 && <> · balance {money(billing.remaining_centavos)}</>}
+        </div>
+        <div>Total {money(billing.total_centavos)}</div>
+        {billing.changed_after_approval && (
+          <div className="font-semibold text-amber-300">Changed by the admin after approval</div>
+        )}
+      </div>
+    )
+  }
+  return (
+    <div className="mt-1.5 text-[11px] leading-relaxed text-zinc-400">
+      <div className="font-semibold text-zinc-300">{option}</div>
+      <div>
+        Paid {money(billing.paid_centavos)}
+        {Number.isInteger(billing.total_centavos) && billing.total_centavos !== billing.paid_centavos && <> of {money(billing.total_centavos)}</>}
+      </div>
+      {billing.remaining_centavos > 0 && (
+        <div>
+          Balance {money(billing.remaining_centavos)}
+          {Number.isFinite(billing.balance_due_at) && <> · due {formatDate(billing.balance_due_at)}</>}
+        </div>
+      )}
+      {billing.recorded_without_gateway && (
+        <div className="text-zinc-500">Recorded without a payment gateway</div>
+      )}
+    </div>
   )
 }
 
@@ -517,7 +566,7 @@ export default function SuperAdminSubscribersPage() {
                 </td>
               </tr>
             ) : (
-              displayRows.map(({ subscription: sub, owner, usage }) => (
+              displayRows.map(({ subscription: sub, owner, usage, billing }) => (
                 <tr key={sub.id} className="align-middle hover:bg-zinc-900/30">
                   <td className="px-4 py-4">
                     <div className="text-sm font-semibold text-zinc-100">{owner?.name}</div>
@@ -535,6 +584,7 @@ export default function SuperAdminSubscribersPage() {
                         Custom seats
                       </div>
                     )}
+                    <BillingSummary billing={billing} />
                   </td>
 
                   <td className="px-4 py-4">

@@ -7,14 +7,19 @@ const OPTIONS = [
   { value: 'half', label: '50% Down Payment', hint: 'Pay 50% now. Pay the balance within 30 days of your confirmed first payment.' },
 ]
 
-/** Full vs 50% down payment. Available on both plans. */
+/**
+ * Full vs 50% down payment. With `paymentOptions` (the server's schedules),
+ * only the options it offers are shown -- the legacy price list offers Full
+ * Payment alone.
+ */
 export default function PaymentOptionPicker({ value, onChange, disabled = false, paymentOptions }) {
   const name = useId()
+  const offered = paymentOptions ? OPTIONS.filter((option) => paymentOptions[option.value]) : OPTIONS
   return (
     <fieldset style={{ border: 0, padding: 0, margin: 0 }} disabled={disabled}>
       <legend style={{ fontSize: 13.5, fontWeight: 700, color: ink, marginBottom: 8 }}>Payment Option</legend>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 190px), 1fr))', gap: 10 }}>
-        {OPTIONS.map((option) => {
+        {offered.map((option) => {
           const selected = value === option.value
           return (
             <label

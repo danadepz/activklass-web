@@ -63,3 +63,38 @@ describe('T-255 — Approve dialog carries the login prefix', () => {
     expect(requestsSource).toMatch(/login_prefix: form\.login_prefix\.trim\(\)\.toLowerCase\(\)/)
   })
 })
+
+/* Owner decision 2026-12-06: the school chose Full or 50% at registration.
+   The card and the Approve dialog show that option and its amounts, and the
+   dialog re-prices as the seats are edited. An institution has no free trial. */
+describe('2026-12-06 — the request shows the payment option and the amount', () => {
+  it('prices the card from the request’s own seats and option', () => {
+    expect(requestsSource).toMatch(/<RequestPricing teacherSeats=\{teacherSeats\} studentSeats=\{studentSeats\} option=\{r\.payment_option\} \/>/)
+  })
+
+  it('prices the Approve dialog from the seats being edited, so it recalculates', () => {
+    expect(requestsSource).toMatch(/<RequestPricing teacherSeats=\{form\.teacher_seats\} studentSeats=\{form\.student_seats\} option=\{request\.payment_option\} \/>/)
+  })
+
+  it('asks the server for the price, keyed by the seats, never a local estimate', () => {
+    expect(requestsSource).toMatch(/queryKey: \['sa-request-quote', Number\(teacherSeats\), perTeacher\]/)
+    expect(requestsSource).toMatch(/fetchRegistrationQuote\(\{\s*subscription_type: 'institution'/)
+  })
+
+  it('shows the first payment, the balance and the total', () => {
+    expect(requestsSource).toContain('First payment')
+    expect(requestsSource).toContain('due 30 days after the first payment')
+    expect(requestsSource).toMatch(/>Total</)
+  })
+
+  it('the hand-copy welcome letter is told the subscription status, so it promises no trial', () => {
+    expect(requestsSource).toContain('status: res.subscription.status,')
+    expect(requestsSource).toContain('status: data.status,')
+  })
+
+  it('no longer promises an institution a 30-day trial, and names no vendor', () => {
+    expect(requestsSource).not.toMatch(/30-day trial/)
+    expect(requestsSource).not.toMatch(/TRIAL_DAYS/)
+    expect(requestsSource).not.toMatch(/['"`][^'"`\n]*PayMongo[^'"`\n]*['"`]/)
+  })
+})

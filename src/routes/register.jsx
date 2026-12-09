@@ -7,7 +7,9 @@ import { Timestamp, addDoc, collection, doc, getDoc, serverTimestamp, setDoc } f
 import { auth, db } from '@/lib/firebase'
 import { api, ApiError } from '@/lib/api'
 import { fetchRegistrationPolicy, fetchRegistrationQuote } from '@/lib/subscription'
+import { OPTION_LABEL } from '@/lib/subscriptionPayment'
 import OptionBDemoQuote from '@/components/OptionBDemoQuote'
+import RegistrationPaymentModal from '@/components/subscription/RegistrationPaymentModal'
 import {
   emailError,
   linkError,
@@ -202,6 +204,12 @@ export default function Register() {
   // only: held for this sitting, not recorded anywhere.
   const [agreed, setAgreed] = useState({ privacy: false, terms: false })
   const consented = agreed.privacy && agreed.terms
+  // Institution only (owner decision 2026-12-06): the last step's button opens
+  // a popup to choose Full Payment or 50% Down Payment, and that popup's
+  // Confirm Registration sends the request. Nothing is charged; the choice is
+  // saved on the request.
+  const [choosingPayment, setChoosingPayment] = useState(false)
+  const [paymentOption, setPaymentOption] = useState('full')
 
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }))
   const handlePhone = (e) => {
@@ -355,6 +363,27 @@ export default function Register() {
     if (problem) { setError(problem); return }
     if (step < lastStep) { setStep(step + 1); return }
     if (!consented) { setError('Please read and agree to the Privacy Notice and the Terms and Conditions to continue.'); return }
+    if (kind === 'institution' && !completing) {
+      // The price is in hand (stepProblem checked the quote): ask how the
+      // school will pay. An option this price list does not offer falls back
+      // to Full Payment.
+      if (!registrationQuoteQuery.data?.quote?.payment_options?.[paymentOption]) setPaymentOption('full')
+      setChoosingPayment(true)
+      return
+    }
+    await submitAccount()
+  }
+
+  // Confirm Registration in the payment popup. The popup closes whatever
+  // happens: on success the page moves on, and on a refusal its message is
+  // on the page, beside the step it is about.
+  async function confirmRegistration() {
+    await submitAccount()
+    setChoosingPayment(false)
+  }
+
+  async function submitAccount() {
+    setError(null)
     setSubmitting(true)
     try {
       await createAccount()
@@ -540,6 +569,10 @@ export default function Register() {
         teacher_seats: Number(form.teacherSeats),
         students_per_teacher: Number(form.studentsPerTeacher),
         student_seats: totalStudents,
+        // Chosen in the payment popup (2026-12-06). Nothing is charged here;
+        // the approval queue shows the amount, approval copies it onto the
+        // subscription, and the admin may still change it before paying.
+        payment_option: paymentOption,
         status: 'pending',
         created_at: serverTimestamp(),
       })
@@ -645,7 +678,10 @@ export default function Register() {
             ActivKlass team — we'll reach you at{' '}
             <strong style={{ color: navy }}>{form.email.trim()}</strong> to set it up and make
             you its admin. Your sign-in already exists, but you're signed out for now, so sign
-            in once you hear from us. Nothing to pay today — your quote comes with the setup.
+            in once you hear from us. You chose{' '}
+            <strong style={{ color: navy }}>{OPTION_LABEL[paymentOption] ?? 'Full Payment'}</strong>.
+            Nothing is charged today — after approval, sign in to check your seats and payment
+            option, then pay.
           </p>
           <Link to="/" className="transition hover:opacity-70" style={{ fontWeight: 700, color: navy, fontSize: 14 }}>
             Back to Home
@@ -1031,7 +1067,9 @@ export default function Register() {
                 <div style={{ fontSize: 12, color: '#9AA6BD', marginTop: 10, lineHeight: 1.45 }}>
                   Teacher seats carry the AI generation and records; student seats are records only.
                   These numbers are an estimate and capacity can change later.
-                  Your final quote follows from these numbers and comes with your setup.
+                  Next you choose Full Payment or 50% Down Payment. Nothing is charged until your
+                  school is approved, and you can still change the seats and the payment option
+                  before you pay.
                 </div>
                 {optionBLive ? null : <OptionBDemoQuote subscriptionType="institution" teacherSeats={Number(form.teacherSeats)} studentsPerTeacher={Number(form.studentsPerTeacher)} />}
               </div>
@@ -1065,8 +1103,8 @@ export default function Register() {
                 ? 'Next'
                 : submitting
                   ? (kind === 'institution' ? 'Sending…' : completing ? 'Finishing…' : 'Creating account…')
-                  : kind === 'institution'
-                    ? 'Request access'
+                  : kind === 'institution' && !completing
+                    ? 'Choose Payment Option'
                     : completing
                       ? 'Complete profile'
                       : 'Start Free Trial'}
@@ -1088,6 +1126,17 @@ export default function Register() {
           )}
           </div>
         </form>
+      )}
+      {kind === 'institution' && (
+        <RegistrationPaymentModal
+          open={choosingPayment && !sent}
+          quote={registrationQuoteQuery.data?.quote}
+          value={paymentOption}
+          onChange={setPaymentOption}
+          busy={submitting}
+          onBack={() => setChoosingPayment(false)}
+          onConfirm={confirmRegistration}
+        />
       )}
     </AuthLayout>
   )
