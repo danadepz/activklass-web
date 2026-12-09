@@ -335,7 +335,7 @@ function AddStudentSeatsControl({ ownerId, currentSeats, paidThroughMs, onPaid }
   const [value, setValue] = useState(String(floor))
   const [err, setErr] = useState('')
   const mut = useMutation({
-    mutationFn: ({ studentSeats, amount, pricingVersion }) => startSeatIncreaseCheckout(ownerId, { studentSeats, quoteTotalPhp: amount, pricingVersion }),
+    mutationFn: ({ studentSeats, amount, pricingVersion, termsVersion, termsAcceptanceId }) => startSeatIncreaseCheckout(ownerId, { studentSeats, quoteTotalPhp: amount, pricingVersion, termsVersion, termsAcceptanceId }),
     // No gateway since 2026-12-06: the seats are added once the popup's Pay is
     // pressed, and the card shows "Payment Confirmed".
     onSuccess: (res) => followPayment(res, (answer) => onPaid(answer.payment)),

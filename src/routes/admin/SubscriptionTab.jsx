@@ -351,8 +351,8 @@ function SeatIncreaseCard({ ownerId, sub, onPaid }) {
   const [error, setError] = useState('')
 
   const mut = useMutation({
-    mutationFn: ({ teacherSeats: t, studentSeats: s, amount, pricingVersion }) => startSeatIncreaseCheckout(ownerId, {
-      teacherSeats: t, studentSeats: s, quoteTotalPhp: amount, pricingVersion,
+    mutationFn: ({ teacherSeats: t, studentSeats: s, amount, pricingVersion, termsVersion, termsAcceptanceId }) => startSeatIncreaseCheckout(ownerId, {
+      teacherSeats: t, studentSeats: s, quoteTotalPhp: amount, pricingVersion, termsVersion, termsAcceptanceId,
     }),
     // No gateway since 2026-12-06: the seats are added once the popup's Pay is
     // pressed, and the tab shows "Payment Confirmed".

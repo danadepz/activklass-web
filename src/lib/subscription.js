@@ -216,8 +216,14 @@ export function confirmCheckout(ownerId, reference) {
  * charge from the delta and writes `limits` only once the payment is
  * recorded. Same two answers as `startCheckout`.
  */
-export function startSeatIncreaseCheckout(ownerId, { teacherSeats, studentSeats, quoteTotalPhp, pricingVersion } = {}) {
+export function startSeatIncreaseCheckout(ownerId, {
+  teacherSeats, studentSeats, quoteTotalPhp, pricingVersion, termsVersion, termsAcceptanceId,
+} = {}) {
   const body = { quote_reviewed: true }
+  // The accepted Terms travel with the purchase, as on the main checkout. Left out,
+  // the server falls back to this user's earlier acceptance of the same version.
+  if (termsVersion) body.terms_version = termsVersion
+  if (termsAcceptanceId) body.terms_acceptance_id = termsAcceptanceId
   if (teacherSeats !== undefined) body.teacher_seats = teacherSeats
   if (studentSeats !== undefined) body.student_seats = studentSeats
   if (quoteTotalPhp !== undefined) body.quote_total_php = quoteTotalPhp
@@ -293,18 +299,42 @@ export async function confirmSeatIncrease({
   const parts = []
   if (addedTeacher > 0) parts.push(`${addedTeacher} teacher seat${addedTeacher === 1 ? '' : 's'}`)
   if (addedStudent > 0) parts.push(`${addedStudent} student seat${addedStudent === 1 ? '' : 's'}`)
+  // The seat quote does not carry the Terms; the plan quote does. Reading them first lets
+  // the dialog say what Pay agrees to, so a new Terms version (or an admin who never
+  // accepted them) is handled here instead of the server refusing the purchase.
+  let terms = { required: false }
+  try {
+    terms = (await fetchSubscriptionQuote(ownerId))?.quote?.terms ?? terms
+  } catch (err) {
+    onError(err.message || 'We could not load the subscription Terms. Try again in a moment.')
+    return null
+  }
+  const termsNeeded = Boolean(terms.required)
+  if (termsNeeded && !(terms.available && terms.version)) {
+    onError('The subscription Terms are not available right now, so seats cannot be added yet. Try again later.')
+    return null
+  }
   const ok = await confirmDialog({
     title: `Add ${parts.join(' and ')}?`,
     message:
       `You pay ${money(amount)} now — prorated to the months left until your plan renews — `
       + 'and the new seats are added as soon as you confirm. They renew on that same date. '
-      + 'Seat reductions go through ActivKlass support, not this screen.',
+      + 'Seat reductions go through ActivKlass support, not this screen.'
+      + (termsNeeded ? ' By choosing Pay you agree to the current subscription Terms and Conditions.' : ''),
     confirmLabel: `Pay ${money(amount)}`,
   })
   if (!ok) return null
-  return solo
+  const result = solo
     ? { studentSeats: nextStudent, amount, pricingVersion: quote.pricing_version }
     : { teacherSeats: nextTeacher, studentSeats: nextStudent, amount, pricingVersion: quote.pricing_version }
+  if (!termsNeeded) return result
+  try {
+    const acceptance = await recordTermsAcceptance(ownerId, { termsVersion: terms.version })
+    return { ...result, termsVersion: terms.version, termsAcceptanceId: acceptance.acceptance_id }
+  } catch (err) {
+    onError(err.message || 'We could not record your acceptance of the Terms. Please try again.')
+    return null
+  }
 }
 
 /**
