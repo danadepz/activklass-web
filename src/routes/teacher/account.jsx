@@ -13,7 +13,7 @@ import SubscriptionQuoteReview from '@/components/SubscriptionQuoteReview'
 import InstallmentStatus from '@/components/subscription/InstallmentStatus'
 import SubscriptionExpiry from '@/components/SubscriptionExpiry'
 import { acceptInvite, declineInvite, fetchMyInvites, isAbsorbed } from '@/lib/institution'
-import { linkError, nameError, verificationIdError } from '@/lib/validation'
+import { emailError, linkError, nameError, verificationIdError } from '@/lib/validation'
 import { ink, gold, navy, muted, faint, green, red, line, serif, mono, sansFamily as sans } from '@/theme'
 import { confirmDialog } from '@/components/ui/dialogs'
 import SchoolColleaguesCard from '@/routes/teacher/SchoolColleagues'
@@ -163,13 +163,23 @@ export function profileUpdatePayload(form) {
   }
   const middleNameMsg = nameError(form.middle_name, { label: 'Middle name', required: false })
   if (middleNameMsg) return { error: middleNameMsg }
-  return {
-    fields: {
-      first_name: form.first_name.trim(),
-      middle_name: form.middle_name.trim() || null,
-      last_name: form.last_name.trim(),
-    },
+  const fields = {
+    first_name: form.first_name.trim(),
+    middle_name: form.middle_name.trim() || null,
+    last_name: form.last_name.trim(),
   }
+  // Only an account that signs in with an issued login id has this field in its
+  // form; a self-registered teacher's email IS the sign-in and is never written here.
+  // Blank clears it, so a wrong address an admin typed can be removed.
+  if (typeof form.personal_email === 'string') {
+    const recovery = form.personal_email.trim().toLowerCase()
+    if (recovery) {
+      const recoveryMsg = emailError(recovery)
+      if (recoveryMsg) return { error: recoveryMsg }
+    }
+    fields.personal_email = recovery || null
+  }
+  return { fields }
 }
 
 /**
@@ -184,6 +194,9 @@ export function ProfileCard() {
     first_name: profile.first_name ?? '',
     middle_name: profile.middle_name ?? '',
     last_name: profile.last_name ?? '',
+    // Present only for an issued-login account, which signs in with its login id,
+    // so its email is a recovery address, not the sign-in.
+    ...(profile.login_id ? { personal_email: profile.personal_email ?? '' } : {}),
   })
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')
@@ -214,7 +227,10 @@ export function ProfileCard() {
     <form onSubmit={submit} style={card}>
       <h2 style={{ ...serif, fontSize: 20, color: ink, margin: '0 0 4px' }}>Your Profile</h2>
       <p style={{ fontSize: 13, color: muted, margin: '0 0 16px' }}>
-        Your name as students and parents see it. Your email is your sign-in and cannot be changed here.
+        Your name as students and parents see it.{' '}
+        {profile.login_id
+          ? 'You sign in with your Login ID, which cannot be changed here.'
+          : 'Your email is your sign-in and cannot be changed here.'}
         {profile.verification_id_number
           ? ' Your ID number is the one we checked when your account was approved.'
           : ''}
@@ -240,6 +256,17 @@ export function ProfileCard() {
           <input style={{ ...field, marginTop: 6, background: 'rgba(14,42,92,0.03)' }}
                  value={profile.login_id ?? profile.email ?? ''} disabled />
         </label>
+        {typeof form.personal_email === 'string' && (
+          <label style={{ fontSize: 13, fontWeight: 600, color: ink, gridColumn: '1 / -1' }}>
+            Recovery Email
+            <input type="email" style={{ ...field, marginTop: 6 }} value={form.personal_email}
+                   placeholder="e.g. sample.maria@gmail.com"
+                   onChange={(e) => setForm((f) => ({ ...f, personal_email: e.target.value }))} />
+            <span style={{ display: 'block', fontSize: 12, fontWeight: 400, color: muted, marginTop: 4 }}>
+              Where your Forgot Password link is sent. You still sign in with your Login ID.
+            </span>
+          </label>
+        )}
         {profile.verification_id_number && (
           <label style={{ fontSize: 13, fontWeight: 600, color: muted }}>
             {ID_LABEL[profile.verification_id_type] ?? 'ID'} no.
