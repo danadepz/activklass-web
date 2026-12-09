@@ -36,7 +36,9 @@ vi.mock('react-router-dom', () => ({
   Link: ({ children, to, ...p }) => <a href={to} {...p}>{children}</a>,
   Navigate: ({ to }) => <a href={to}>redirect</a>,
   useNavigate: () => vi.fn(),
+  useLocation: () => locationState.current,
 }))
+const locationState = vi.hoisted(() => ({ current: { state: null } }))
 vi.mock('@/lib/firebase', () => ({ auth: {}, db: {} }))
 vi.mock('@/lib/api', () => ({ api: vi.fn() }))
 vi.mock('firebase/auth', () => ({
@@ -276,5 +278,22 @@ describe('T-256 — a declined registrant who tries to sign in is told what to d
 
   it('the disabled-account message says they can register again', () => {
     expect(source).toMatch(/'auth\/user-disabled': '[^']*If your school registration was declined, you can register again with a different email\./)
+  })
+})
+
+/* Scenario 1 (owner, 2026-12-09): /register sends a teacher whose school is on
+   an Institution Subscription here, carrying why in the route state. */
+describe('a notice handed over by the page that sent someone to sign in', () => {
+  it('shows the notice it was given', () => {
+    authState.current = { markPasswordChanged: vi.fn(), status: 'signed_out' }
+    locationState.current = { state: { notice: 'Ask your School Admin for your login.' } }
+    const page = text(renderToStaticMarkup(<Login />))
+    locationState.current = { state: null }
+    expect(page).toContain('Ask your School Admin for your login.')
+  })
+
+  it('shows nothing extra when none was given', () => {
+    authState.current = { markPasswordChanged: vi.fn(), status: 'signed_out' }
+    expect(text(renderToStaticMarkup(<Login />))).not.toContain('School Admin')
   })
 })
