@@ -86,3 +86,21 @@ describe('Class Oversight export button (T-20)', () => {
     expect(html).toMatch(/All [Cc]lasses[\s\S]{0,400}?>7</)
   })
 })
+
+// 2026-12-09: the panel's FDD lists Generate Reports beside Export Data to CSV, and the CSV
+// alone reads as one function. Generate Report is the printable page; the CSV stays the data.
+describe('Class Oversight Generate Report button', () => {
+  const reportButton = (html) => html.match(/<button[^>]*>Generate Report<\/button>/)?.[0]
+  it('sits beside Export and stays a separate output', () => {
+    const html = withRows(3)
+    expect(reportButton(html)).toBeTruthy()
+    expect(html).toContain('Export 3 classes')
+    expect(reportButton(html)).not.toContain('disabled')
+    expect(reportButton(html)).toContain('printable report')
+  })
+  it('is disabled with its own tooltip when nothing matches', () => {
+    const btn = reportButton(withRows(0))
+    expect(btn).toContain('disabled')
+    expect(btn).toContain('Nothing to report')
+  })
+})
