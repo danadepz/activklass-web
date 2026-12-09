@@ -967,7 +967,7 @@ describe('Privacy Notice and Terms are agreed on the last step', () => {
   })
 
   it('keeps the final submit disabled until both are ticked, and refuses in the handler too', () => {
-    expect(registerSource).toMatch(/disabled=\{submitting \|\| \(step === lastStep && !consented\) \|\| \(!completing && step === lastStep && !registrationQuoteReady\)\}/)
+    expect(registerSource).toMatch(/disabled=\{submitting \|\| \(step === lastStep && !consented\) \|\| \(step === lastStep && !registrationQuoteReady\)\}/)
     expect(registerSource).toMatch(/if \(!consented\)/)
   })
 })
@@ -992,11 +992,11 @@ describe('T-240 — institution seat selection notes counts are an estimate and 
    request. No payment happens at registration. */
 describe('2026-12-06 — the Institution chooses Full or 50% in a popup, then confirms the registration', () => {
   it('the page button opens the payment popup instead of sending the request', () => {
-    expect(registerSource).toMatch(/kind === 'institution' && !completing\s*\n\s*\? 'Choose Payment Option'/)
+    expect(registerSource).toMatch(/kind === 'institution'\s*\n\s*\? 'Choose Payment Option'/)
     expect(registerSource).not.toMatch(/'Request access'/)
     const handlerAt = registerSource.indexOf('async function handleSubmit')
     const handler = registerSource.slice(handlerAt, registerSource.indexOf('async function confirmRegistration'))
-    expect(handler).toMatch(/if \(kind === 'institution' && !completing\) \{[\s\S]*setChoosingPayment\(true\)[\s\S]*return/)
+    expect(handler).toMatch(/if \(kind === 'institution'\) \{[\s\S]*setChoosingPayment\(true\)[\s\S]*return/)
   })
 
   it("the popup's Confirm Registration is what sends the request, and the popup closes after", () => {
@@ -1102,7 +1102,7 @@ describe('Registration progress bar position', () => {
 
     // Step 2..N: Progress appears at the top of the form, before submit button
     const formAt = registerSource.indexOf('<form onSubmit={handleSubmit}')
-    const formProgressAt = registerSource.indexOf('<Progress steps={completing ? steps.slice(0, 3) : steps} current={step} />')
+    const formProgressAt = registerSource.indexOf('<Progress steps={steps} current={step} />')
     const submitBtnAt = registerSource.indexOf('<SubmitButton', formProgressAt)
     expect(formProgressAt).toBeGreaterThan(formAt)
     expect(submitBtnAt).toBeGreaterThan(formProgressAt)
@@ -1139,5 +1139,42 @@ describe('scenario 1 — a school on an Institution Subscription blocks the Indi
   it('runs before any account is created', () => {
     expect(createAt).toBeGreaterThan(-1)
     expect(coveredAt).toBeLessThan(createAt)
+  })
+})
+
+/* 2026-12-09: "Your account was created, but we could not finish setting it
+   up … (Reference: permission-denied)". A refused write leaves a signed-in
+   Auth user with no profile, and every visit to /register then opens the
+   "completing" walk. That walk was forced to Individual, cut to 3 steps (no
+   ID check, no seats) and never filled form.email, so signedInAsSomeoneElse
+   refused every retry. It now walks the chosen path and skips only sign-in. */
+describe('retry — a signed-in account with no profile finishes the path it chose', () => {
+  const completingAs = (search, fn) => {
+    authState.current = { status: 'not_registered', firebaseUser: { email: 'retry@school.edu' }, profile: null, user: null }
+    searchState.current = search
+    try { return fn() } finally {
+      authState.current = { status: 'signed_out', firebaseUser: null, profile: null, user: null }
+      searchState.current = ''
+    }
+  }
+
+  it('opens on the chooser, offering Institution as well as Individual', () => {
+    const html = completingAs('', () => renderToStaticMarkup(<Register />))
+    expect(html).toContain('Individual')
+    expect(html).toContain('Institution')
+  })
+
+  it('keeps the whole Institution walk, not the 3-step one', () => {
+    const html = completingAs('type=institution', () => renderToStaticMarkup(<Register />))
+    expect(html).toContain('Step 2 of 5')
+    expect(html).not.toContain('of 3')
+  })
+
+  it('skips only the Sign-in step, both ways, and takes the email from the session', () => {
+    expect(registerSource).toMatch(/completing && step \+ 1 === SIGN_IN_STEP \? step \+ 2 : step \+ 1/)
+    expect(registerSource).toMatch(/completing && s - 1 === SIGN_IN_STEP \? s - 2 : s - 1/)
+    expect(registerSource).toMatch(/if \(completing && firebaseUser\?\.email\) setForm\(\(f\) => \(\{ \.\.\.f, email: firebaseUser\.email \}\)\)/)
+    expect(registerSource).not.toMatch(/lastStep = completing/)
+    expect(signedInAsSomeoneElse('retry@school.edu', 'retry@school.edu')).toBe('')
   })
 })
