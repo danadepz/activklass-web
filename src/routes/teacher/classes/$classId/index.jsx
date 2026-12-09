@@ -14,6 +14,7 @@ import { classEducationLevel } from '@/lib/classForm'
 import { ENROLLMENT_STATUS_LABELS, REMARKS_OPTIONS, STATUS_LABELS, ageFromBirthdate, fetchUsersByIds, findStudentByEmail, findStudentsByNumber, isDroppedFromClass, teacherAccountMessage, parseCsv, addToRoster, middleNamesToWrite } from '@/lib/roster'
 import { useAuth } from '@/context/useAuth'
 import { accountKind } from '@/lib/subscription'
+import { announceLogins as announceBulkLogins, levelOfClass, provisionInto, rowProblem } from '@/routes/teacher/StudentAccounts'
 import { issuedLoginId, isIssuedLoginId } from '@/lib/logins'
 import { Users, Check, Clock, Layers, FileText, X } from '@/components/icons'
 import { MetricCard } from '@/components/ui/Card'
@@ -1351,11 +1352,60 @@ export const ROSTER_TEMPLATE_ROWS = [
   ['123456789012'],
 ]
 
+/* 2026-12-09 (owner): the one Student Number/LRN column is for a teacher a
+   school issued -- the LRN is the school's identifier, and their admin makes
+   the accounts. A solo teacher makes their own students' accounts, so their
+   file carries the student's details, keyed on the one Student ID Number
+   their Student accounts tab issues (no LRN): a row whose ID already has an
+   account is enrolled as before; a row with none gets an account through the
+   same provision endpoint the Student accounts upload uses, and is enrolled
+   by it. birthdate is required for a new account (T-50). */
+export const SOLO_ROSTER_TEMPLATE_ROWS = [
+  ['student_number', 'first_name', 'middle_name', 'last_name', 'birthdate', 'email'],
+  ['2024-00187', 'Maria', 'Santos', 'Dela Cruz', '2012-05-14', 'maria@example.com'],
+  ['2024-00188', 'Juan', '', 'Reyes', '2012-08-30', ''],
+]
+
+/* How many roster lookups run at once while a file is read, and how a solo
+   teacher's new accounts are sent: in batches of PROVISION_BATCH rows, at
+   most PROVISION_CONCURRENCY requests at a time. The provision endpoint makes
+   each account one after another (about eight calls each), so one request of
+   20 rows took the whole wait; a few smaller ones overlap it. Kept small: the
+   server has one worker, and the roster write is an ArrayUnion, so batches
+   cannot overwrite one another. */
+const LOOKUP_CONCURRENCY = 6
+const PROVISION_BATCH = 5
+const PROVISION_CONCURRENCY = 4
+
+/** Runs `fn` over `items`, at most `limit` at a time; results in item order. */
+async function runInPool(items, limit, fn) {
+  const results = new Array(items.length)
+  let next = 0
+  async function worker() {
+    while (next < items.length) {
+      const i = next++
+      results[i] = await fn(items[i], i)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+  return results
+}
+
+/* The solo file's columns as the instructions table lists them. */
+const SOLO_ROSTER_COLUMN_NOTES = [
+  ['student_number', 'Required', "The student's Student ID Number. A student who has an account is matched by it; for a new student, its last six digits become their login."],
+  ['first_name', 'Required', 'Needed to create a new account'],
+  ['middle_name', 'Optional', "Saved to the student's account if it has none yet"],
+  ['last_name', 'Required', 'Needed to create a new account'],
+  ['birthdate', 'Required', 'As YYYY-MM-DD. Needed to create a new account, for guardian access'],
+  ['email', 'Optional', "Where a new student's Forgot Password link is sent"],
+]
+
 /** Bulk-enroll from an Excel or CSV file (Class detail lane). Matches existing users; never
     creates accounts — under the issued-login scheme the admin makes accounts,
     and a typo'd ID must surface as "no account", not become a duplicate
     student nobody can sign in as. Preview first, with unmatched rows named. */
-export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, onClose, onDone }) {
+export function CsvUploadModal({ classId, classTitle, clazz, enrolledIds, maxStudents, onClose, onDone }) {
   const { overlayProps, panelProps } = useDialogBehavior(onClose, { label: 'Upload a roster file', closeOnBackdrop: false })
   const { profile, school } = useAuth()
   const titleLabel = classTitle || classId
@@ -1366,15 +1416,23 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
   // second test, so the two screens can never disagree about which kind of
   // account a teacher has.
   const schoolIssued = accountKind(profile) === 'school'
+  const templateRows = schoolIssued ? ROSTER_TEMPLATE_ROWS : SOLO_ROSTER_TEMPLATE_ROWS
+  // What a solo teacher's new account is created with: the login prefix and
+  // level the Student accounts page uses (StudentAccounts.jsx).
+  const soloPrefix = String(profile?.teaching_school_id ?? '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12)
+  const soloLevel = levelOfClass(clazz)
   const fileRef = useRef(null)
   const [preview, setPreview] = useState(null) // { matched: [], already: [], unmatched: [] }
   const [error, setError] = useState(null)
   const fail = failWith(setError)
   const [busy, setBusy] = useState(false)
-  // T-89: how far the match loop below has gotten, so "Matching students…"
-  // has something to prove it is moving rather than stalled -- see the note
-  // at the loop itself for why that distinction matters here.
+  // T-89: how far the match loop below has gotten, so "Adding of students…"
+  // (owner's wording, 2026-12-09; was "Matching students…") has something to
+  // prove it is moving rather than stalled.
   const [matchProgress, setMatchProgress] = useState({ done: 0, total: 0 })
+  // How many new accounts the Add step has sent so far (solo teachers only).
+  // (A lazy initialiser, so tests that seed matchProgress by its shape skip it.)
+  const [addProgress, setAddProgress] = useState(() => ({ done: 0, total: 0 }))
   // A ref, not state: the spreadsheet writer is fetched on the first download,
   // so the click can sit for a second -- long enough for a second click to
   // save a second file. (Not state either so the tests that seed this modal's
@@ -1392,9 +1450,10 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
     try {
       await downloadXlsx(
         stampedName('roster-template', 'xlsx'),
-        ROSTER_TEMPLATE_COLUMNS,
+        templateRows[0],
         [],
-        { sheetName: 'Roster', textColumns: [0] },
+        // The birthdate as Text too, or Excel stores a typed date as a serial number.
+        { sheetName: 'Roster', textColumns: schoolIssued ? [0] : [0, 4] },
       )
     } catch {
       fail('The template could not be prepared. Try that again in a moment.')
@@ -1416,23 +1475,17 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
       const matched = []
       const already = []
       const unmatched = []
+      const toCreate = [] // solo only: rows with no account, complete enough to create one
+      const newIds = new Set()
       const seen = new Set()
       let alreadyEnrolled = 0
       let duplicateInFile = 0
       setMatchProgress({ done: 0, total: entries.length })
-      // Sequential on purpose, but not for the reason this comment used to
-      // give: each match used to be "one or two indexed equality reads"
-      // before the roster-scope rules moved this lookup behind Flask on
-      // 2026-08-31 (lib/roster.js). It is now one or two HTTP round-trips per
-      // row, so a 40-row CSV is 40+ requests in series against a dev Flask
-      // that may be cold on the first call -- slow, not free, and worth
-      // showing progress on. Still sequential: making it parallel is a
-      // behaviour change to a Flask-backed path, not what this fixes.
-      for (const entry of entries) {
-        const label = entryLabel(entry)
-        // The ID shown beside a row the file named: its first ID (a row that
-        // filled both columns is matched on whichever one finds an account).
-        const id = entry.ids[0] || entry.garbled[0] || ''
+      // Each match is one or two read-only HTTP lookups (lib/roster.js), so a
+      // 40-row file was 40+ requests in series. 2026-12-09: they run a few at
+      // a time (LOOKUP_CONCURRENCY); the rows are still sorted in file order
+      // below, so duplicates and "already enrolled" read exactly as before.
+      const lookups = await runInPool(entries, LOOKUP_CONCURRENCY, async (entry) => {
         // Each ID in the row is tried in turn; the server only returns
         // students of this teacher's own school (api/classes.py).
         const found = await findAccountByIds(
@@ -1440,12 +1493,20 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
           findStudentsByNumber,
           (students) => pickMatch(students, profile?.school_id),
         )
-        let { account, ambiguous, teacherMatch } = found
-        if (!account && !ambiguous && !teacherMatch && entry.email) {
+        if (!found.account && !found.ambiguous && !found.teacherMatch && entry.email) {
           const res = await findStudentByEmail(entry.email)
-          account = res.student
-          teacherMatch = res.teacherMatch
+          found.account = res.student
+          found.teacherMatch = res.teacherMatch
         }
+        setMatchProgress((p) => ({ ...p, done: p.done + 1 }))
+        return found
+      })
+      for (const [index, entry] of entries.entries()) {
+        const label = entryLabel(entry)
+        // The ID shown beside a row the file named: its first ID (a row that
+        // filled both columns is matched on whichever one finds an account).
+        const id = entry.ids[0] || entry.garbled[0] || ''
+        const { account, ambiguous, teacherMatch } = lookups[index]
         if (teacherMatch) {
           unmatched.push({ label, id: id || entry.email, reason: 'that ID belongs to a teacher account' })
         } else if (ambiguous) {
@@ -1455,6 +1516,26 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
           // original is gone, and "no student account" would send the teacher
           // looking for a student who exists.
           unmatched.push({ label, id, reason: 'Excel changed this number — format the column as Text and retype it' })
+        } else if (!account && !schoolIssued) {
+          // A solo teacher makes their own students' accounts: a complete row
+          // becomes a new account instead of "no student account".
+          const row = {
+            student_number: entry.ids[0] || '',
+            first_name: entry.first_name,
+            middle_name: entry.middle_name,
+            last_name: entry.last_name,
+            birthdate: entry.birthdate,
+            email: entry.email,
+          }
+          const problem = rowProblem(row, soloPrefix, soloLevel)
+          if (problem) {
+            unmatched.push({ label, id: id || entry.email, reason: problem })
+          } else if (newIds.has(row.student_number)) {
+            unmatched.push({ label, id, reason: 'duplicate row in file' })
+          } else {
+            newIds.add(row.student_number)
+            toCreate.push({ label, id, row })
+          }
         } else if (!account) {
           unmatched.push({ label, id: id || entry.email, reason: 'no student account' })
         } else if (isDeactivated(account)) {
@@ -1469,12 +1550,12 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
           seen.add(account.id)
           matched.push({ label, account, middle_name: entry.middle_name })
         }
-        setMatchProgress((p) => ({ ...p, done: p.done + 1 }))
       }
       setPreview({
         matched,
         already,
         unmatched,
+        toCreate,
         duplicateCounts: { alreadyEnrolled, duplicateInFile, total: already.length },
       })
     } catch (err) {
@@ -1486,18 +1567,62 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
 
   async function commit() {
     const uids = preview.matched.map((m) => m.account.id)
-    if (maxStudents > 0 && enrolledIds.length + uids.length > maxStudents) {
+    const creating = preview.toCreate ?? []
+    if (maxStudents > 0 && enrolledIds.length + uids.length + creating.length > maxStudents) {
       fail(`This would put the class over its maximum of ${maxStudents} students. Remove some rows or raise the limit in class settings.`)
       return
     }
+    // Creating accounts cannot be undone from here, so it is confirmed, the
+    // same way the Student accounts upload confirms it.
+    if (creating.length && !(await confirmDialog({
+      title: `Create ${creating.length} account${creating.length === 1 ? '' : 's'}?`,
+      message:
+        `${creating.length} student${creating.length === 1 ? ' has' : 's have'} no account yet. Each becomes a separate account, ` +
+        'enrolled in this class and able to sign in straight away. Creating cannot be stopped once it starts.',
+      confirmLabel: 'Create and Add',
+    }))) return
     setBusy(true)
     fail(null)
     try {
       // One request: the server puts the whole batch on the roster and
       // rewrites each student's teacher_ids, so they show up for this
       // teacher and on their own dashboards on the next load.
-      await addToRoster(classId, uids)
-      toast.success(`${uids.length} student${uids.length === 1 ? '' : 's'} added to the class.`)
+      if (uids.length) {
+        await addToRoster(classId, uids)
+        toast.success(`${uids.length} student${uids.length === 1 ? '' : 's'} added to the class.`)
+      }
+      // The new accounts: created and enrolled by the provision endpoint, which
+      // also raises the "Download logins" notice (StudentAccounts.provisionInto).
+      if (creating.length) {
+        // Sent in small batches, a few at once (PROVISION_BATCH above); a
+        // batch that fails to send is reported with the rest, not thrown.
+        const rows = creating.map((c) => ({ ...c.row, student_level: soloLevel }))
+        const batches = []
+        for (let i = 0; i < rows.length; i += PROVISION_BATCH) batches.push(rows.slice(i, i + PROVISION_BATCH))
+        setAddProgress({ done: 0, total: rows.length })
+        const results = await runInPool(batches, PROVISION_CONCURRENCY, async (batch) => {
+          let res
+          try {
+            res = await provisionInto(classId, batch, { announce: false })
+          } catch (err) {
+            res = err.body ?? { created: [], skipped: [], failed: batch.map(() => ({ reason: err.message })) }
+          }
+          setAddProgress((p) => ({ ...p, done: p.done + batch.length }))
+          return res
+        })
+        const created = results.flatMap((r) => r.created ?? [])
+        const notCreated = results.flatMap((r) => [...(r.failed ?? []), ...(r.skipped ?? [])])
+        announceBulkLogins(created)
+        if (created.length) toast.success(`${created.length} new student account${created.length === 1 ? '' : 's'} created and added to the class.`)
+        if (notCreated.length) {
+          toast.info(
+            `${notCreated.length} row${notCreated.length === 1 ? ' was' : 's were'} not created: ` +
+              [...new Set(notCreated.map((r) => r.reason).filter(Boolean))].slice(0, 3).join('; ') +
+              '. Check those rows and upload again.',
+            { duration: 0 },
+          )
+        }
+      }
       // The one thing this upload writes to a profile (T-27): a middle name
       // for a matched student whose account has none. It has to come after
       // the roster add, because the server's teacher_ids write is what lets
@@ -1519,7 +1644,9 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
       if (preview.unmatched.length) {
         toast.info(
           `${preview.unmatched.length} row${preview.unmatched.length === 1 ? ' was' : 's were'} not added — ` +
-            `no matching account. Ask your school admin${adminSuffix(school)} to create those accounts, then upload again.`,
+            (schoolIssued
+              ? `no matching account. Ask your school admin${adminSuffix(school)} to create those accounts, then upload again.`
+              : 'see the reason beside each row. Fix those rows in the file, then upload it again.'),
           { duration: 0 },
         )
       }
@@ -1537,6 +1664,8 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
     preview?.duplicateCounts?.duplicateInFile ??
     (preview?.already ? preview.already.filter((a) => a.reason?.includes('duplicate')).length : 0)
   const dupTotal = preview?.duplicateCounts?.total ?? (preview?.already?.length ?? 0)
+  const creatingCount = preview?.toCreate?.length ?? 0
+  const addingCount = (preview?.matched?.length ?? 0) + creatingCount
 
   return (
     <div {...overlayProps} className="fixed inset-0 bg-slate-900/50 z-200 overflow-y-auto">
@@ -1557,24 +1686,30 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
           </div>
 
           <div className="p-3 bg-blue-50/80 border border-blue-200 rounded-lg text-xs text-blue-900 leading-relaxed">
-            <p className="font-semibold text-blue-950 mb-0.5">Account Requirement</p>
-            <p>
-              This upload only enrolls students who already have an account — it never creates one.
-              {schoolIssued
-                ? ' Rows with no matching account are listed so you can ask your school admin to add them.'
-                : " Rows with no matching account are listed below. Create those students' accounts first, then upload this file again."}
-            </p>
-            {!schoolIssued && (
-              <p className="mt-1">
-                <Link to="/teacher/students" className="font-semibold underline text-blue-700 hover:text-blue-900">
-                  Create student accounts →
-                </Link>
-              </p>
+            {schoolIssued ? (
+              <>
+                <p className="font-semibold text-blue-950 mb-0.5">Account Requirement</p>
+                <p>
+                  This upload only enrolls students who already have an account — it never creates one.
+                  Rows with no matching account are listed so you can ask your school admin to add them.
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="font-semibold text-blue-950 mb-0.5">Student Accounts</p>
+                <p>
+                  A student who already has an account is added to this class. A student with no account
+                  yet gets one, created from the row, and is added too. Nothing is emailed: you get their
+                  logins to hand out.
+                </p>
+              </>
             )}
           </div>
 
           <div className="space-y-1.5">
-            <p className="text-sm font-medium text-slate-700">Prepare an Excel or CSV file with one column:</p>
+            <p className="text-sm font-medium text-slate-700">
+              {schoolIssued ? 'Prepare an Excel or CSV file with one column:' : 'Prepare an Excel or CSV file with these columns:'}
+            </p>
             <div className="rounded-lg border border-slate-200 overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead>
@@ -1585,24 +1720,38 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-600">
-                  <tr>
-                    <td className="px-3 py-1.5 font-mono text-slate-800 border-r border-slate-100">student_number/lrn</td>
-                    <td className="px-3 py-1.5 font-medium text-slate-700 border-r border-slate-100">Required</td>
-                    <td className="px-3 py-1.5">The student's Student Number or LRN, one per row. It matches each row to the student's account.</td>
-                  </tr>
+                  {schoolIssued ? (
+                    <tr>
+                      <td className="px-3 py-1.5 font-mono text-slate-800 border-r border-slate-100">student_number/lrn</td>
+                      <td className="px-3 py-1.5 font-medium text-slate-700 border-r border-slate-100">Required</td>
+                      <td className="px-3 py-1.5">The student's Student Number or LRN, one per row. It matches each row to the student's account.</td>
+                    </tr>
+                  ) : SOLO_ROSTER_COLUMN_NOTES.map(([name, need, note]) => (
+                    <tr key={name}>
+                      <td className="px-3 py-1.5 font-mono text-slate-800 border-r border-slate-100">{name}</td>
+                      <td className={`px-3 py-1.5 border-r border-slate-100 ${need === 'Required' ? 'font-medium text-slate-700' : 'text-slate-500'}`}>{need}</td>
+                      <td className="px-3 py-1.5">{note}</td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
-            <p className="text-xs text-slate-500 leading-relaxed">
-              That is all the file needs.
-              {/* Only a teacher a school issued has an admin (T-91): a solo
-                  teacher's copy never mentions one. */}
-              {schoolIssued && ' Your school admin can download the list of your students’ numbers for you from the Users page.'}
-              {' '}Names are not read; the preview shows each student's name from their own account, so check it
-              before you add. Older files with separate{' '}
-              <code className="bg-slate-100 px-1 rounded text-[11px]">student_number</code> and{' '}
-              <code className="bg-slate-100 px-1 rounded text-[11px]">lrn</code> columns still work.
-            </p>
+            {schoolIssued ? (
+              <p className="text-xs text-slate-500 leading-relaxed">
+                That is all the file needs. Your school admin can download the list of your students’ numbers for you
+                from the Users page. Names are not read; the preview shows each student's name from their own account,
+                so check it before you add. Older files with separate{' '}
+                <code className="bg-slate-100 px-1 rounded text-[11px]">student_number</code> and{' '}
+                <code className="bg-slate-100 px-1 rounded text-[11px]">lrn</code> columns still work.
+              </p>
+            ) : (
+              /* Only a teacher a school issued has an admin (T-91): a solo
+                 teacher's copy never mentions one. */
+              <p className="text-xs text-slate-500 leading-relaxed">
+                The Student ID Number decides the match. The preview shows each student's name from their own
+                account, so check it before you add.
+              </p>
+            )}
           </div>
 
           <div className="space-y-1.5">
@@ -1618,13 +1767,13 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
               </button>
             </div>
             <div className="rounded-lg border border-slate-200 overflow-x-auto">
-              <table className="w-full text-xs">
+              <table className={`w-full text-xs ${schoolIssued ? '' : 'min-w-[500px]'}`}>
                 <thead>
                   <tr className="bg-slate-50 text-left text-slate-500">
-                    {ROSTER_TEMPLATE_ROWS[0].map((h, i) => (
+                    {templateRows[0].map((h, i) => (
                       <th
                         key={h}
-                        className={`px-3 py-2 font-medium border-b border-slate-200 ${i < ROSTER_TEMPLATE_ROWS[0].length - 1 ? 'border-r' : ''}`}
+                        className={`px-3 py-2 font-medium border-b border-slate-200 ${i < templateRows[0].length - 1 ? 'border-r' : ''}`}
                       >
                         {h}
                       </th>
@@ -1632,7 +1781,7 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
                   </tr>
                 </thead>
                 <tbody>
-                  {ROSTER_TEMPLATE_ROWS.slice(1).map((row, rIdx) => (
+                  {templateRows.slice(1).map((row, rIdx) => (
                     <tr key={rIdx} className={`text-slate-600 ${rIdx % 2 === 1 ? 'bg-slate-50/60' : ''}`}>
                       {row.map((cell, cIdx) => (
                         <td
@@ -1667,8 +1816,8 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
                 aria-hidden="true"
               />
               {matchProgress.total > 0
-                ? `Matching students… ${matchProgress.done} of ${matchProgress.total}`
-                : 'Matching students…'}
+                ? `Adding of students… ${matchProgress.done} of ${matchProgress.total}`
+                : 'Adding of students…'}
             </p>
           )}
 
@@ -1678,8 +1827,13 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
                 <span className="inline-flex items-center px-2.5 py-1 rounded-full font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
                   {preview.matched.length} to add
                 </span>
+                {!schoolIssued && (
+                  <span className="inline-flex items-center px-2.5 py-1 rounded-full font-medium bg-blue-50 text-blue-700 border border-blue-200">
+                    {creatingCount} new account{creatingCount === 1 ? '' : 's'}
+                  </span>
+                )}
                 <span className="inline-flex items-center px-2.5 py-1 rounded-full font-medium bg-amber-50 text-amber-700 border border-amber-200">
-                  {preview.unmatched.length} not found
+                  {preview.unmatched.length} {schoolIssued ? 'not found' : 'cannot be added'}
                 </span>
                 <span className="inline-flex items-center px-2.5 py-1 rounded-full font-medium bg-slate-100 text-slate-700 border border-slate-200">
                   {dupTotal} duplicate{dupTotal === 1 ? '' : 's'}
@@ -1705,6 +1859,15 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
                     </div>
                   )
                 })}
+                {(preview.toCreate ?? []).map((c, idx) => (
+                  <div key={`c${idx}`} className="flex justify-between gap-3" style={{ padding: '10px 14px', borderBottom: `1px solid ${line}`, fontSize: 13 }}>
+                    <span style={{ color: ink }}>
+                      {c.label}
+                      {c.id && c.id !== c.label ? <span style={{ color: faint }}> · {c.id}</span> : null}
+                    </span>
+                    <span style={{ color: blueText, fontWeight: 600, textAlign: 'right' }}>new account, will be added</span>
+                  </div>
+                ))}
                 {preview.already.map((a, idx) => (
                   <div key={`a${idx}`} className="flex justify-between gap-3" style={{ padding: '10px 14px', borderBottom: `1px solid ${line}`, fontSize: 13 }}>
                     {/* A file of IDs only labels the row by its ID, so name the
@@ -1736,11 +1899,11 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
                     added, for the reason shown beside each.{' '}
                     {schoolIssued
                       ? 'Ask your school admin to create or re-enable those accounts, then upload this file again.'
-                      : "Create those students' accounts first, then upload this file again."}
+                      : 'Fix those rows in the file, then upload it again.'}
                   </p>
                   {!schoolIssued && (
                     <Link to="/teacher/students" className="font-semibold underline">
-                      Create student accounts →
+                      Manage student accounts →
                     </Link>
                   )}
                 </div>
@@ -1749,11 +1912,13 @@ export function CsvUploadModal({ classId, classTitle, enrolledIds, maxStudents, 
               <button
                 type="button"
                 onClick={commit}
-                disabled={busy || preview.matched.length === 0}
+                disabled={busy || addingCount === 0}
                 className="w-full rounded-lg px-4 py-2 font-medium transition hover:brightness-110 disabled:opacity-40"
                 style={{ background: '#0E2A5C', color: '#FAFAF6', border: 'none', cursor: 'pointer' }}
               >
-                {busy ? 'Adding…' : `Add ${preview.matched.length} student${preview.matched.length === 1 ? '' : 's'} to class`}
+                {busy
+                  ? (addProgress.total > 0 ? `Creating accounts… ${addProgress.done} of ${addProgress.total}` : 'Adding…')
+                  : `Add ${addingCount} student${addingCount === 1 ? '' : 's'} to class`}
               </button>
             </>
           )}
@@ -2238,6 +2403,7 @@ export default function ClassDetailPage() {
         <CsvUploadModal
           classId={classId}
           classTitle={clazz.subject_code ? `${clazz.subject_code}${clazz.section ? ` · ${clazz.section}` : ''}` : clazz.subject || clazz.section || clazz.id}
+          clazz={clazz}
           enrolledIds={clazz.student_ids ?? []}
           maxStudents={clazz.max_students ?? 0}
           onClose={() => setModal(null)}

@@ -78,6 +78,9 @@ export function parseRosterRows(rows) {
       first_name: cell(row, 'first_name'),
       middle_name: cell(row, 'middle_name'),
       last_name: cell(row, 'last_name'),
+      // Read only by a solo teacher's upload, which creates a missing account
+      // and the provision endpoint requires it (T-50).
+      birthdate: cell(row, 'birthdate'),
     })
   }
   if (!entries.length) throw new Error('No student IDs found under the header row.')

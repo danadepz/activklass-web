@@ -1,5 +1,5 @@
 /**
- * Bulk Upload's "Matching students…" line sat completely still for the whole
+ * Bulk Upload's "Adding of students…" line sat completely still for the whole
  * match (T-89, triplecookiemonster-110). Kristine: *"Static ra ang 'matching
  * students...' — Expected: Dynamic para makahibaw ang teacher na naglihok ang
  * system"*. Nothing on screen told a teacher apart a working upload from a
@@ -8,7 +8,7 @@
  * 45-row file is ~14s of apparently-nothing.
  *
  * The line now carries the spinner idiom from RouteFallback.jsx inside a
- * role="status" aria-live="polite" wrapper and reads "Matching students… N of
+ * role="status" aria-live="polite" wrapper and reads "Adding of students… N of
  * M", bumped once per row. There is no DOM library in this repo, so the
  * animation itself cannot be observed here -- what is locked instead is the
  * contract that makes the line *move*: the count is rendered from the live
@@ -101,9 +101,9 @@ describe('T-89 — the matching line reports progress instead of sitting still',
     const middle = renderMatching(12, 45)
     const late = renderMatching(44, 45)
 
-    expect(early).toContain('Matching students… 0 of 45')
-    expect(middle).toContain('Matching students… 12 of 45')
-    expect(late).toContain('Matching students… 44 of 45')
+    expect(early).toContain('Adding of students… 0 of 45')
+    expect(middle).toContain('Adding of students… 12 of 45')
+    expect(late).toContain('Adding of students… 44 of 45')
 
     // The point of the ticket: the line must not read the same at every stage.
     expect(new Set([early, middle, late]).size).toBe(3)
@@ -117,8 +117,8 @@ describe('T-89 — the matching line reports progress instead of sitting still',
 
   it('still says what it is doing before the row count is known', () => {
     const html = renderMatching(0, 0)
-    expect(html).toContain('Matching students…')
-    expect(html).not.toMatch(/Matching students… \d+ of \d+/)
+    expect(html).toContain('Adding of students…')
+    expect(html).not.toMatch(/Adding of students… \d+ of \d+/)
     expect(html).toMatch(/<span[^>]*class="[^"]*animate-spin[^"]*"/)
   })
 })
@@ -136,7 +136,7 @@ describe('T-89 — the line is not left running once the match is over', () => {
     }
 
     const html = render()
-    expect(html).not.toContain('Matching students')
+    expect(html).not.toContain('Adding of students')
     expect(html).not.toContain('animate-spin')
     expect(html).toContain('no student account')
     expect(html).toContain('Add 0 students to class')
@@ -149,7 +149,7 @@ describe('T-89 — the line is not left running once the match is over', () => {
 
     const html = render()
     expect(html).toContain('Cannot reach the ActivKlass server.')
-    expect(html).not.toContain('Matching students')
+    expect(html).not.toContain('Adding of students')
     expect(html).not.toContain('animate-spin')
   })
 })

@@ -110,12 +110,19 @@ const classLabel = (c) =>
  * Creates the accounts and enrols them. Returns the endpoint's summary; the
  * logins toast is raised here so the file and the form announce the same way.
  */
-async function provisionInto(classId, rows) {
+export async function provisionInto(classId, rows, { announce = true } = {}) {
   const res = await api(`/api/classes/${classId}/students/provision`, {
     method: 'POST',
     body: { students: rows.map((r) => ({ ...r, email: r.email || undefined })) },
   })
-  const minted = (res.created ?? []).filter((c) => c.login_created)
+  if (announce) announceLogins(res.created)
+  return res
+}
+
+/** The "Download logins" notice for the accounts a provision call minted.
+ *  Separate so a caller that sends several requests raises it once. */
+export function announceLogins(created) {
+  const minted = (created ?? []).filter((c) => c.login_created)
   if (minted.length) {
     toast.success(
       // T-267 revision: every new account starts on the school's standard
@@ -134,7 +141,6 @@ async function provisionInto(classId, rows) {
       },
     )
   }
-  return res
 }
 
 /* ── Manual: one student at a time ────────────────────────────────────── */
