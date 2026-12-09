@@ -83,15 +83,20 @@ function renderAs(p) {
 /** The phrase the ticket is about, in any casing. */
 const ADMIN_CLAIM = /school admin/i
 /** The link Kristine asked for, as a real anchor to the Student accounts page. */
-const ACCOUNTS_LINK = /<a[^>]*href="\/teacher\/students"[^>]*>\s*Create student accounts/
+/* 2026-12-09 (owner): a solo teacher's upload now creates the missing
+   accounts itself, so a row left over is one that could not be created
+   (missing details) -- the copy says to fix the row, and the link is to
+   manage accounts rather than to create them first. */
+const ACCOUNTS_LINK = /<a[^>]*href="\/teacher\/students"[^>]*>\s*Manage student accounts/
 
 describe('T-91 · Bulk Upload names the person who can actually create the accounts', () => {
   beforeEach(() => { state.preview = null; state.seeded = false })
 
-  it('a solo subscriber is told to create the accounts and given the way through', () => {
+  it('a solo subscriber is told the upload creates the accounts, and to fix the rows it could not', () => {
     const html = renderAs({ id: 'T-solo', role: 'teacher', subscription_status: 'active' })
     expect(html).not.toMatch(ADMIN_CLAIM)
-    expect(html).toMatch(/Create those students&#x27; accounts first, then upload this file again\./)
+    expect(html).toContain('gets one, created from the row')
+    expect(html).toContain('Fix those rows in the file, then upload it again.')
     expect(html).toMatch(ACCOUNTS_LINK)
   })
 
@@ -100,7 +105,7 @@ describe('T-91 · Bulk Upload names the person who can actually create the accou
     // above her either, so the branch must test for 'school' by name.
     const html = renderAs({ id: 'T-none', role: 'teacher' })
     expect(html).not.toMatch(ADMIN_CLAIM)
-    expect(html).toMatch(/Rows with no matching account are listed below\./)
+    expect(html).toContain('gets one, created from the row')
     expect(html).toMatch(ACCOUNTS_LINK)
   })
 
@@ -109,6 +114,6 @@ describe('T-91 · Bulk Upload names the person who can actually create the accou
     expect(html).toContain('ask your school admin to add them')
     expect(html).toContain('Ask your school admin to create or re-enable those accounts, then upload this file again.')
     expect(html).not.toMatch(ACCOUNTS_LINK)
-    expect(html).not.toMatch(/Create those students&#x27; accounts first/)
+    expect(html).not.toContain('Fix those rows in the file')
   })
 })

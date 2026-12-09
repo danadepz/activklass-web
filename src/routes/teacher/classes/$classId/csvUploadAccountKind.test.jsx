@@ -79,20 +79,20 @@ describe('T-91 — a school-issued teacher reads the unchanged wording', () => {
     const html = render()
     expect(html).toContain('ask your school admin to add them')
     expect(html).toContain('Ask your school admin to create or re-enable')
-    expect(html).not.toContain('Create student accounts')
-    expect(html).not.toMatch(/Create those students' accounts/)
+    expect(html).not.toContain('Manage student accounts')
+    expect(html).not.toContain('created from the row')
   })
 })
 
-describe('T-91 — a solo teacher is told to create the accounts herself', () => {
+/* 2026-12-09 (owner): the solo upload creates the missing accounts itself. */
+describe('T-91 — a solo teacher creates the accounts herself, through this upload', () => {
   beforeEach(() => { profile = { id: 'T2', role: 'teacher', subscription_status: 'trial', trial_ends_at: '2027-01-01' } })
 
-  it('never mentions a school admin, and offers a way through to Student accounts', () => {
+  it('never mentions a school admin, says the upload creates missing accounts, and links to Student accounts', () => {
     const html = render()
     expect(html).not.toMatch(/school admin/)
-    // renderToStaticMarkup HTML-escapes the apostrophe as &#x27;.
-    expect(html).toMatch(/Rows with no matching account are listed below\. Create those students&#x27; accounts first/)
-    expect(html).toMatch(/Create those students&#x27; accounts first, then upload this file again\./)
-    expect(html).toMatch(/<a[^>]*href="\/teacher\/students"[^>]*>Create student accounts/)
+    expect(html).toContain('A student with no account')
+    expect(html).toContain('Fix those rows in the file, then upload it again.')
+    expect(html).toMatch(/<a[^>]*href="\/teacher\/students"[^>]*>Manage student accounts/)
   })
 })
