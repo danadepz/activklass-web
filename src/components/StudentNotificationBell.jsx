@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { collection, doc, getDocs, query, updateDoc, where, writeBatch } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
+import { guardianRequestEntry, guardianRequestsKey, listPendingGuardianRequests } from '@/lib/guardianCodes'
 import { useAuth } from '@/context/useAuth'
 import { Bell } from '@/components/icons'
 import { navy, ink, muted, faint, sansFamily as sans } from '@/theme'
@@ -11,6 +12,7 @@ const ICON_FOR = {
   attendance_contest: '🗓️',
   grade_contest: '🧮',
   score: '📊',
+  guardian_request: '👪',
 }
 
 function timeAgo(seconds) {
@@ -45,7 +47,16 @@ export default function StudentNotificationBell({ dark = false, align = 'right' 
     refetchInterval: 30000,
   })
 
-  const notifs = data ?? []
+  const { data: guardianRequests } = useQuery({
+    queryKey: guardianRequestsKey(profile?.id),
+    queryFn: () => listPendingGuardianRequests(profile.id),
+    enabled: !!profile?.id,
+    refetchInterval: 30000,
+  })
+
+  // Requests sit on top: they wait on the student, the rest are news.
+  const requests = (guardianRequests ?? []).map(guardianRequestEntry)
+  const notifs = [...requests, ...(data ?? [])]
   const unread = notifs.filter((n) => !n.read).length
 
   useEffect(() => {
@@ -61,8 +72,9 @@ export default function StudentNotificationBell({ dark = false, align = 'right' 
 
   async function openNotif(n) {
     setOpen(false)
-    // Mark read but keep it in the list (persists).
-    if (!n.read) {
+    // Mark read but keep it in the list (persists). A guardian request has no
+    // document to mark; answering it on the Profile is what clears it.
+    if (!n.read && !n.derived) {
       try {
         await updateDoc(doc(db, 'notifications', n.id), { read: true })
         refetch()
@@ -72,7 +84,7 @@ export default function StudentNotificationBell({ dark = false, align = 'right' 
   }
 
   async function markAllRead() {
-    const un = notifs.filter((n) => !n.read)
+    const un = notifs.filter((n) => !n.read && !n.derived)
     if (!un.length) return
     try {
       const batch = writeBatch(db)
@@ -111,7 +123,7 @@ export default function StudentNotificationBell({ dark = false, align = 'right' 
             <span style={{ fontSize: 14, fontWeight: 700, color: ink, fontFamily: sans }}>
               Notifications{unread > 0 ? ` (${unread})` : ''}
             </span>
-            {unread > 0 && (
+            {notifs.some((n) => !n.read && !n.derived) && (
               <button onClick={markAllRead} className="rounded transition hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E6FB0] focus-visible:ring-offset-1" style={{ fontSize: 12, fontWeight: 700, color: navy, background: 'transparent', border: 'none', cursor: 'pointer', padding: 0 }}>
                 Mark All Read
               </button>
@@ -123,7 +135,7 @@ export default function StudentNotificationBell({ dark = false, align = 'right' 
               <div style={{ fontSize: 28, marginBottom: 10 }}>🔔</div>
               <p style={{ fontSize: 13, fontWeight: 600, color: ink, margin: '0 0 4px' }}>No notifications yet</p>
               <p style={{ fontSize: 12, color: muted, lineHeight: 1.5, margin: 0 }}>
-                You'll be alerted when a contest is resolved or a new score is posted.
+                You'll be alerted when a contest is resolved, a new score is posted, or a parent asks to connect.
               </p>
             </div>
           ) : (

@@ -19,6 +19,7 @@ import {
   canManageOwnLinks,
   ensureMyGuardianCode,
   getDefaultScopes,
+  guardianRequestsKey,
   setDefaultScopes,
   listMyGuardians,
   permissionsToScopes,
@@ -74,6 +75,12 @@ export function useGuardianAccess(uid, birthdate) {
   })
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: key })
+  /* Approving or revoking answers a request, so the bell's "wants to connect"
+     entry has to go the same moment the panel row changes. */
+  const invalidateWithBell = () => {
+    invalidate()
+    queryClient.invalidateQueries({ queryKey: guardianRequestsKey(uid) })
+  }
 
   const rotate = useMutation({
     mutationFn: () => rotateMyGuardianCode(uid),
@@ -85,7 +92,7 @@ export function useGuardianAccess(uid, birthdate) {
   const approve = useMutation({
     mutationFn: (guardian) =>
       approveGuardianLink(guardian.id, permissionsToScopes(scopesToPermissions(query.data?.defaults))),
-    onSuccess: invalidate,
+    onSuccess: invalidateWithBell,
   })
 
   const setDefault = useMutation({
@@ -99,7 +106,7 @@ export function useGuardianAccess(uid, birthdate) {
 
   const revoke = useMutation({
     mutationFn: (guardian) => revokeGuardianLink(guardian.id),
-    onSuccess: invalidate,
+    onSuccess: invalidateWithBell,
   })
 
   const setPermission = useMutation({

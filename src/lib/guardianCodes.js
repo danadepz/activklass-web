@@ -303,6 +303,43 @@ function toLink(id, data) {
     status: data.status ?? 'pending',
     scopes: { ...ALL_SCOPES_OFF, ...(data.scopes ?? {}) },
     is_minor: data.is_minor === true,
+    linked_at: data.linked_at ?? null,
+  }
+}
+
+/** Cache key for the student bell's pending guardian requests (StudentNotificationBell). */
+export const guardianRequestsKey = (uid) => ['student-guardian-requests', uid ?? null]
+
+/**
+ * Guardians waiting for this student's answer -- what the bell shows as
+ * "X wants to connect". Read from the links themselves rather than written as
+ * notifications (the rules refuse client-written ones), so a request shows
+ * exactly as long as it is pending and is gone the moment it is approved or
+ * revoked. A minor's guardian is approved on redemption and never appears.
+ */
+export async function listPendingGuardianRequests(uid) {
+  return (await listMyGuardians(uid)).filter((link) => link.status !== 'approved')
+}
+
+/** Where Approve and Revoke live: the Connected Guardians list on the Profile. */
+export const GUARDIANS_HREF = '/student/profile#guardians'
+
+/**
+ * A pending guardian link, as a bell entry. Not a notifications document: it
+ * is read from the link, so it stays unread until the student answers it and
+ * disappears the moment they approve or revoke -- there is nothing to mark.
+ */
+export function guardianRequestEntry(link) {
+  const who = link.guardian_name || link.guardian_email || 'A parent or guardian'
+  const as = link.relationship_type ? ` (${link.relationship_type})` : ''
+  return {
+    id: `guardian:${link.link_id}`,
+    type: 'guardian_request',
+    message: `${who}${as} wants to connect as your guardian. Open your Profile to approve or revoke.`,
+    link: GUARDIANS_HREF,
+    read: false,
+    derived: true,
+    created_at: link.linked_at ?? null,
   }
 }
 

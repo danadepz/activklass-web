@@ -335,7 +335,8 @@ export default function ParentalAccessPanel({
             </div>
 
             {/* --- 3. Who it let in --------------------------------------- */}
-            <h3 style={{ ...heading, margin: '26px 0 12px' }}>
+            {/* The bell's "wants to connect" entry lands here (#guardians). */}
+            <h3 id="guardians" tabIndex={-1} style={{ ...heading, margin: '26px 0 12px', scrollMarginTop: 90, outline: 'none' }}>
               Connected Guardians{guardians.length > 0 && ` (${guardians.length})`}
             </h3>
 
