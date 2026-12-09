@@ -177,7 +177,14 @@ export function prcLicenseError(value) {
  * @param {string} idType  'prc' | 'school_id' (ID_TYPES in routes/pending-verification)
  */
 export function verificationIdError(value, idType) {
-  return idType === 'prc' ? prcLicenseError(value) : idNumberError(value)
+  if (idType === 'prc') return prcLicenseError(value)
+  const shape = idNumberError(value)
+  if (shape) return shape
+  // firestore.rules (verificationIdOk) refuses anything else, so keep these identical.
+  const text = String(value).trim()
+  if (text.length < 3 || text.length > 40) return 'ID number must be 3 to 40 characters, as printed on the ID.'
+  if (!/\d/.test(text)) return 'ID number must include the digits printed on the ID.'
+  return ''
 }
 
 /**

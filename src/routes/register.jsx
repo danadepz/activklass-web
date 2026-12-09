@@ -111,12 +111,13 @@ const emptySeatBounds = { min: 1, max: 1, step: 1 }
 
 // The registration walk, per account type. Step 1 is the chooser; the last
 // step is where the account (or the request) is actually created. A
-// "completing" session already has its Firebase account, so it has no
-// sign-in step — its last step is the school.
+// "completing" session already has its Firebase account: it walks the same
+// steps for the path it picks and skips only 'Sign-in details' (SIGN_IN_STEP).
 const STEPS = {
   individual: ['Account type', 'About you', 'Your school', 'Sign-in details', 'Verify identity', 'Students'],
   institution: ['Account type', 'About you', 'Your school', 'Sign-in details', 'Seats'],
 }
+const SIGN_IN_STEP = 4
 
 const selectStyle = (hasValue) => ({
   ...authInputStyle,
@@ -139,13 +140,16 @@ export default function Register() {
   // school?" link -- skips the chooser and opens on the school path. Read
   // once, at mount: the chooser stays reachable with Back.
   const [searchParams] = useSearchParams()
-  const preset = searchParams.get('type') === 'institution' && !completing ? 'institution' : null
+  const preset = searchParams.get('type') === 'institution' ? 'institution' : null
 
   // First question, before any details: who is this account for? A solo
   // teacher goes on to create an account here. A school does not — its
   // subscription is arranged with the ActivKlass team, so that path ends in
   // a request for the team rather than an account.
-  const [kind, setKind] = useState(completing ? 'individual' : preset)
+  // A completing session picks its path again: it used to be forced to
+  // Individual, which turned a school's requester into a solo teacher and
+  // skipped the ID check.
+  const [kind, setKind] = useState(preset)
   // Switching cards drops a position the new path does not offer, so Back
   // to the chooser and over to Individual cannot carry "Admin" through.
   // Institution locks to Admin outright (T-109) — whoever sets a school up
@@ -158,7 +162,7 @@ export default function Register() {
     }))
   }
   // 1 = chooser, 2…N = the steps in STEPS[kind], 'sent' = request confirmed.
-  const [step, setStep] = useState(completing || preset ? 2 : 1)
+  const [step, setStep] = useState(preset ? 2 : 1)
 
   const [form, setForm] = useState({
     firstName: '',
@@ -195,6 +199,12 @@ export default function Register() {
     setYearWindow(next.windowStart)
     setForm((f) => ({ ...f, schoolYear: schoolYearValue(next.from) }))
   }
+  // A completing session never shows the email field, so take the address
+  // from the session: an empty form.email made signedInAsSomeoneElse refuse
+  // every retry as "You're signed in as …".
+  useEffect(() => {
+    if (completing && firebaseUser?.email) setForm((f) => ({ ...f, email: firebaseUser.email }))
+  }, [completing, firebaseUser?.email])
   const [showPassword, setShowPassword] = useState(false)
   // Actionable registration errors stay visible until dismissed or a new
   // attempt clears them. A later error replaces the previous one.
@@ -280,7 +290,7 @@ export default function Register() {
   }, [registrationPolicy?.policy_version])
 
   const steps = STEPS[kind] ?? STEPS.individual
-  const lastStep = completing ? 3 : steps.length
+  const lastStep = steps.length
   const choosing = step === 1
   const sent = step === 'sent'
 
@@ -295,7 +305,7 @@ export default function Register() {
     queryFn: () => fetchRegistrationQuote(kind === 'individual'
       ? { subscription_type: 'teacher', teacher_seats: 1, student_capacity: Number(form.soloStudents) }
       : { subscription_type: 'institution', teacher_seats: Number(form.teacherSeats), students_per_teacher: Number(form.studentsPerTeacher) }),
-    enabled: Boolean(!completing && registrationPolicy?.policy_version && step === lastStep),
+    enabled: Boolean(registrationPolicy?.policy_version && step === lastStep),
     retry: false,
   })
   const registrationQuoteReady = Boolean(
@@ -339,7 +349,7 @@ export default function Register() {
     if (n === 5 && kind === 'individual') {
       return verificationIdError(form.idNumber, form.idType) || linkError(form.idLink, { label: 'The link to your ID' })
     }
-    if (!completing && n === lastStep) {
+    if (n === lastStep) {
       if (registrationPolicyQuery.isError || !registrationPolicy) return 'The server pricing policy is unavailable. Try again before submitting.'
       if (registrationQuoteQuery.isLoading || registrationQuoteQuery.isFetching) return 'Loading the current server quote. Try again in a moment.'
       const response = registrationQuoteQuery.data
@@ -357,7 +367,7 @@ export default function Register() {
 
   function back() {
     setError(null)
-    setStep((s) => (typeof s === 'number' ? s - 1 : 1))
+    setStep((s) => (typeof s !== 'number' ? 1 : completing && s - 1 === SIGN_IN_STEP ? s - 2 : s - 1))
   }
 
   async function handleSubmit(e) {
@@ -365,9 +375,9 @@ export default function Register() {
     setError(null)
     const problem = stepProblem(step)
     if (problem) { setError(problem); return }
-    if (step < lastStep) { setStep(step + 1); return }
+    if (step < lastStep) { setStep(completing && step + 1 === SIGN_IN_STEP ? step + 2 : step + 1); return }
     if (!consented) { setError('Please read and agree to the Privacy Notice and the Terms and Conditions to continue.'); return }
-    if (kind === 'institution' && !completing) {
+    if (kind === 'institution') {
       // The price is in hand (stepProblem checked the quote): ask how the
       // school will pay. An option this price list does not offer falls back
       // to Full Payment.
@@ -765,7 +775,7 @@ export default function Register() {
         <ParentAppQr onBack={() => setStep(1)} />
       ) : (
         <form onSubmit={handleSubmit} className="flex flex-1 flex-col gap-4">
-          <Progress steps={completing ? steps.slice(0, 3) : steps} current={step} />
+          <Progress steps={steps} current={step} />
           {completing && (
             <AuthNotice>
               Signed in as <strong>{firebaseUser.email}</strong> — just complete your profile below.
@@ -777,7 +787,7 @@ export default function Register() {
               different account — what you fill in below stays. <SignOutButton onClick={signOutHere} />
             </AuthNotice>
           )}
-          {!(completing && step === 2) && <BackLink onClick={back} />}
+          <BackLink onClick={back} />
           {step === 2 && (
             <>
               <div className="grid gap-3.5 md:grid-cols-2">
@@ -1119,15 +1129,15 @@ export default function Register() {
           <div className="mt-auto flex flex-col gap-4">
             <SubmitButton
               type="submit"
-              disabled={submitting || (step === lastStep && !consented) || (!completing && step === lastStep && !registrationQuoteReady)}
-              aria-busy={submitting || (!completing && step === lastStep && registrationQuoteQuery.isFetching)}
+              disabled={submitting || (step === lastStep && !consented) || (step === lastStep && !registrationQuoteReady)}
+              aria-busy={submitting || (step === lastStep && registrationQuoteQuery.isFetching)}
               style={{ marginTop: 0 }}
             >
               {step < lastStep
                 ? 'Next'
                 : submitting
                   ? (kind === 'institution' ? 'Sending…' : completing ? 'Finishing…' : 'Creating account…')
-                  : kind === 'institution' && !completing
+                  : kind === 'institution'
                     ? 'Choose Payment Option'
                     : completing
                       ? 'Complete profile'
