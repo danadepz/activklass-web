@@ -1075,3 +1075,36 @@ describe('Registration progress bar position', () => {
     expect(submitBtnAt).toBeGreaterThan(formProgressAt)
   })
 })
+
+/* Scenario 1 (owner, 2026-12-09): an Individual sign-up for a school that
+   already holds an ongoing Institution Subscription is refused with the
+   owner's exact wording and sent to /login -- BEFORE any Firebase account is
+   made, so nothing is left half-created. Read off the source like T-88/T-94. */
+describe('scenario 1 — a school on an Institution Subscription blocks the Individual plan', () => {
+  const coveredAt = registerSource.indexOf("'/api/auth/register/school-covered'")
+  const createAt = registerSource.indexOf('createUserWithEmailAndPassword(auth,')
+
+  it("uses the owner's exact wording", async () => {
+    const { SCHOOL_COVERED_NOTICE } = await import('./register.jsx')
+    expect(SCHOOL_COVERED_NOTICE).toBe(
+      'Your school has an ongoing Institution Subscription. Please request your account credentials from your School Admin to log in.',
+    )
+  })
+
+  it('asks the server about the picked school, signed out, only on the Individual path', () => {
+    expect(coveredAt).toBeGreaterThan(-1)
+    expect(registerSource).toMatch(/if \(kind === 'individual' && picked && !completing\) \{[\s\S]*?school-covered/)
+    expect(registerSource).toMatch(/body: \{ school_id: picked\.id \}/)
+  })
+
+  it('redirects to /login with the notice on a yes, and stops', () => {
+    expect(registerSource).toMatch(
+      /if \(covered\) \{\s*navigate\('\/login', \{ replace: true, state: \{ notice: SCHOOL_COVERED_NOTICE \} \}\)\s*return\s*\}/,
+    )
+  })
+
+  it('runs before any account is created', () => {
+    expect(createAt).toBeGreaterThan(-1)
+    expect(coveredAt).toBeLessThan(createAt)
+  })
+})

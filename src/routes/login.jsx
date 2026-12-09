@@ -2,7 +2,7 @@ import { useState } from 'react'
 // TEMPORARY dev helper — remove this import and the <DevQuickLogin /> below
 // when the seeded test accounts are no longer needed.
 import DevQuickLogin from '@/components/DevQuickLogin'
-import { Link, Navigate, useNavigate } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import {
   signInWithEmailAndPassword,
   setPersistence,
@@ -93,7 +93,10 @@ export default function Login() {
   const [showConfirm, setShowConfirm] = useState(false)
   const [remember, setRemember] = useState(true)
   const [error, setError] = useState(null)
-  const [notice, setNotice] = useState(null)
+  // A page that sends someone here to sign in may say why (register.jsx's
+  // SCHOOL_COVERED_NOTICE).
+  const location = useLocation()
+  const [notice, setNotice] = useState(location.state?.notice ?? null)
   const [submitting, setSubmitting] = useState(false)
 
   const settingPassword = stage === NEW_PASSWORD

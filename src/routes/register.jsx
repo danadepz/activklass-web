@@ -67,6 +67,10 @@ const FRIENDLY_ERRORS = {
   'auth/invalid-email': 'That email address is not valid.',
 }
 
+// Exact wording from the owner's scenario 1 (2026-12-09); shown on /login.
+export const SCHOOL_COVERED_NOTICE =
+  'Your school has an ongoing Institution Subscription. Please request your account credentials from your School Admin to log in.'
+
 // Sentinel for "my school isn't listed" in the school dropdown. Firestore doc
 // ids never look like this, so it cannot collide with a real directory entry.
 const NEW_SCHOOL = '__add_new_school__'
@@ -416,6 +420,26 @@ export default function Register() {
       setStep(3)
       setError('That school is no longer available on ActivKlass. Pick your school again, or add it.')
       return
+    }
+    // Owner rule 2026-12-09 (scenario 1): a school on an ongoing Institution
+    // Subscription issues its teachers' logins, so the Individual plan is
+    // refused before any account exists. Flask answers because `schools` is
+    // not readable signed out; an unreachable Flask degrades to not blocking,
+    // like the phone check below.
+    if (kind === 'individual' && picked && !completing) {
+      try {
+        const { covered } = await api('/api/auth/register/school-covered', {
+          method: 'POST',
+          body: { school_id: picked.id },
+          requireAuth: false,
+        })
+        if (covered) {
+          navigate('/login', { replace: true, state: { notice: SCHOOL_COVERED_NOTICE } })
+          return
+        }
+      } catch (err) {
+        if (!(err instanceof ApiError) || err.code !== 'unreachable') throw err
+      }
     }
     // 0. Someone else's session is not ours to finish. Stop here, before any
     // account or directory write, and leave the form as it is: Sign out (the
