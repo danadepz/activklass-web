@@ -35,12 +35,28 @@ describe('approvalMessage', () => {
     expect(body).toContain('nothing is due today')
   })
 
-  it('still reads correctly with no campus, no name and no trial date', () => {
-    const { body } = approvalMessage({ ...base, campus: '', firstName: '', trialEndsAt: null })
+  it('still reads correctly with no campus and no name', () => {
+    const { body } = approvalMessage({ ...base, campus: '', firstName: '' })
     expect(body).toContain('Hi there,')
     expect(body).toContain('Delta National High School has been approved')
-    expect(body).toContain('Your first 30 days are free. We will send')
-    expect(body).not.toContain('until')
+  })
+
+  /* Owner decision 2026-12-06: an institution has no free trial. A school
+     approved now has no trial end and pays after signing in, so the hand-copy
+     letter must not promise 30 free days -- it says what the server's own
+     approval email says. */
+  it('promises no trial to a school approved without one, and says to pay after signing in', () => {
+    const { body } = approvalMessage({ ...base, trialEndsAt: null, status: 'approved_unpaid' })
+    expect(body).not.toMatch(/30 days|free trial is|days are free/i)
+    expect(body).toContain('There is no free trial.')
+    expect(body).toContain('check your seats and the payment option you chose')
+    expect(body).toContain('Nothing is charged until you do.')
+  })
+
+  it('says the payment is on file once the school has paid', () => {
+    const { body } = approvalMessage({ ...base, trialEndsAt: null, status: 'active' })
+    expect(body).toContain('Your payment for the school year is on file.')
+    expect(body).not.toMatch(/days are free/)
   })
 
   it('accepts a Firestore Timestamp-like value', () => {

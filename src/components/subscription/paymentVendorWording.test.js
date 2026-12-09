@@ -6,6 +6,9 @@ import { describe, expect, it } from 'vitest'
    vendor -- say what is happening instead ("Opening checkout…"). */
 const files = [
   './PaymentConfirmModal.jsx',
+  './PaymentSuccessModal.jsx',
+  './RegistrationPaymentModal.jsx',
+  './InstallmentStatus.jsx',
   './SubscriptionStatusPanel.jsx',
   '../SubscriptionQuoteReview.jsx',
 ]
@@ -18,8 +21,11 @@ describe('payment screens do not name the payment vendor in visible text', () =>
     })
   }
 
-  it('the confirm popup points to "our secure payment page"', () => {
+  // 2026-12-06: there is no payment page to send anyone to any more -- Pay
+  // Now confirms in the app, and the popup says so.
+  it('the confirm popup says the payment is confirmed here, not on another page', () => {
     const src = readFileSync(fileURLToPath(new URL('./PaymentConfirmModal.jsx', import.meta.url)), 'utf8')
-    expect(src).toContain('You will finish payment on our secure payment page.')
+    expect(src).toContain('Check the details below, then confirm your payment.')
+    expect(src).not.toContain('secure payment page')
   })
 })

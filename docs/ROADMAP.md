@@ -1072,6 +1072,37 @@ now, and RA 10173 erasure is the reason it will not stay the answer).
   because there the prediction call writes `student_performance` and can send real
   guardians HIGH RISK notifications.
 
+## Institution payment choice, no payment gateway — 2026-12-07 (branch `feat/institution-payment-choice`, not merged, rules NOT deployed)
+- [~] A school picks Full Payment or 50% Down Payment in a popup at the end of
+  `/register` ("Confirm Registration"; nothing is charged). The Super Admin sees the
+  option and the amounts on the request and in the Approve dialog. After approval the
+  admin may change the seats or the option on `/pay-to-activate` with no second
+  approval, and the Subscribers list shows the new amount. PayMongo is no longer used:
+  every Pay button (first payment, the 50% balance, a seat increase, a solo teacher's
+  plan, the refund on a declined paid request) confirms in a popup and applies at once.
+  An institution's first payment ends with **Confirm**, which signs the admin out to sign
+  in again. Institutions get no trial and the hand-copy welcome letter no longer promises
+  one; individual accounts keep their 30-day trial. Owner decision 2026-12-06 (backend
+  `docs/OPEN-QUESTIONS.md`, DECIDED). **Cross-repo:** the rules accept
+  `subscription_requests.payment_option`, and they must be deployed before this web
+  change goes live, or every school sign-up is refused.
+- Verified locally: `npm run test` 3377 passed / 29 failed (the same 29 tests fail on
+  main `cda90b6`), build clean, lint 193 (same findings as main); backend
+  `test_no_gateway_payments.py`, `smoke_payments.py`, `test_subscription_payment_checkout.py`
+  (83) and `smoke_superadmin.py` all pass. Browser walk against the local emulators with
+  synthetic accounts: register → popup → approve → change seats/option → pay → Payment
+  Confirmed → sign out; the 50% balance; a school's seat increase; a solo teacher's
+  payment and student-seat increase. That walk found and fixed three things: seat
+  increases were refused for lack of a Terms acceptance (backend), a solo teacher's
+  Add Seats asked for "0 teachers" and was refused (`confirmSeatIncrease`), and the
+  health check reported the server down without a payment key (backend). **Owner's own
+  browser test, 2026-12-07**, on the same local emulator setup: a school registered with
+  20 teachers × 120 students and chose 50% Down Payment in the popup (₱51,000 now of
+  ₱102,000); the request screen and the pending banner showed; the Super Admin's Approve
+  popup and the Subscribers row (Awaiting Payment) both showed the option, ₱51,000 due now,
+  ₱51,000 balance and the ₱102,000 total; the admin's pay page, the Confirm Your
+  Subscription popup and "Payment Confirmed" (₱51,000, balance due 6 January 2027, Confirm
+  signs out) all worked. **Owed:** the rules deploy.
 ## A school's representative sees the admin console while waiting for approval — 2026-12-07 (branch `feat/pending-admin-view-only`, not merged)
 - [~] Someone who registers an institution used to land in an ordinary **teacher workspace**
   (with a banner saying so) while the ActivKlass team reviewed the request, and carried the

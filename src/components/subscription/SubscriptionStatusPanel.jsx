@@ -66,7 +66,7 @@ export default function SubscriptionStatusPanel({ view, onPayBalance, busy = fal
           </dl>
           {payment.balance_checkout_available && onPayBalance ? (
             <Button size="sm" onClick={onPayBalance} disabled={busy}>
-              {busy ? 'Opening checkout…' : `Pay Remaining ${formatCentavos(payment.remaining_centavos)}`}
+              {busy ? 'Confirming payment…' : `Pay Remaining ${formatCentavos(payment.remaining_centavos)}`}
             </Button>
           ) : null}
         </div>

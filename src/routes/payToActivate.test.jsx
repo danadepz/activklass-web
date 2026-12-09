@@ -27,27 +27,43 @@ vi.mock('react-router-dom', async (importOriginal) => ({
   useNavigate: () => navigateSpy,
 }))
 
-const queryState = vi.hoisted(() => ({ subscription: null, isLoading: false, isError: false, paymentState: null }))
+const queryState = vi.hoisted(() => ({ subscription: null, quote: null, isLoading: false, isError: false, paymentState: null }))
 vi.mock('@tanstack/react-query', () => ({
-  useQuery: () => ({
-    data: queryState.subscription ? { subscription: queryState.subscription } : undefined,
-    isLoading: queryState.isLoading,
-    isError: queryState.isError,
-  }),
-  useMutation: ({ onError }) => ({ mutate: () => onError?.(new Error('gateway down')), isPending: false }),
+  // Each query answers by its key: the subscription, the quote under the
+  // review, and nothing for the rest (the seat bounds load only on Change).
+  useQuery: ({ queryKey }) => {
+    if (queryKey[0] === 'subscription-quote') {
+      return { data: queryState.quote ? { quote: queryState.quote } : undefined, isLoading: false, isError: false }
+    }
+    if (queryKey[0] === 'subscription') {
+      return {
+        data: queryState.subscription ? { subscription: queryState.subscription } : undefined,
+        isLoading: queryState.isLoading,
+        isError: queryState.isError,
+      }
+    }
+    return { data: undefined, isLoading: false, isError: false }
+  },
+  useMutation: ({ onError }) => ({ mutate: () => onError?.(new Error('gateway down')), mutateAsync: vi.fn(), isPending: false }),
+  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }))
 vi.mock('@/lib/subscription', () => ({
+  fetchRegistrationPolicy: vi.fn(),
   fetchSubscription: vi.fn(),
+  fetchSubscriptionQuote: vi.fn(),
+  recordTermsAcceptance: vi.fn(),
   startCheckout: vi.fn(),
+  updateInitialSetup: vi.fn(),
   useCheckoutReturn: () => ({ state: queryState.paymentState }),
 }))
 vi.mock('@/components/SignOutButton', () => ({ default: () => <button type="button">Sign out</button> }))
 
 import PayToActivate from './pay-to-activate.jsx'
 
-function render({ profile, school, isSuperAdmin = false, subscription = null, isLoading = false, isError = false, paymentState = null, url = '/pay-to-activate' }) {
-  authState.current = { profile, school, isSuperAdmin, refreshProfile: vi.fn(() => Promise.resolve()) }
+function render({ profile, school, isSuperAdmin = false, subscription = null, quote = null, isLoading = false, isError = false, paymentState = null, url = '/pay-to-activate' }) {
+  authState.current = { profile, school, isSuperAdmin, refreshProfile: vi.fn(() => Promise.resolve()), logout: vi.fn(() => Promise.resolve()) }
   queryState.subscription = subscription
+  queryState.quote = quote
   queryState.isLoading = isLoading
   queryState.isError = isError
   queryState.paymentState = paymentState
@@ -79,6 +95,71 @@ describe('/pay-to-activate — the admin who owes the payment', () => {
       subscription: { status: 'approved_unpaid', limits: { teacher_seats: 20, student_seats: 2400 } },
     })
     expect(html).not.toMatch(/paymongo/i)
+  })
+})
+
+/* Owner decision 2026-12-06: the seats and the payment option chosen at
+   registration come back here already picked, and the admin may change
+   either before paying -- no second approval. */
+describe('/pay-to-activate — the setup chosen at registration', () => {
+  const optionBQuote = {
+    policy: 'option_b',
+    test_mode: true,
+    outstanding_balance: 0,
+    terms: { required: false, available: false },
+    costing: {
+      plan: 'institution', teacher_seats: 5, teacher_seat_included: false,
+      teacher_unit_centavos: 120000, teacher_subtotal_centavos: 600000,
+      student_capacity: 200, student_blocks: 5, block_size: 40, block_unit_centavos: 100000,
+      student_subtotal_centavos: 500000, term_days: 365, total_centavos: 1100000,
+    },
+    payment_options: {
+      full: { option: 'full', due_now_centavos: 1100000, remaining_centavos: 0 },
+      half: { option: 'half', due_now_centavos: 550000, remaining_centavos: 550000 },
+    },
+  }
+
+  it('shows the seats from registration with a way to change them', () => {
+    const html = render({
+      profile: ADMIN,
+      school: APPROVED_UNPAID_SCHOOL,
+      subscription: { status: 'approved_unpaid', limits: { teacher_seats: 20, student_seats: 2400 } },
+    })
+    expect(html).toContain('Your Seats')
+    expect(html).toContain('20 teachers · 2,400 students')
+    expect(html).toContain('120 students per teacher')
+    expect(html).toContain('Change Seats')
+  })
+
+  it('starts the payment option on the one chosen at registration', () => {
+    const html = render({
+      profile: ADMIN,
+      school: APPROVED_UNPAID_SCHOOL,
+      subscription: { status: 'approved_unpaid', selected_payment_option: 'half', limits: { teacher_seats: 5, student_seats: 200 } },
+      quote: optionBQuote,
+    })
+    expect(html).toMatch(/<input[^>]*checked=""[^>]*value="half"/)
+    expect(html).not.toMatch(/<input[^>]*checked=""[^>]*value="full"/)
+    expect(html).toContain('₱5,500')
+  })
+
+  it('falls back to Full Payment for a school approved before the choice existed', () => {
+    const html = render({
+      profile: ADMIN,
+      school: APPROVED_UNPAID_SCHOOL,
+      subscription: { status: 'approved_unpaid', limits: { teacher_seats: 5, student_seats: 200 } },
+      quote: optionBQuote,
+    })
+    expect(html).toMatch(/<input[^>]*checked=""[^>]*value="full"/)
+  })
+
+  it('does not show "Payment Confirmed" before anything is paid', () => {
+    const html = render({
+      profile: ADMIN,
+      school: APPROVED_UNPAID_SCHOOL,
+      subscription: { status: 'approved_unpaid', limits: { teacher_seats: 20, student_seats: 2400 } },
+    })
+    expect(html).not.toContain('Payment Confirmed')
   })
 })
 

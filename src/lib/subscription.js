@@ -98,10 +98,15 @@ export function changePlan(ownerId, plan) {
 }
 
 /**
- * Start a PayMongo test-mode checkout for one school year (T-68). The amount
- * is recomputed server-side from the stored seats; nothing is sent from
- * here. Returns `{ checkout_url, reference }` -- the caller sends the
- * browser to `checkout_url` and keeps `reference` to poll with below.
+ * Pay for one school year. The amount is recomputed server-side from the
+ * stored seats; nothing about it is sent from here.
+ *
+ * Since 2026-12-06 there is no payment gateway by default: the server records
+ * the payment and applies it at once, and answers
+ * `{ status: 'paid', reference, payment }` -- the caller shows the "Payment
+ * Confirmed" popup (`followPayment` in lib/subscriptionPayment.js). With the
+ * gateway switched back on server-side it answers `{ checkout_url, reference }`
+ * instead and the browser goes to the hosted page, as before.
  *
  * `flow: 'institution_signup'` (T-82) sends the return trip to /register
  * instead of /teacher/account -- an Institution sign-up pays before it has
@@ -121,11 +126,27 @@ export function startCheckout(ownerId, { flow, quoteReviewed = false, pricingVer
 }
 
 /**
- * Start the PayMongo test checkout for the remaining 50% balance. The
- * server charges the stored balance; nothing about the amount is sent.
+ * Pay the remaining 50% balance. The server charges the stored balance;
+ * nothing about the amount is sent. Same two answers as `startCheckout`.
  */
 export function startBalanceCheckout(ownerId) {
   return api(`/api/subscription/${ownerId}/balance/checkout`, { method: 'POST', body: {} })
+}
+
+/**
+ * An approved school's admin changes the seats or the payment option chosen
+ * at registration, before the first payment (owner decision 2026-12-06). No
+ * second approval; the Super Admin sees the new amount on the Subscribers
+ * list. Send `teacherSeats` and `studentsPerTeacher` together, or
+ * `paymentOption` ('full' | 'half'), or all three. The server checks them
+ * against the same limits registration uses.
+ */
+export function updateInitialSetup(ownerId, { teacherSeats, studentsPerTeacher, paymentOption } = {}) {
+  const body = {}
+  if (teacherSeats !== undefined) body.teacher_seats = teacherSeats
+  if (studentsPerTeacher !== undefined) body.students_per_teacher = studentsPerTeacher
+  if (paymentOption) body.payment_option = paymentOption
+  return api(`/api/subscription/${ownerId}/initial-setup`, { method: 'POST', body })
 }
 
 /**
@@ -192,11 +213,17 @@ export function confirmCheckout(ownerId, reference) {
  * seat types; solo teacher, student seats only -- their one teacher seat is
  * fixed). `teacherSeats` / `studentSeats` are the NEW TOTALS, not deltas; a
  * field left out means "no change to that one". The server recomputes the
- * charge from the delta and never writes `limits` until PayMongo confirms --
- * this only starts the checkout, same shape as `startCheckout`.
+ * charge from the delta and writes `limits` only once the payment is
+ * recorded. Same two answers as `startCheckout`.
  */
-export function startSeatIncreaseCheckout(ownerId, { teacherSeats, studentSeats, quoteTotalPhp, pricingVersion } = {}) {
+export function startSeatIncreaseCheckout(ownerId, {
+  teacherSeats, studentSeats, quoteTotalPhp, pricingVersion, termsVersion, termsAcceptanceId,
+} = {}) {
   const body = { quote_reviewed: true }
+  // The accepted Terms travel with the purchase, as on the main checkout. Left out,
+  // the server falls back to this user's earlier acceptance of the same version.
+  if (termsVersion) body.terms_version = termsVersion
+  if (termsAcceptanceId) body.terms_acceptance_id = termsAcceptanceId
   if (teacherSeats !== undefined) body.teacher_seats = teacherSeats
   if (studentSeats !== undefined) body.student_seats = studentSeats
   if (quoteTotalPhp !== undefined) body.quote_total_php = quoteTotalPhp
@@ -232,6 +259,10 @@ export function fetchSeatIncreaseQuote(ownerId, { teacherSeats, studentSeats } =
 export async function confirmSeatIncrease({
   ownerId, current, next, ownerPhrase = 'what you already have', onError,
 }) {
+  // A solo caller passes no teacher seat at all. It is left out of the quote
+  // and the answer, so the server keeps the plan's one fixed seat; sending 0
+  // in its place is refused ("A solo plan is always one teacher seat").
+  const solo = current.teacherSeats === undefined
   const curTeacher = current.teacherSeats ?? 0
   const curStudent = current.studentSeats ?? 0
   const nextTeacher = next.teacherSeats ?? curTeacher
@@ -249,13 +280,15 @@ export async function confirmSeatIncrease({
 
   let response
   try {
-    response = await fetchSeatIncreaseQuote(ownerId, { teacherSeats: nextTeacher, studentSeats: nextStudent })
+    response = await fetchSeatIncreaseQuote(ownerId, solo
+      ? { studentSeats: nextStudent }
+      : { teacherSeats: nextTeacher, studentSeats: nextStudent })
   } catch (err) {
     onError(err.message || 'The server could not provide a seat-increase quote.')
     return null
   }
   const quote = response?.quote
-  if (!quote || quote.requested_limits?.teacher_seats !== nextTeacher || quote.requested_limits?.student_seats !== nextStudent || !Number.isFinite(quote.payment_due_php)) {
+  if (!quote || (!solo && quote.requested_limits?.teacher_seats !== nextTeacher) || quote.requested_limits?.student_seats !== nextStudent || !Number.isFinite(quote.payment_due_php)) {
     onError('The server returned an incomplete seat-increase quote. Refresh and try again.')
     return null
   }
@@ -266,16 +299,42 @@ export async function confirmSeatIncrease({
   const parts = []
   if (addedTeacher > 0) parts.push(`${addedTeacher} teacher seat${addedTeacher === 1 ? '' : 's'}`)
   if (addedStudent > 0) parts.push(`${addedStudent} student seat${addedStudent === 1 ? '' : 's'}`)
+  // The seat quote does not carry the Terms; the plan quote does. Reading them first lets
+  // the dialog say what Pay agrees to, so a new Terms version (or an admin who never
+  // accepted them) is handled here instead of the server refusing the purchase.
+  let terms = { required: false }
+  try {
+    terms = (await fetchSubscriptionQuote(ownerId))?.quote?.terms ?? terms
+  } catch (err) {
+    onError(err.message || 'We could not load the subscription Terms. Try again in a moment.')
+    return null
+  }
+  const termsNeeded = Boolean(terms.required)
+  if (termsNeeded && !(terms.available && terms.version)) {
+    onError('The subscription Terms are not available right now, so seats cannot be added yet. Try again later.')
+    return null
+  }
   const ok = await confirmDialog({
     title: `Add ${parts.join(' and ')}?`,
     message:
-      `This charges ${money(amount)} now — prorated to the months left until your plan renews — `
-      + "and the new seats renew on that same date. Seat reductions go through ActivKlass support, "
-      + 'not this screen.',
+      `You pay ${money(amount)} now — prorated to the months left until your plan renews — `
+      + 'and the new seats are added as soon as you confirm. They renew on that same date. '
+      + 'Seat reductions go through ActivKlass support, not this screen.'
+      + (termsNeeded ? ' By choosing Pay you agree to the current subscription Terms and Conditions.' : ''),
     confirmLabel: `Pay ${money(amount)}`,
   })
   if (!ok) return null
-  return { teacherSeats: nextTeacher, studentSeats: nextStudent, amount, pricingVersion: quote.pricing_version }
+  const result = solo
+    ? { studentSeats: nextStudent, amount, pricingVersion: quote.pricing_version }
+    : { teacherSeats: nextTeacher, studentSeats: nextStudent, amount, pricingVersion: quote.pricing_version }
+  if (!termsNeeded) return result
+  try {
+    const acceptance = await recordTermsAcceptance(ownerId, { termsVersion: terms.version })
+    return { ...result, termsVersion: terms.version, termsAcceptanceId: acceptance.acceptance_id }
+  } catch (err) {
+    onError(err.message || 'We could not record your acceptance of the Terms. Please try again.')
+    return null
+  }
 }
 
 /**

@@ -2,8 +2,10 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
-import { CALENDARS, TRIAL_DAYS } from '@/lib/pricing'
+import { CALENDARS } from '@/lib/pricing'
 import { parseSchoolYear, schoolYearValue } from '@/lib/schoolYear'
+import { fetchRegistrationQuote } from '@/lib/subscription'
+import { formatCentavos, OPTION_LABEL } from '@/lib/subscriptionPayment'
 import { approveRequest, declineRequest, purgeRequest, resendApprovalNotice } from '@/lib/superadmin'
 import { approvalMessage } from '@/lib/approvalMessage'
 import { toast } from '@/components/ui/toast'
@@ -31,9 +33,15 @@ import { Dialog, Field, inputCls } from './index'
  *
  * T-82 (Option B, 2026-09-26): a request may already point at a pending
  * school that paid for its year at sign-up. Declining one of those refunds
- * it through PayMongo first, and Approving one confirms the paid school instead of
- * creating a fresh one on a 30-day trial (`fetchPendingRequests` attaches
- * each row's `school_payment_status` so this page knows which is which).
+ * it first, and Approving one confirms the paid school instead of creating a
+ * fresh one (`fetchPendingRequests` attaches each row's
+ * `school_payment_status` so this page knows which is which).
+ *
+ * Owner decision 2026-12-06: the school chose Full Payment or 50% Down
+ * Payment at registration (`payment_option` on the request). The card and the
+ * Approve dialog show that option and its amounts from the server's price
+ * list, and the dialog re-prices as the seats are edited. An institution gets
+ * no free trial: approval opens a pay page, not a trial.
  */
 
 /* T-256: the purge stopped partway. Its accounts are disabled; Retry purge finishes it. */
@@ -68,6 +76,77 @@ function when(ts) {
 
 function n(v) {
   return Number(v ?? 0).toLocaleString('en-PH')
+}
+
+/**
+ * Students per teacher for a seat pair, or null when the students do not
+ * divide evenly -- approval refuses that shape too (superadmin.py's
+ * approve_request), so there is no price to show for it.
+ */
+function perTeacherFor(teacherSeats, studentSeats) {
+  const t = Number(teacherSeats)
+  const s = Number(studentSeats)
+  if (!Number.isInteger(t) || !Number.isInteger(s) || t < 1 || s < 1 || s % t) return null
+  return s / t
+}
+
+/**
+ * What the school will pay for these seats under the option it chose, from
+ * the server's registration price list -- the same seat rules approval
+ * enforces, so any seats this page can approve have a price here. Under the
+ * legacy price list only Full Payment exists, and approval records Full
+ * Payment whatever the request says; the line says so.
+ */
+function RequestPricing({ teacherSeats, studentSeats, option }) {
+  const perTeacher = perTeacherFor(teacherSeats, studentSeats)
+  const quote = useQuery({
+    queryKey: ['sa-request-quote', Number(teacherSeats), perTeacher],
+    queryFn: () => fetchRegistrationQuote({
+      subscription_type: 'institution', teacher_seats: Number(teacherSeats), students_per_teacher: perTeacher,
+    }),
+    enabled: perTeacher != null,
+    staleTime: 60_000,
+    retry: false,
+  })
+  if (perTeacher == null) {
+    return <span className="text-amber-400">The student seats must divide evenly among the teachers before this can be priced.</span>
+  }
+  if (quote.isLoading) return <span className="text-zinc-500">Working out the price…</span>
+  if (quote.isError || !quote.data) return <span className="text-red-300">Could not load the price. Try again in a moment.</span>
+  if (!quote.data.eligible) {
+    return <span className="text-amber-400">{quote.data.ineligibility_reasons?.[0] ?? 'These seats are outside the active price list.'}</span>
+  }
+  const options = quote.data.quote?.payment_options || {}
+  const asked = option === 'half' ? 'half' : 'full'
+  const chosen = options[asked] ? asked : 'full'
+  const schedule = options[chosen]
+  if (!schedule) return <span className="text-zinc-500">No price for these seats.</span>
+  const total = schedule.due_now_centavos + schedule.remaining_centavos
+  return (
+    <span className="block">
+      <span className="font-semibold text-zinc-100">{OPTION_LABEL[chosen]}</span>
+      {chosen !== asked && <span className="text-amber-400"> (they chose {OPTION_LABEL[asked]}, which the active price list does not offer)</span>}
+      <span className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+        <span className="text-zinc-500">First payment</span>
+        <span className="font-mono font-semibold text-emerald-400">{formatCentavos(schedule.due_now_centavos)}</span>
+        {schedule.remaining_centavos > 0 && (
+          <>
+            <span className="text-zinc-500">Balance</span>
+            <span className="font-mono text-zinc-200">
+              {formatCentavos(schedule.remaining_centavos)}
+              <span className="font-sans text-zinc-500"> · due 30 days after the first payment</span>
+            </span>
+          </>
+        )}
+        <span className="text-zinc-500">Total</span>
+        <span className="font-mono text-zinc-200">{formatCentavos(total)}</span>
+      </span>
+      <span className="mt-1 block text-zinc-500">
+        Nothing is charged at approval. The admin pays after signing in, and may still change the
+        seats or the option first — the Subscribers list shows the amount they end up with.
+      </span>
+    </span>
+  )
 }
 
 export default function SuperAdminRequestsPage() {
@@ -124,6 +203,7 @@ export default function SuperAdminRequestsPage() {
         teacherSeats: data.limits?.teacher_seats ?? r.teacher_seats,
         studentSeats: data.limits?.student_seats ?? r.student_seats,
         trialEndsAt: data.trial_ends_at ?? null,
+        status: data.status,
         signInUrl: signInUrl(),
       })
     },
@@ -231,12 +311,11 @@ export default function SuperAdminRequestsPage() {
                         {n(teacherSeats)} teachers × {n(r.students_per_teacher)} students each ={' '}
                         <span className="font-mono">{n(studentSeats)}</span> student seats
                       </dd>
-                      <dt className="text-zinc-500">Pricing</dt>
+                      <dt className="text-zinc-500">Payment</dt>
                       <dd className="text-zinc-300">
                         {paid
                           ? 'Payment amount is recorded by the backend; approval confirms the paid request without a second charge.'
-                          : `The backend will provide the active policy quote after approval. No local price estimate is used here; the account checkout shows the amount before PayMongo.`}
-                        {!paid && ` The previous ${TRIAL_DAYS}-day trial wording is not an institution payment quote.`}
+                          : <RequestPricing teacherSeats={teacherSeats} studentSeats={studentSeats} option={r.payment_option} />}
                       </dd>
                       <dt className="text-zinc-500">Requested</dt>
                       <dd className="text-zinc-300">{when(r.created_at)}</dd>
@@ -279,7 +358,7 @@ export default function SuperAdminRequestsPage() {
                     </label>
                     {paid && (
                       <p className="text-xs text-amber-400">
-                        This school has a recorded payment. The backend refunds that payment through PayMongo before anything else is written.
+                        This school has a recorded payment. The backend refunds that payment before anything else is written.
                       </p>
                     )}
                     <textarea
@@ -331,6 +410,7 @@ export default function SuperAdminRequestsPage() {
                 teacherSeats: res.subscription.limits?.teacher_seats,
                 studentSeats: res.subscription.limits?.student_seats,
                 trialEndsAt: res.subscription.trial_ends_at,
+                status: res.subscription.status,
                 signInUrl: signInUrl(),
               }),
             })
@@ -499,7 +579,7 @@ function ApproveDialog({ request, onClose, onDone }) {
       subtitle={
         paid
           ? 'This school already paid at sign-up (T-82) -- approving confirms it and activates the paid year, makes the requester its admin, and emails them the welcome notice.'
-          : 'Creates the school and its subscription on a 30-day trial, makes the requester its admin, and emails them the welcome notice. Check the details; what you confirm is what gets written.'
+          : 'Creates the school and its subscription, makes the requester its admin, and emails them the welcome notice. There is no free trial: the admin signs in to a pay page. Check the details; what you confirm is what gets written.'
       }
       onClose={onClose}
     >
@@ -540,10 +620,19 @@ function ApproveDialog({ request, onClose, onDone }) {
             {paid ? (
               <> The backend payment record is authoritative; approval does not create another charge.</>
             ) : (
-              <> The backend validates these seats. The current server quote is shown to the school before its PayMongo checkout after approval.</>
+              <> The backend validates these seats against the active price list.</>
             )}
           </p>
         </div>
+
+        {!paid && (
+          <div className="border-t border-zinc-800 pt-4">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Payment</p>
+            <div className="mt-2 text-xs text-zinc-300">
+              <RequestPricing teacherSeats={form.teacher_seats} studentSeats={form.student_seats} option={request.payment_option} />
+            </div>
+          </div>
+        )}
 
         <div className="rounded-lg border border-zinc-800 bg-zinc-950/60 px-3 py-2.5 text-xs text-zinc-400">
           <span className="font-semibold text-zinc-200">{requester}</span> ({request.email}) becomes the school's admin.
