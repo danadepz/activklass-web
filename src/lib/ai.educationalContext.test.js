@@ -22,6 +22,14 @@ describe('AI generation educational context contract', () => {
     expect(api.mock.calls[0][1].body).toMatchObject({ education_level: 'Elementary', grade_level: 'Grade 3', topic: 'Place value' })
   })
 
+  it('sends the staged opt-in only when asked, so legacy scaffold callers are unchanged', async () => {
+    api.mockResolvedValue({ concept_summary: 'x' })
+    await generateScaffoldMaterials({ topic: 'Place value', staged: true })
+    expect(api.mock.calls[0][1].body).toMatchObject({ staged: true })
+    await generateScaffoldMaterials({ topic: 'Place value' })
+    expect(api.mock.calls[1][1].body).not.toHaveProperty('staged')
+  })
+
   it('keeps generation callable without educational metadata for legacy callers', async () => {
     api.mockResolvedValue({ draft: { questions: [{ type: 'mcq', text: 'Choose one', points: 1, objective: '', options: [{ text: 'A', correct: true }, { text: 'B', correct: false }] }] } })
     await generateQuiz({ topic: 'Place value', numQuestions: 1 })

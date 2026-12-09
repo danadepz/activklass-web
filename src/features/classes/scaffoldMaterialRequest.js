@@ -22,6 +22,7 @@ export function scaffoldMaterialRequest({ plan, evidence, objectives = [], clazz
     ].filter(Boolean).join('\n\n'),
     difficultyLevel: evidenceBased ? 'Targeted from recorded results' : 'Apply',
     ...(evidenceBased ? { learningEvidence: evidence.aiEvidence } : {}),
+    staged: true,
     ...classEducationalContext(clazz),
   }
 }

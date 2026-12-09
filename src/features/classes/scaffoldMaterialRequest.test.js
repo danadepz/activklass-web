@@ -57,4 +57,10 @@ describe('only teacher-linked related sub-modules reach scaffold generation', ()
     expect(scaffoldMaterialRequest({ plan }).topic).toBe('Decimals')
     expect(scaffoldMaterialRequest({ plan, relatedTopics: [{ title: '  ' }] }).topic).toBe('Decimals')
   })
+
+  it('always asks for the staged shape so Guided and Independent Practice can be filled', () => {
+    expect(scaffoldMaterialRequest({ plan: { topic: 'Place value', mastery_at_creation: null } }).staged).toBe(true)
+    const evidence = { hasScoredEvidence: true, aiEvidence: [{ difficulties: [] }] }
+    expect(scaffoldMaterialRequest({ plan: { topic: 'Place value', mastery_at_creation: 45 }, evidence }).staged).toBe(true)
+  })
 })

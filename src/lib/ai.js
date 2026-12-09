@@ -386,7 +386,7 @@ export async function generateQuiz({
 }
 
 /** Draft teacher-reviewable targeted learning materials; never saves them. */
-export async function generateScaffoldMaterials({ topic, difficultyLevel = 'Targeted', learningEvidence, educationLevel, gradeLevel }) {
+export async function generateScaffoldMaterials({ topic, difficultyLevel = 'Targeted', learningEvidence, educationLevel, gradeLevel, staged = false }) {
   return withAIErrors('generating targeted learning materials', () =>
     api('/api/generate_scaffold', {
       method: 'POST',
@@ -396,6 +396,9 @@ export async function generateScaffoldMaterials({ topic, difficultyLevel = 'Targ
         ...(educationLevel ? { education_level: educationLevel } : {}),
         ...(gradeLevel ? { grade_level: gradeLevel } : {}),
         learning_evidence: learningEvidence,
+        // Without it, no-evidence plans get the legacy multiple-choice shape and
+        // Guided/Independent Practice come back empty.
+        ...(staged ? { staged: true } : {}),
       },
     }),
   )
