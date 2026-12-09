@@ -15,10 +15,12 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  allowGuardianReconnect,
   approveGuardianLink,
   canManageOwnLinks,
   ensureMyGuardianCode,
-  getDefaultScopes,
+  getMyCodeDetails,
+  guardianRequestsKey,
   setDefaultScopes,
   listMyGuardians,
   permissionsToScopes,
@@ -55,8 +57,8 @@ function toPanelGuardian(link) {
 export async function fetchGuardianAccess(uid) {
   // The code has to resolve first -- defaults are stored on that document.
   const code = await ensureMyGuardianCode(uid)
-  const [links, defaults] = await Promise.all([listMyGuardians(uid), getDefaultScopes(code)])
-  return { code, guardians: links.map(toPanelGuardian), defaults }
+  const [links, details] = await Promise.all([listMyGuardians(uid), getMyCodeDetails(code)])
+  return { code, guardians: links.map(toPanelGuardian), defaults: details.defaults, removed: details.removed }
 }
 
 /**
@@ -74,6 +76,12 @@ export function useGuardianAccess(uid, birthdate) {
   })
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: key })
+  /* Approving or revoking answers a request, so the bell's "wants to connect"
+     entry has to go the same moment the panel row changes. */
+  const invalidateWithBell = () => {
+    invalidate()
+    queryClient.invalidateQueries({ queryKey: guardianRequestsKey(uid) })
+  }
 
   const rotate = useMutation({
     mutationFn: () => rotateMyGuardianCode(uid),
@@ -85,7 +93,7 @@ export function useGuardianAccess(uid, birthdate) {
   const approve = useMutation({
     mutationFn: (guardian) =>
       approveGuardianLink(guardian.id, permissionsToScopes(scopesToPermissions(query.data?.defaults))),
-    onSuccess: invalidate,
+    onSuccess: invalidateWithBell,
   })
 
   const setDefault = useMutation({
@@ -99,7 +107,7 @@ export function useGuardianAccess(uid, birthdate) {
 
   const revoke = useMutation({
     mutationFn: (guardian) => revokeGuardianLink(guardian.id),
-    onSuccess: invalidate,
+    onSuccess: invalidateWithBell,
   })
 
   const setPermission = useMutation({
@@ -111,18 +119,27 @@ export function useGuardianAccess(uid, birthdate) {
     onSuccess: invalidate,
   })
 
+  /* Lifts the block only. The guardian still enters the current code and,
+     for an adult student, waits for approval again. */
+  const reconnect = useMutation({
+    mutationFn: (removed) => allowGuardianReconnect(query.data?.code, removed.uid),
+    onSuccess: invalidate,
+  })
+
   const busy =
     rotate.isPending ||
     approve.isPending ||
     revoke.isPending ||
     setPermission.isPending ||
-    setDefault.isPending
+    setDefault.isPending ||
+    reconnect.isPending
 
-  const failed = [rotate, approve, revoke, setPermission, setDefault].find((m) => m.isError)
+  const failed = [rotate, approve, revoke, setPermission, setDefault, reconnect].find((m) => m.isError)
 
   return {
     code: query.data?.code ?? null,
     guardians: query.data?.guardians ?? [],
+    removedGuardians: query.data?.removed ?? [],
     defaultPermissions: scopesToPermissions(query.data?.defaults),
     // Adults manage their own; minors cannot, and an unknown birthdate takes
     // the adult path so consent is required rather than assumed.
@@ -137,6 +154,7 @@ export function useGuardianAccess(uid, birthdate) {
     rotateCode: () => rotate.mutate(),
     approveGuardian: (guardian) => approve.mutate(guardian),
     revokeGuardian: (guardian) => revoke.mutate(guardian),
+    allowReconnect: (removed) => reconnect.mutate(removed),
     setGuardianPermission: (guardian, permission, next) =>
       setPermission.mutate({ guardian, key: permission, next }),
     setDefaultPermission: (permission, next) => setDefault.mutate({ key: permission, next }),

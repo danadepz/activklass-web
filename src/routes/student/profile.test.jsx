@@ -21,6 +21,8 @@ vi.mock('@tanstack/react-query', () => ({
 vi.mock('@/lib/firebase', () => ({ db: {} }))
 vi.mock('firebase/firestore', () => ({ doc: vi.fn(), getDoc: vi.fn(), serverTimestamp: vi.fn(), updateDoc: vi.fn() }))
 vi.mock('@/hooks/useGuardianAccess', () => ({ useGuardianAccess: () => ({}) }))
+// The page reads the URL hash (#guardians, from the bell); it always sits inside the router.
+vi.mock('react-router-dom', () => ({ useLocation: () => ({ hash: '', key: 'default' }) }))
 vi.mock('@/components/ChangePassword', () => ({ default: () => null }))
 // The panel is where the locked reason is shown; render just that sentence.
 vi.mock('@/components/ParentalAccessPanel', () => ({

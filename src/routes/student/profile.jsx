@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { doc, getDoc, serverTimestamp, updateDoc } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
@@ -174,6 +175,19 @@ export default function StudentProfile() {
      mobile app writes, so a student's code is the same on either device. */
   const access = useGuardianAccess(profile.id, profile.birthdate)
 
+  /* The bell's "wants to connect" entry links to #guardians. The heading only
+     exists once the panel has loaded, so wait for that; `location.key` makes a
+     second click from the bell scroll again even when the URL is unchanged. */
+  const location = useLocation()
+  const panelLoading = isLoading || access.loading
+  useEffect(() => {
+    if (location.hash !== '#guardians' || panelLoading) return
+    const el = document.getElementById('guardians')
+    if (!el) return
+    el.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    el.focus?.({ preventScroll: true })
+  }, [location.hash, location.key, panelLoading])
+
   const fullName = [profile.first_name, profile.middle_name, profile.last_name].filter(Boolean).join(' ')
 
   return (
@@ -307,6 +321,8 @@ export default function StudentProfile() {
         onDefaultPermissionChange={access.setDefaultPermission}
         onApprove={access.approveGuardian}
         onRevoke={access.revokeGuardian}
+        removedGuardians={access.removedGuardians}
+        onAllowReconnect={access.allowReconnect}
         /* Deliberately NOT rotateCode: the panel fires this when the student
            reveals their code, and rotating there would mint a new one every
            time they looked at it, silently breaking any code already shared. */
@@ -323,7 +339,7 @@ export default function StudentProfile() {
            This tells the panel which caption to use under the revealed code. */
         isMinor={isAdult === false || consent?.is_minor === true}
         lockedReason={lockedReason}
-        loading={isLoading || access.loading}
+        loading={panelLoading}
         busy={access.busy}
         error={access.error}
       />
