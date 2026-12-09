@@ -1972,6 +1972,63 @@ function pillStyle(tone) {
 }
 const statusTone = (status) => (status === 'mastered' ? 'blue' : status === 'needs_remediation' ? 'gold' : 'green')
 
+/* Owner, 2026-12-09: the "Download logins" list the Add / bulk-upload notice
+   offers once, on demand for the whole class. Individual teachers only -- a
+   school's students get their sign-in details from the school admin, and the
+   endpoint refuses a school teacher the same way. The temporary password
+   comes from the server (GET /api/classes/{id}/students/credentials), never
+   from this bundle, and only for a student who has not yet chosen their own. */
+export function ClassLoginsButton({ classId, classLabel, disabled }) {
+  const { profile } = useAuth()
+  const [busy, setBusy] = useState(false)
+  if (accountKind(profile) === 'school') return null
+
+  async function download() {
+    setBusy(true)
+    try {
+      const res = await api(`/api/classes/${classId}/students/credentials`)
+      const students = res.students ?? []
+      if (!students.length) {
+        toast.info('No student accounts in this class yet.')
+        return
+      }
+      downloadCsv(
+        stampedName(`${String(classLabel || 'class').replace(/[^\w-]+/g, '-')}-student-logins`),
+        [
+          ['last_name', 'first_name', 'middle_name', 'student_number', 'login', 'temporary_password'],
+          ...students.map((s) => [
+            s.last_name, s.first_name, s.middle_name, s.student_number, s.login,
+            s.temporary_password ?? 'Already changed by the student',
+          ]),
+        ],
+      )
+      const changed = students.filter((s) => s.password_changed).length
+      toast.success(
+        `Logins for ${students.length} student${students.length === 1 ? '' : 's'} downloaded.` +
+          (changed ? ` ${changed} already chose their own password, so theirs is not in the file.` : '') +
+          ' Hand each student their login directly; nothing is emailed.',
+      )
+    } catch (err) {
+      toast.error(err.message || 'The logins could not be downloaded. Try again in a moment.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={download}
+      disabled={busy || disabled}
+      title="Download each student's login and temporary password as a CSV file"
+      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+    >
+      <FileText className="w-4 h-4" aria-hidden="true" />
+      {busy ? 'Preparing…' : 'Download Logins'}
+    </button>
+  )
+}
+
 export default function ClassDetailPage() {
   const { classId } = useParams()
   const queryClient = useQueryClient()
@@ -2240,6 +2297,11 @@ export default function ClassDetailPage() {
               Roster <span className="text-sm font-normal text-slate-400">· {students.length} student{students.length === 1 ? '' : 's'}</span>
             </h3>
             <div className="flex items-center gap-2">
+              <ClassLoginsButton
+                classId={classId}
+                classLabel={clazz.subject_code ? `${clazz.subject_code}${clazz.section ? ` ${clazz.section}` : ''}` : clazz.subject || clazz.section || classId}
+                disabled={students.length === 0}
+              />
               <button
                 onClick={() => setModal('add')}
                 className="rounded-lg px-4 py-2 text-sm font-medium transition hover:brightness-110" style={{ background: '#0E2A5C', color: '#FAFAF6', border: 'none', cursor: 'pointer' }}
