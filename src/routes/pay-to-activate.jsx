@@ -207,7 +207,10 @@ function SeatsCard({ schoolId, subscription, disabled }) {
     enabled: editing,
   })
   const bounds = policy.data?.registration_limits?.institution
-  const tb = bounds?.teacher_seats
+  // A teacher count the Super Admin raised at approval (e.g. a college held to 20) is
+  // this school's floor; the server refuses anything under it.
+  const floor = subscription.minimum_teacher_seats || 0
+  const tb = bounds?.teacher_seats && { ...bounds.teacher_seats, min: Math.max(bounds.teacher_seats.min, floor) }
   const sb = bounds?.students_per_teacher
 
   const save = useMutation({
@@ -281,7 +284,8 @@ function SeatsCard({ schoolId, subscription, disabled }) {
           </div>
           {tb && sb ? (
             <p style={{ fontSize: 12, color: muted, margin: '8px 0 0', lineHeight: 1.5 }}>
-              Teachers from {tb.min} to {tb.max}{tb.step > 1 ? `, in steps of ${tb.step}` : ''}. Students per
+              Teachers from {tb.min} to {tb.max}{tb.step > 1 ? `, in steps of ${tb.step}` : ''}
+              {floor ? ' (your minimum was set when your school was approved)' : ''}. Students per
               teacher from {sb.min} to {sb.max}{sb.step > 1 ? `, in steps of ${sb.step}` : ''}. No second approval
               is needed; ActivKlass sees the new amount.
             </p>
