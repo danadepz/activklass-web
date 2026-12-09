@@ -2002,12 +2002,7 @@ export function ClassLoginsButton({ classId, classLabel, disabled }) {
           ]),
         ],
       )
-      const changed = students.filter((s) => s.password_changed).length
-      toast.success(
-        `Logins for ${students.length} student${students.length === 1 ? '' : 's'} downloaded.` +
-          (changed ? ` ${changed} already chose their own password, so theirs is not in the file.` : '') +
-          ' Hand each student their login directly; nothing is emailed.',
-      )
+      toast.success('Downloaded')
     } catch (err) {
       toast.error(err.message || 'The logins could not be downloaded. Try again in a moment.')
     } finally {
