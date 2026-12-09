@@ -871,6 +871,20 @@ Still open at this altitude:
   emulators (demo project, fictional class passing at 60): risk card collapsed/expanded,
   Scaffold Topics bands and student lists, focus banner, two student accounts' topic bands.
 
+- [~] **Institution registers its school year (branch `feat/registration-school-year`, with
+  `activklass-backend` of the same name)** — 2026-12-05, first of four steps. Registration step
+  3 had a fixed, greyed-out "S.Y. 2026 – 2027" written into `register.jsx`, and step 5 asked
+  for the year again in a box nothing saved. Now step 3 has two linked dropdowns, always one
+  year apart, five years at a time (choosing the fifth slides the list forward), starting at the
+  school year in progress so no past year is offered; step 5 drops the repeat; the choice is
+  saved as `subscription_requests.school_year`. Approval copies it to `schools.school_year_current`
+  (the dialog starts on it and may correct it); `firestore.rules` and the backend both refuse
+  anything but two consecutive years. *Verified:* `lib/schoolYear.test.js` (13), `register.test.jsx`
+  (98, three outdated pins rewritten), `smoke_superadmin.py` (+12), `npm run test:rules` **370/370**
+  with three new cases that go red when the rule is broken; `npm run test` 29 failing, the same
+  29 as main; build clean. **Not done:** rules not deployed; no browser walkthrough; nothing reads
+  `school_year_current` yet. **Next (own branches):** superadmin edits it on Manage, Home card shows
+  it, teacher class form reads it and limits Start/End to it, renewal asks again.
 - [x] **Class Overview's attendance change history is a table** — 2026-12-04, branch
   `feat/attendance-history-table`, web only (admin lane). It was one monospace sentence per
   change: two unlabelled dates in two formats, every student of a whole-class recording

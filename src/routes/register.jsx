@@ -10,7 +10,6 @@ import { fetchRegistrationPolicy, fetchRegistrationQuote } from '@/lib/subscript
 import OptionBDemoQuote from '@/components/OptionBDemoQuote'
 import {
   emailError,
-  formatSchoolYear,
   linkError,
   nameError,
   passwordError,
@@ -28,6 +27,15 @@ import {
 } from '@/lib/schoolDirectory'
 import { useAuth } from '@/context/useAuth'
 import { CALENDARS, trialEndsFrom, TRIAL_DAYS } from '@/lib/pricing'
+import {
+  currentSchoolYearStart,
+  fromYearOptions,
+  parseSchoolYear,
+  pickSchoolYear,
+  schoolYearError,
+  schoolYearValue,
+  toYearOptions,
+} from '@/lib/schoolYear'
 import AuthLayout, {
   SubmitButton,
   EyeToggle,
@@ -167,8 +175,20 @@ export default function Register() {
     idType: ID_TYPES[0].value,
     idNumber: '',
     idLink: '',
+    // An institution's school year, "2026-2027" (step 3), saved with the
+    // request and copied onto the school at approval. '' until chosen.
     schoolYear: '',
   })
+  // The first year the school-year picker offers; it slides forward when the
+  // last year on offer is chosen (lib/schoolYear.js). Never earlier than the
+  // school year in progress.
+  const [yearWindow, setYearWindow] = useState(() => currentSchoolYearStart())
+  const chosenYear = parseSchoolYear(form.schoolYear)
+  const pickYear = (pick) => {
+    const next = pickSchoolYear(yearWindow, pick)
+    setYearWindow(next.windowStart)
+    setForm((f) => ({ ...f, schoolYear: schoolYearValue(next.from) }))
+  }
   const [showPassword, setShowPassword] = useState(false)
   // Actionable registration errors stay visible until dismissed or a new
   // attempt clears them. A later error replaces the previous one.
@@ -292,6 +312,8 @@ export default function Register() {
             ? schoolNameError(form.newSchoolName) || schoolAbbrError(form.newSchoolAbbr)
             : '') ||
         (form.schoolType ? '' : 'Is it a private or a public school?') ||
+        // Institutions only: a solo teacher has no school year to register.
+        (kind === 'institution' ? schoolYearError(form.schoolYear) : '') ||
         (form.calendar ? '' : 'How is the academic year divided?')
       )
     }
@@ -511,6 +533,10 @@ export default function Register() {
         // created above, so its abbreviation is already validated and
         // conflict-checked.
         ...(school?.abbreviation && { school_abbr: school.abbreviation }),
+        // The school year the institution is registering for ("2026-2027"):
+        // copied onto the school at approval as school_year_current, and what
+        // every teacher's class form then reads. firestore.rules pins its shape.
+        school_year: schoolYearValue(chosenYear.from),
         teacher_seats: Number(form.teacherSeats),
         students_per_teacher: Number(form.studentsPerTeacher),
         student_seats: totalStudents,
@@ -763,19 +789,43 @@ export default function Register() {
                   Position field, locked to admin.
                   T-242 (triplecookiemonster-319, Kristine): dropped the individual
                   Position dropdown too, defaulting to 'teacher' in state.
-                  Institutions show the fixed current School Year; solo teachers
-                  do not have a fixed school year and only select their Academic Calendar. */}
+                  Institutions choose the School Year they are registering for
+                  (2026-12-05, owner: it was a fixed, greyed-out label written
+                  into this file, so it never changed). It is saved with the request, becomes the
+                  school's year at approval, and every teacher's class form reads
+                  it. Two linked dropdowns, always one year apart, five years at a
+                  time (lib/schoolYear.js). Solo teachers do not have a school year
+                  and only select their Academic Calendar. */}
               {kind === 'institution' ? (
                 <div className="grid gap-3.5 md:grid-cols-2">
-                  <Field id="reg-school-year" label="School Year" hint="current">
-                    <input
-                      id="reg-school-year"
-                      className="ak-input"
-                      readOnly
-                      tabIndex={-1}
-                      value="S.Y. 2026 – 2027"
-                      style={{ ...authInputStyle, background: 'rgba(14,42,92,0.03)', cursor: 'default', color: '#1B2559' }}
-                    />
+                  <Field id="reg-school-year-from" label="School Year">
+                    <div className="flex items-center gap-2">
+                      <select
+                        id="reg-school-year-from"
+                        aria-label="School year, first year"
+                        className="ak-input"
+                        required
+                        value={chosenYear ? String(chosenYear.from) : ''}
+                        onChange={(e) => pickYear({ from: e.target.value })}
+                        style={selectStyle(chosenYear)}
+                      >
+                        <option value="" disabled>Select</option>
+                        {fromYearOptions(yearWindow).map((y) => <option key={y} value={y}>{y}</option>)}
+                      </select>
+                      <span aria-hidden="true" style={{ color: '#9AA6BD' }}>–</span>
+                      <select
+                        id="reg-school-year-to"
+                        aria-label="School year, second year"
+                        className="ak-input"
+                        required
+                        value={chosenYear ? String(chosenYear.to) : ''}
+                        onChange={(e) => pickYear({ to: e.target.value })}
+                        style={selectStyle(chosenYear)}
+                      >
+                        <option value="" disabled>Select</option>
+                        {toYearOptions(yearWindow).map((y) => <option key={y} value={y}>{y}</option>)}
+                      </select>
+                    </div>
                   </Field>
                   <Field id="reg-calendar" label="Academic Calendar">
                     <select id="reg-calendar" className="ak-input" required value={form.calendar} onChange={set('calendar')} style={selectStyle(form.calendar)}>
@@ -931,25 +981,9 @@ export default function Register() {
 
           {step === 5 && kind === 'institution' && (
             <>
-              {/* School Year shares the seats row so the step keeps its height.
-                  Digits only, shown as 2026 - 2027; front-end input only, it is
-                  not part of the request that is saved. */}
-              <div className="grid gap-3.5 sm:grid-cols-3">
-                <div>
-                  <label htmlFor="reg-school-year" style={{ ...authLabelStyle, marginBottom: 8 }}>School Year</label>
-                  <input
-                    id="reg-school-year"
-                    className="ak-input"
-                    inputMode="numeric"
-                    autoComplete="off"
-                    maxLength={11}
-                    placeholder="2026 - 2027"
-                    value={form.schoolYear}
-                    onChange={(e) => setForm((f) => ({ ...f, schoolYear: formatSchoolYear(e.target.value) }))}
-                    style={{ ...authInputStyle, fontSize: 20, fontWeight: 700, color: navy, fontVariantNumeric: "tabular-nums" }}
-                  />
-                  <div style={{ fontSize: 12, color: "#9AA6BD", marginTop: 6 }}>Digits only</div>
-                </div>
+              {/* The School Year is chosen once, on step 3 (2026-12-05, owner:
+                  step 5 used to ask for it again, in a box nothing saved). */}
+              <div className="grid gap-3.5 sm:grid-cols-2">
                 <SeatNumberInput
                   id="reg-teacher-seats"
                   label="Teachers"
