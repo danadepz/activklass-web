@@ -284,6 +284,13 @@ describe('verificationIdError', () => {
     expect(verificationIdError('1234567', 'school_id')).toBe('')
     expect(verificationIdError('20 24', 'school_id')).not.toBe('')
   })
+  it('refuses a school or employee ID too short, too long, or with no digits', () => {
+    expect(verificationIdError('', 'school_id')).toMatch(/required/)
+    expect(verificationIdError('12', 'school_id')).toMatch(/3 to 40/)
+    expect(verificationIdError('1'.repeat(41), 'school_id')).toMatch(/3 to 40/)
+    expect(verificationIdError('abcdef', 'school_id')).toMatch(/digits/)
+    expect(verificationIdError('  A-123  ', 'school_id')).toBe('')
+  })
 })
 
 describe('phoneError', () => {
