@@ -45,6 +45,20 @@ export async function leaveRemediationEditor({ persist, hasUnsavedMetadata, conf
   return true
 }
 
+/**
+ * Ask the AI again when a draft repeats an existing question, before giving up.
+ * One near-duplicate out of ten used to discard the whole draft, and on a
+ * formulaic topic (one kind of equation) that happened on most first tries.
+ * Returns the first draft with no repeat; throws `failure` after `tries` drafts.
+ */
+export async function generateWithoutRepeats(generate, repeats, failure, tries = 3) {
+  for (let attempt = 1; attempt <= tries; attempt += 1) {
+    const draft = await generate()
+    if (!repeats(draft)) return draft
+  }
+  throw new Error(failure)
+}
+
 /** Run the editor's review → regenerate workflow and preserve the real failure message. */
 export async function runReviewedAssessmentRegeneration({ stage, review, targetedEvidence, generate, onSuccess, onError, onFinally }) {
   try {
