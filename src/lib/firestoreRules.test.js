@@ -1284,6 +1284,45 @@ describe('guardian_codes · a student lets a removed guardian reconnect', () => 
   })
 })
 
+/**
+ * 2026-12-09 (owner): a minor's guardians have access from the moment they
+ * redeem, and the minor cannot change that -- only staff may block one or let
+ * one back.
+ */
+describe('guardian_codes · a minor cannot block or unblock their guardians', () => {
+  const PARENT = 'parent-m1'
+  const CODE = 'MNR234'
+  const ON = { can_view_grades: true, can_view_quiz_scores: true, can_view_attendance: true, can_view_analytics: true }
+  const seed = (blocked) => testEnv.withSecurityRulesDisabled(async (admin) => {
+    const db = admin.firestore()
+    await setDoc(doc(db, 'users', PARENT), { role: 'parent', first_name: 'Rosa', last_name: 'Dela Cruz' })
+    await setDoc(doc(db, 'guardian_codes', CODE), {
+      code: CODE, student_uid: STUDENT, student_name: 'A B', is_minor: true, default_scopes: ON,
+      revoked_guardian_uids: blocked ? [PARENT] : [],
+    })
+  })
+  const block = (db) => updateDoc(doc(db, 'guardian_codes', CODE), { revoked_guardian_uids: arrayUnion(PARENT) })
+  const lift = (db) => updateDoc(doc(db, 'guardian_codes', CODE), {
+    revoked_guardian_uids: arrayRemove(PARENT), [`revoked_guardians.${PARENT}`]: deleteField(),
+  })
+
+  it('refuses the minor blocking their own guardian', async () => {
+    await seed(false)
+    await assertFails(block(ctx(STUDENT)))
+  })
+
+  it('refuses the minor letting back a guardian staff blocked', async () => {
+    await seed(true)
+    await assertFails(lift(ctx(STUDENT)))
+  })
+
+  it('still lets their teacher block and let back', async () => {
+    await seed(false)
+    await assertSucceeds(block(ctx(TEACHER)))
+    await assertSucceeds(lift(ctx(TEACHER)))
+  })
+})
+
 describe('school_directory · the registration page dropdown', () => {
   // A well-formed entry as lib/schoolDirectory.js writes it. The rule pins
   // created_at to request.time, which serverTimestamp() satisfies.
