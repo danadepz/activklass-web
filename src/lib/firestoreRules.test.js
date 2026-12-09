@@ -25,7 +25,7 @@ import {
   assertSucceeds,
   initializeTestEnvironment,
 } from '@firebase/rules-unit-testing'
-import { collection, deleteDoc, deleteField, doc, documentId, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore'
+import { arrayRemove, arrayUnion, collection, deleteDoc, deleteField, doc, documentId, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore'
 import { buildAuditEvent, writeAttendanceDays } from './attendanceAudit'
 import { studentAnnouncementsQuery } from './studentAnnouncements'
 import { fetchExcusalEvents, fetchMyExcusals, setQuizExcusal } from './quizExcusals'
@@ -1177,6 +1177,108 @@ describe('guardian_links · a revoked guardian cannot let themselves back in', (
       updateDoc(doc(ctx(STUDENT), 'guardian_codes', CODE), {
         revoked_guardian_uids: [PARENT],
         is_minor: false,
+      }),
+    )
+  })
+})
+
+/**
+ * 2026-12-09: an adult student can let a guardian they removed ask again.
+ * Revoking now also records who the guardian was (revoked_guardians, display
+ * only), and "Allow to reconnect" takes them back off both. A lifted guardian
+ * still has to redeem the current code, and lands PENDING -- the student
+ * approves them again or not.
+ */
+describe('guardian_codes · a student lets a removed guardian reconnect', () => {
+  const PARENT = 'parent-r1'
+  const CODE = 'RCN234'
+  const linkId = STUDENT + '_' + PARENT
+  const NONE = {
+    can_view_grades: false,
+    can_view_quiz_scores: false,
+    can_view_attendance: false,
+    can_view_analytics: false,
+  }
+  const adultLink = () => ({
+    student_uid: STUDENT,
+    guardian_uid: PARENT,
+    code: CODE,
+    is_minor: false,
+    status: 'pending',
+    scopes: NONE,
+  })
+  const WHO = { name: 'Rosa Dela Cruz', email: 'rosa@example.test', relationship_type: 'Mother' }
+
+  beforeEach(async () => {
+    await testEnv.withSecurityRulesDisabled(async (admin) => {
+      const db = admin.firestore()
+      await setDoc(doc(db, 'users', PARENT), { role: 'parent', first_name: 'Rosa', last_name: 'Dela Cruz' })
+      await setDoc(doc(db, 'guardian_codes', CODE), {
+        code: CODE,
+        student_uid: STUDENT,
+        student_name: 'A B',
+        is_minor: false,
+        default_scopes: NONE,
+        revoked_guardian_uids: [],
+      })
+    })
+  })
+
+  const revokeWithName = (db) =>
+    updateDoc(doc(db, 'guardian_codes', CODE), {
+      revoked_guardian_uids: arrayUnion(PARENT),
+      [`revoked_guardians.${PARENT}`]: WHO,
+    })
+  const allowReconnect = (db) =>
+    updateDoc(doc(db, 'guardian_codes', CODE), {
+      revoked_guardian_uids: arrayRemove(PARENT),
+      [`revoked_guardians.${PARENT}`]: deleteField(),
+    })
+
+  it('lets the student record who they removed, beside the uid', async () => {
+    await assertSucceeds(revokeWithName(ctx(STUDENT)))
+  })
+
+  it('lets the student lift the block, after which the guardian can ask again -- as pending', async () => {
+    await revokeWithName(ctx(STUDENT))
+    await assertFails(setDoc(doc(ctx(PARENT), 'guardian_links', linkId), adultLink()))
+
+    await assertSucceeds(allowReconnect(ctx(STUDENT)))
+    await assertSucceeds(setDoc(doc(ctx(PARENT), 'guardian_links', linkId), adultLink()))
+    // Lifting the block is not approving: an approved, all-scopes link is still refused.
+    await deleteDoc(doc(ctx(STUDENT), 'guardian_links', linkId))
+    await assertFails(
+      setDoc(doc(ctx(PARENT), 'guardian_links', linkId), {
+        ...adultLink(),
+        status: 'approved',
+      }),
+    )
+  })
+
+  it('does not let the removed guardian lift their own block or rewrite the names', async () => {
+    await revokeWithName(ctx(STUDENT))
+    await assertFails(allowReconnect(ctx(PARENT)))
+    await assertFails(
+      updateDoc(doc(ctx(PARENT), 'guardian_codes', CODE), { [`revoked_guardians.${PARENT}`]: deleteField() }),
+    )
+  })
+
+  it('does not let another student lift a block on this code', async () => {
+    await revokeWithName(ctx(STUDENT))
+    await assertFails(allowReconnect(ctx(OTHER_STUDENT)))
+  })
+
+  it('refuses a revoked_guardians that is not a map', async () => {
+    await assertFails(
+      updateDoc(doc(ctx(STUDENT), 'guardian_codes', CODE), { revoked_guardians: 'Rosa' }),
+    )
+  })
+
+  it('still keeps is_minor frozen alongside the names', async () => {
+    await assertFails(
+      updateDoc(doc(ctx(STUDENT), 'guardian_codes', CODE), {
+        [`revoked_guardians.${PARENT}`]: WHO,
+        is_minor: true,
       }),
     )
   })

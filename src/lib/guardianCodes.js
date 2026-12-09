@@ -27,9 +27,11 @@
  */
 import {
   Timestamp,
+  arrayRemove,
   arrayUnion,
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -40,6 +42,7 @@ import {
   where,
 } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
+import { api } from '@/lib/api'
 
 /** Omits O/0/I/1 -- these codes get read aloud and copied by hand. */
 export const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -185,7 +188,7 @@ function displayName(profile) {
  * other permission-denied would fail identically on every attempt and falls
  * out of the loop.
  */
-async function mintCode(uid, profile, carriedRevocations = []) {
+async function mintCode(uid, profile, carriedRevocations = [], carriedNames = {}) {
   for (let attempt = 0; attempt < 8; attempt += 1) {
     const candidate = randomCode()
     try {
@@ -205,6 +208,7 @@ async function mintCode(uid, profile, carriedRevocations = []) {
         // Guardians removed under the PREVIOUS code stay removed -- see
         // rotateMyGuardianCode for why this is carried rather than reset.
         revoked_guardian_uids: [...carriedRevocations],
+        revoked_guardians: { ...carriedNames },
         created_at: serverTimestamp(),
       })
       return candidate
@@ -271,10 +275,9 @@ export async function rotateMyGuardianCode(uid) {
      Best effort by necessity: the rules cannot enforce the carry-forward,
      because the create rule cannot see the document being replaced. It fixes
      the honest path, not a determined student with a console. */
-  const carried = previous
-    ? ((await getDoc(doc(db, 'guardian_codes', previous))).data()?.revoked_guardian_uids ?? [])
-    : []
-  const code = await mintCode(uid, snap.data() ?? {}, carried)
+  const old = previous ? (await getDoc(doc(db, 'guardian_codes', previous))).data() : null
+  // The names ride along so the Removed guardians list survives a rotation too.
+  const code = await mintCode(uid, snap.data() ?? {}, old?.revoked_guardian_uids ?? [], old?.revoked_guardians ?? {})
 
   // Retire last: the new code is already live, so a failure here leaves the
   // student with two working codes rather than none -- the safer half to fail.
@@ -395,14 +398,115 @@ export async function revokeGuardianLink(linkId) {
   const linkRef = doc(db, 'guardian_links', linkId)
   const link = (await getDoc(linkRef)).data()
 
-  if (link?.code && link?.guardian_uid) {
-    const codeRef = doc(db, 'guardian_codes', link.code)
-    // A code that has already been rotated away is dead to everyone, so there
-    // is nothing to block and nothing to write to.
-    if ((await getDoc(codeRef)).exists()) {
-      await updateDoc(codeRef, { revoked_guardian_uids: arrayUnion(link.guardian_uid) })
-    }
-  }
+  if (link?.guardian_uid) await recordBlock(link)
 
   await deleteDoc(linkRef)
+}
+
+/**
+ * Record the block on the code the guardian could redeem next: the one they
+ * redeemed, or, if the student has rotated since, the code they hold now.
+ * Before 2026-12-09 a rotated-away code meant nothing was recorded at all, so
+ * the removed guardian could simply redeem the new code.
+ *
+ * Only the student may look their own code up. Staff are refused that list,
+ * on purpose -- a minor's code auto-approves whoever redeems it -- so for them
+ * the server records it (POST /api/students/{uid}/removed-guardians), naming
+ * the guardian from the link that still exists at this point. Any failure
+ * throws, so the caller's revoke stops with the guardian still attached.
+ */
+async function recordBlock(link) {
+  const mark = (code) =>
+    updateDoc(doc(db, 'guardian_codes', code), {
+      revoked_guardian_uids: arrayUnion(link.guardian_uid),
+      // Who they were, for the Removed guardians lists -- the link holding the
+      // name is deleted next. Display only; the uid list is what blocks.
+      [`revoked_guardians.${link.guardian_uid}`]: {
+        name: link.guardian_name ?? null,
+        email: link.guardian_email ?? null,
+        relationship_type: link.relationship_type ?? null,
+        revoked_at: serverTimestamp(),
+      },
+    })
+
+  if (link.code && (await getDoc(doc(db, 'guardian_codes', link.code))).exists()) {
+    await mark(link.code)
+    return
+  }
+  let current
+  try {
+    current = await findMyCode(link.student_uid)
+  } catch (err) {
+    if (err?.code !== 'permission-denied') throw err
+    await api(`/students/${encodeURIComponent(link.student_uid)}/removed-guardians`, {
+      method: 'POST',
+      body: { guardian_uid: link.guardian_uid },
+    })
+    return
+  }
+  if (current) await mark(current)
+}
+
+/**
+ * Staff's view of a student's removed guardians (teacher class page). Read
+ * through the server, which never returns the code itself.
+ */
+export async function listRemovedGuardiansForStudent(studentUid) {
+  const res = await api(`/students/${encodeURIComponent(studentUid)}/removed-guardians`)
+  return res?.removed ?? []
+}
+
+/**
+ * Staff's Allow to Reconnect -- the only way back for a MINOR's guardian,
+ * since only staff may revoke for a minor. For a minor the guardian is
+ * approved again the moment they redeem the code; for an adult they wait for
+ * the student.
+ */
+export async function staffAllowGuardianReconnect(studentUid, guardianUid) {
+  await api(
+    `/students/${encodeURIComponent(studentUid)}/removed-guardians/${encodeURIComponent(guardianUid)}`,
+    { method: 'DELETE' },
+  )
+}
+
+/**
+ * Guardians this student removed, newest first, from their code document.
+ * A guardian removed before names were kept shows without one.
+ */
+export function removedGuardiansFrom(codeData) {
+  const names = codeData?.revoked_guardians ?? {}
+  return (codeData?.revoked_guardian_uids ?? [])
+    .map((uid) => {
+      const who = names[uid] ?? {}
+      return {
+        uid,
+        name: who.name || who.email || null,
+        email: who.email ?? null,
+        relationship_type: who.relationship_type ?? null,
+        revoked_at: who.revoked_at ?? null,
+      }
+    })
+    .sort((a, b) => (b.revoked_at?.seconds ?? 0) - (a.revoked_at?.seconds ?? 0))
+}
+
+/** The student's code document, for the panel: defaults and removed guardians. */
+export async function getMyCodeDetails(code) {
+  const data = (await getDoc(doc(db, 'guardian_codes', code))).data() ?? {}
+  return {
+    defaults: { ...ALL_SCOPES_ON, ...(data.default_scopes ?? {}) },
+    removed: removedGuardiansFrom(data),
+  }
+}
+
+/**
+ * "Allow to reconnect": take a removed guardian off the block list. This does
+ * not reconnect them -- they still enter the current code, and an adult
+ * student still approves them. firestore.rules lets the same people who may
+ * revoke do this, and never the guardian.
+ */
+export async function allowGuardianReconnect(code, guardianUid) {
+  await updateDoc(doc(db, 'guardian_codes', code), {
+    revoked_guardian_uids: arrayRemove(guardianUid),
+    [`revoked_guardians.${guardianUid}`]: deleteField(),
+  })
 }

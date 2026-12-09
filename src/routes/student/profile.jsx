@@ -321,6 +321,8 @@ export default function StudentProfile() {
         onDefaultPermissionChange={access.setDefaultPermission}
         onApprove={access.approveGuardian}
         onRevoke={access.revokeGuardian}
+        removedGuardians={access.removedGuardians}
+        onAllowReconnect={access.allowReconnect}
         /* Deliberately NOT rotateCode: the panel fires this when the student
            reveals their code, and rotating there would mint a new one every
            time they looked at it, silently breaking any code already shared. */

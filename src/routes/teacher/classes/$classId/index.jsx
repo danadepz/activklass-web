@@ -8,7 +8,7 @@ import { setAccountDisabled } from '@/lib/admin'
 import { downloadCsv, stampedName } from '@/lib/csv'
 import { downloadXlsx, readXlsxRows } from '@/lib/xlsx'
 import { ROSTER_TEMPLATE_COLUMNS, entryLabel, findAccountByIds, parseRosterRows, rosterFileKind } from '@/lib/rosterUpload'
-import { listMyGuardians, revokeGuardianLink } from '@/lib/guardianCodes'
+import { listMyGuardians, listRemovedGuardiansForStudent, revokeGuardianLink, staffAllowGuardianReconnect } from '@/lib/guardianCodes'
 import { emailError, nameError, yearLevelError, birthdateError, lrnError, BIRTHDATE_HINT, GRADE_LEVELS, YEAR_LEVELS } from '@/lib/validation'
 import { classEducationLevel } from '@/lib/classForm'
 import { ENROLLMENT_STATUS_LABELS, REMARKS_OPTIONS, STATUS_LABELS, ageFromBirthdate, fetchUsersByIds, findStudentByEmail, findStudentsByNumber, isDroppedFromClass, teacherAccountMessage, parseCsv, addToRoster, middleNamesToWrite } from '@/lib/roster'
@@ -1040,18 +1040,28 @@ function AddStudentModal({ classId, clazz, programs, enrolledIds, maxStudents, o
    teacher's part is oversight: see who is attached and cut a link that should
    not be there. Teachers may read and delete guardian_links and may mark the
    code's revoked list (firestore.rules), which is what revokeGuardianLink
-   does -- a removed guardian cannot re-link with the same six characters. */
+   does -- a removed guardian cannot re-link with any code of this student's.
+   Removed Guardians lists those blocks and lifts one (2026-12-09); for a minor
+   this is the only way back, since only staff may revoke for a minor. Both go
+   through the server, which never shows the teacher the code itself. */
 function GuardiansSection({ student }) {
   const queryClient = useQueryClient()
   const queryKey = ['fs-guardians', student.id]
+  const removedKey = ['fs-removed-guardians', student.id]
   const { data: links, isLoading, isError } = useQuery({ queryKey, queryFn: () => listMyGuardians(student.id) })
+  const { data: removed, isError: removedError } = useQuery({
+    queryKey: removedKey,
+    queryFn: () => listRemovedGuardiansForStudent(student.id),
+  })
   const [busyId, setBusyId] = useState(null)
+  const age = ageFromBirthdate(student.birthdate)
+  const minor = age != null && age < 18
 
   async function revoke(link) {
     const who = link.guardian_name ?? link.guardian_email ?? 'this guardian'
     if (!(await confirmDialog({
       title: `Remove ${who} as ${student.first_name}'s guardian?`,
-      message: `They lose access to ${student.first_name}'s records at once and cannot re-link with the same code. The student can issue a new code later if that changes.`,
+      message: `They lose access to ${student.first_name}'s records at once and cannot reconnect with any of ${student.first_name}'s codes until they are allowed to, under Removed Guardians.`,
       confirmLabel: 'Remove Guardian',
       tone: 'danger',
     }))) return
@@ -1060,8 +1070,30 @@ function GuardiansSection({ student }) {
       await revokeGuardianLink(link.link_id)
       toast.success(`${who} no longer has access to ${student.first_name}'s records.`)
       queryClient.invalidateQueries({ queryKey })
+      queryClient.invalidateQueries({ queryKey: removedKey })
     } catch {
       toast.error('The guardian could not be removed. Try again.')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function allowReconnect(r) {
+    const who = r.name ?? 'this guardian'
+    if (!(await confirmDialog({
+      title: `Allow ${who} to reconnect?`,
+      message: minor
+        ? `${student.first_name} is under 18, so ${who} gets full access to ${student.first_name}'s records again as soon as they enter ${student.first_name}'s current code in the parent app. Only allow this if the reason for removing them no longer applies.`
+        : `${who} can enter ${student.first_name}'s current code and ask to connect again. ${student.first_name} still decides whether to approve them.`,
+      confirmLabel: 'Allow to Reconnect',
+    }))) return
+    setBusyId(`removed:${r.uid}`)
+    try {
+      await staffAllowGuardianReconnect(student.id, r.uid)
+      toast.success(`${who} can connect again with ${student.first_name}'s current code.`)
+      queryClient.invalidateQueries({ queryKey: removedKey })
+    } catch {
+      toast.error('That could not be changed. Try again.')
     } finally {
       setBusyId(null)
     }
@@ -1106,6 +1138,39 @@ function GuardiansSection({ student }) {
             </li>
           ))}
         </ul>
+      )}
+      {removedError ? (
+        <p className="mt-3 text-xs text-red-600">Removed guardians could not be loaded right now.</p>
+      ) : removed?.length > 0 && (
+        <div className="mt-3 border-t border-slate-100 pt-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-600">Removed Guardians</span>
+            <span className="text-xs text-slate-500">{removed.length}</span>
+          </div>
+          <p className="mt-1 text-xs text-slate-500">They cannot reconnect with {student.first_name}'s code unless you allow it.</p>
+          <ul className="mt-1 divide-y divide-slate-100">
+            {removed.map((r) => (
+              <li key={r.uid} className="flex items-center justify-between gap-3 py-2">
+                <div className="min-w-0">
+                  <div className="truncate text-sm text-slate-600">
+                    {r.name ?? 'A removed guardian'}
+                    {r.relationship_type && <span className="text-slate-500"> · {r.relationship_type}</span>}
+                  </div>
+                  {r.email && r.email !== r.name && <div className="truncate text-xs text-slate-500">{r.email}</div>}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => allowReconnect(r)}
+                  disabled={busyId === `removed:${r.uid}`}
+                  aria-label={`Allow ${r.name ?? 'this guardian'} to reconnect`}
+                  className="shrink-0 rounded-lg border border-slate-300 px-3 py-1 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  {busyId === `removed:${r.uid}` ? 'Allowing…' : 'Allow to Reconnect'}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </div>
   )

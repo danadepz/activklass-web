@@ -160,14 +160,60 @@ function GuardianRow({ guardian, onApprove, onRevoke, onPermissionChange, canMan
   )
 }
 
+/**
+ * A guardian the student (or, for a minor, staff) removed. Revoking blocks
+ * them from redeeming the code again; this is the one way to lift that.
+ * Lifting is not approving -- they have to ask again and wait for Approve.
+ */
+function RemovedGuardianRow({ removed, onAllowReconnect, canManage, busy }) {
+  const name = removed.name || 'A guardian you removed'
+  return (
+    <div
+      className="flex flex-wrap items-center gap-3"
+      style={{ padding: '13px 15px', border: `1px dashed ${line}`, borderRadius: 12, background: 'rgba(14,42,92,0.015)' }}
+    >
+      <span
+        aria-hidden="true"
+        style={{
+          flexShrink: 0, width: 36, height: 36, borderRadius: '50%',
+          background: 'rgba(14,42,92,0.05)', color: faint,
+          display: 'grid', placeItems: 'center', fontSize: 13, fontWeight: 700,
+        }}
+      >
+        {removed.name ? initials(removed.name) : '?'}
+      </span>
+      <div style={{ minWidth: 0, flex: '1 1 140px' }}>
+        <div style={{ fontSize: 14.5, fontWeight: 700, color: muted }}>{name}</div>
+        <div style={{ fontSize: 12.5, color: faint, marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {[removed.relationship_type, removed.email !== removed.name ? removed.email : null].filter(Boolean).join(' · ') || 'Removed'}
+        </div>
+      </div>
+      {canManage && (
+        <button
+          type="button"
+          onClick={() => onAllowReconnect?.(removed)}
+          disabled={busy}
+          aria-label={`Allow ${name} to reconnect`}
+          className="flex-shrink-0 transition hover:brightness-105 disabled:opacity-40 disabled:cursor-not-allowed"
+          style={{ padding: '8px 14px', fontSize: 13, fontWeight: 700, color: navy, background: '#FFFFFF', border: '1.5px solid rgba(14,42,92,0.25)', borderRadius: 10, cursor: 'pointer' }}
+        >
+          Allow to Reconnect
+        </button>
+      )}
+    </div>
+  )
+}
+
 export default function ParentalAccessPanel({
   code,
   defaultPermissions = {},
   onDefaultPermissionChange,
   onPermissionChange,
   guardians = [],
+  removedGuardians = [],
   onApprove,
   onRevoke,
+  onAllowReconnect,
   onGenerateCode,
   canManage = true,
   isMinor = false,
@@ -358,6 +404,31 @@ export default function ParentalAccessPanel({
                   />
                 ))}
               </div>
+            )}
+
+            {/* --- 4. Who was removed ------------------------------------- */}
+            {removedGuardians.length > 0 && (
+              <>
+                <h3 style={{ ...heading, margin: '26px 0 4px' }}>
+                  Removed Guardians ({removedGuardians.length})
+                </h3>
+                <p style={note}>
+                  {canManage
+                    ? "They can't use your code to connect again. Allow to reconnect lets them ask once more with your current code, and you still choose whether to approve them."
+                    : "They can't use your code to connect again."}
+                </p>
+                <div className="flex flex-col gap-2">
+                  {removedGuardians.map((r) => (
+                    <RemovedGuardianRow
+                      key={r.uid}
+                      removed={r}
+                      onAllowReconnect={onAllowReconnect}
+                      canManage={canManage}
+                      busy={busy}
+                    />
+                  ))}
+                </div>
+              </>
             )}
 
           </>
