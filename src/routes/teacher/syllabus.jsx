@@ -9,7 +9,7 @@ import { Plus, Trash, Edit, Eye, Sparkles } from '@/components/icons'
 import { ink, heading } from '@/theme'
 import { useTeacherClasses } from '@/hooks/useTeacherClasses'
 import { classEducationLevel } from '@/lib/classForm'
-import { CURRICULA, schoolCurriculum } from '@/lib/schoolCurriculum'
+import { CURRICULA, allowedCurricula } from '@/lib/schoolCurriculum'
 import { useSyllabi } from '@/hooks/useSyllabi'
 import { normalizeScope, resolveSyllabusScope } from '@/lib/syllabusScope'
 import GenerateModuleModal from './GenerateModuleModal'
@@ -523,13 +523,18 @@ export function GenerateModal({ classes = [], schoolCurricula = null, onClose, o
   const [generating, setGenerating] = useState(false)
 
   const clazz = classes.find((c) => c.id === classId) ?? null
-  // An institution's admin chose the curriculum (2026-12-10, owner): a
-  // teacher of that school sees it fixed, no dropdown. Picked by level.
-  const levelIsCollege = clazz ? classEducationLevel(clazz) === 'College' : educationLevel.trim() === 'College'
-  const schoolPick = schoolCurriculum(schoolCurricula, levelIsCollege)
-  const isCollege = schoolPick
-    ? levelIsCollege || schoolPick.startsWith('ched')
-    : clazz ? levelIsCollege : curriculum.startsWith('ched') || educationLevel.trim() === 'College'
+  // An institution's admin chooses the curricula, not the teacher (owner,
+  // 2026-12-10). null = no school (solo): the full dropdown. Otherwise one
+  // shows fixed, several give a dropdown of only those, none blocks Generate.
+  const allowed = schoolCurricula
+  const schoolPick = allowed
+    ? (allowed.length === 1 ? allowed[0] : allowed.includes(curriculum) ? curriculum : '')
+    : null
+  const blocked = allowed?.length === 0
+  const chosen = schoolPick ?? curriculum
+  const isCollege = clazz
+    ? classEducationLevel(clazz) === 'College'
+    : chosen.startsWith('ched') || educationLevel.trim() === 'College'
   const effectiveCurriculum = schoolPick ?? (curriculum === 'custom' ? customCurriculum.trim() : curriculum)
 
   // Picking a class fills five fields at once, so a wrong pick used to mean
@@ -568,7 +573,7 @@ export function GenerateModal({ classes = [], schoolCurricula = null, onClose, o
   }
   const grade = gradeNumber(gradeLevel)
   const isSeniorHigh = !isCollege && (grade === 11 || grade === 12)
-  const curriculumHint = CURRICULA.find((c) => c.value === (schoolPick ?? curriculum))?.hint
+  const curriculumHint = CURRICULA.find((c) => c.value === chosen)?.hint
 
   const inputCls =
     'rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white w-full'
@@ -619,6 +624,14 @@ export function GenerateModal({ classes = [], schoolCurricula = null, onClose, o
   }
 
   async function generate() {
+    if (blocked) {
+      fail('Your school admin has not chosen a curriculum yet. Ask them to choose one first.')
+      return
+    }
+    if (allowed && !schoolPick) {
+      fail('Choose one of your school’s curricula.')
+      return
+    }
     if (!subjectCode.trim() && !subjectDesc.trim()) {
       fail('Please provide a subject code or description')
       return
@@ -781,12 +794,28 @@ export function GenerateModal({ classes = [], schoolCurricula = null, onClose, o
 
         <div>
           <label className="block text-sm font-medium text-slate-700">Curriculum</label>
-          {schoolPick ? (
+          {blocked ? (
+            <p className="mt-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800" data-testid="school-curriculum-missing">
+              Your school admin has not chosen a curriculum yet. Ask them to choose one before you generate a syllabus.
+            </p>
+          ) : allowed?.length === 1 ? (
             <>
               <p className={inputCls} data-testid="school-curriculum">
                 {CURRICULA.find((c) => c.value === schoolPick)?.label ?? schoolPick}
               </p>
               <p className="mt-1 text-xs text-slate-500">Set by your school admin. {curriculumHint}</p>
+            </>
+          ) : allowed ? (
+            <>
+              <select value={schoolPick} onChange={(e) => setCurriculum(e.target.value)} className={inputCls} data-testid="school-curriculum-select">
+                <option value="" disabled>Choose a Curriculum…</option>
+                {CURRICULA.filter((c) => allowed.includes(c.value)).map((c) => (
+                  <option key={c.value} value={c.value}>{c.label}</option>
+                ))}
+              </select>
+              <p className="mt-1 text-xs text-slate-500">
+                {curriculumHint ? `Chosen by your school admin. ${curriculumHint}` : 'Your school admin chose these curricula.'}
+              </p>
             </>
           ) : (<>
           <select value={curriculum} onChange={(e) => setCurriculum(e.target.value)} className={inputCls}>
@@ -939,7 +968,7 @@ export function GenerateModal({ classes = [], schoolCurricula = null, onClose, o
           </button>
           <button
             onClick={generate}
-            disabled={generating}
+            disabled={generating || blocked}
             className="rounded-lg px-4 py-2 font-medium transition hover:brightness-110 disabled:opacity-50"
             style={{ background: '#0E2A5C', color: '#FAFAF6', border: 'none', cursor: 'pointer' }}
           >
@@ -1905,7 +1934,7 @@ export default function SyllabusIndexPage() {
       {showGenerate && (
         <GenerateModal
           classes={classes ?? []}
-          schoolCurricula={school?.curricula}
+          schoolCurricula={allowedCurricula(school)}
           onClose={() => setShowGenerate(false)}
           onDraft={(d, classIds = [], scope = {}) => {
             setShowGenerate(false)

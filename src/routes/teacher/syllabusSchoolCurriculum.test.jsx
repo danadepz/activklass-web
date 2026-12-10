@@ -9,7 +9,7 @@
  */
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import { schoolCurriculum } from '@/lib/schoolCurriculum'
+import { allowedCurricula } from '@/lib/schoolCurriculum'
 
 vi.mock('@tanstack/react-query', () => ({
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
@@ -41,35 +41,44 @@ const open = (schoolCurricula) => renderToStaticMarkup(
 )
 const hasCurriculumSelect = (html) => html.includes('Choose a Curriculum…')
 
-describe('Generate dialog: the curriculum an institution admin chose', () => {
-  it('shows the school curriculum as fixed text, with no dropdown', () => {
-    const html = open({ k12: 'deped_k12', college: 'ched_ge' })
+describe('Generate dialog: the curricula an institution admin chose', () => {
+  it('one chosen: shown as fixed text, no dropdown', () => {
+    const html = open(['deped_k12'])
     expect(html).toContain('data-testid="school-curriculum"')
     expect(html).toContain('DepEd K-12 (MELCs)')
     expect(html).toContain('Set by your school admin.')
+    expect(html).not.toContain('<select value="" class')
     expect(hasCurriculumSelect(html)).toBe(false)
   })
 
-  it('a school with only College set shows it for every class', () => {
-    const html = open({ college: 'ched_professional' })
-    expect(html).toContain('CHED Professional / Program')
-    expect(hasCurriculumSelect(html)).toBe(false)
+  it('several chosen: a dropdown of only those', () => {
+    const html = open(['ched_ge', 'ched_professional'])
+    const sel = html.match(/<select[^>]*data-testid="school-curriculum-select"[\s\S]*?<\/select>/)[0]
+    const offered = [...sel.matchAll(/<option value="([a-z0-9_]+)"/g)].map((m) => m[1])
+    expect(offered).toEqual(['ched_ge', 'ched_professional'])
+    expect(sel).not.toContain('DepEd')
   })
 
-  it('keeps the dropdown for a solo teacher or an admin who has not chosen', () => {
-    expect(hasCurriculumSelect(open(null))).toBe(true)
-    expect(hasCurriculumSelect(open({}))).toBe(true)
+  it('none chosen yet: no dropdown, a note to ask the admin, Generate disabled', () => {
+    const html = open([])
+    expect(html).toContain('data-testid="school-curriculum-missing"')
+    expect(html).toContain('Your school admin has not chosen a curriculum yet')
+    expect(hasCurriculumSelect(html)).toBe(false)
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>[^<]*Generate/)
+  })
+
+  it('a solo teacher (no school) keeps the full dropdown', () => {
+    const html = open(null)
+    expect(hasCurriculumSelect(html)).toBe(true)
+    expect(html).toContain('Other / institution-specific framework')
   })
 })
 
-describe('schoolCurriculum', () => {
-  it('picks by level when both are set, and the one set otherwise', () => {
-    const both = { k12: 'deped_k12', college: 'ched_ge' }
-    expect(schoolCurriculum(both, false)).toBe('deped_k12')
-    expect(schoolCurriculum(both, true)).toBe('ched_ge')
-    expect(schoolCurriculum({ k12: 'deped_k12' }, true)).toBe('deped_k12')
-    expect(schoolCurriculum({ college: 'ched_ge' }, false)).toBe('ched_ge')
-    expect(schoolCurriculum(undefined, false)).toBe(null)
-    expect(schoolCurriculum({ k12: '', college: '' }, true)).toBe(null)
+describe('allowedCurricula', () => {
+  it('null for no school; the list, known values only; the old { k12, college } as values', () => {
+    expect(allowedCurricula(null)).toBe(null)
+    expect(allowedCurricula({})).toEqual([])
+    expect(allowedCurricula({ curricula: ['ched_ge', 'bogus', 'ched_ge'] })).toEqual(['ched_ge'])
+    expect(allowedCurricula({ curricula: { k12: 'deped_k12', college: '' } })).toEqual(['deped_k12'])
   })
 })

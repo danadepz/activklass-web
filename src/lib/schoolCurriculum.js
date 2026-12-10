@@ -19,13 +19,18 @@ export const CURRICULA = [
 export const SCHOOL_CURRICULA = CURRICULA.filter((c) => c.value !== 'custom')
 
 /**
- * The curriculum the school chose for this level, or null (no school, or the
- * admin has not chosen). A school that set only one level gets that one for
- * every class: a university sets College, a high school sets K-12.
+ * The curricula an institution teacher may generate against, or null for a
+ * teacher with no school (a solo subscriber keeps the full dropdown).
+ *
+ * The admin chooses them, not the teachers (owner, 2026-12-10): any of the
+ * four presets, several allowed. An empty list means the admin has not chosen
+ * yet, and the teacher cannot generate until they do. The first release the
+ * same day stored `{ k12, college }`; that shape reads as its values.
  */
-export function schoolCurriculum(curricula, isCollege) {
-  const k12 = curricula?.k12 || null
-  const college = curricula?.college || null
-  if (k12 && college) return isCollege ? college : k12
-  return k12 ?? college
+export function allowedCurricula(school) {
+  if (!school) return null
+  const raw = school.curricula
+  const list = Array.isArray(raw) ? raw : Object.values(raw ?? {})
+  const known = new Set(SCHOOL_CURRICULA.map((c) => c.value))
+  return [...new Set(list.filter((v) => known.has(v)))]
 }

@@ -1,24 +1,20 @@
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { saveSchoolSettings } from '@/lib/admin'
-import { SCHOOL_CURRICULA } from '@/lib/schoolCurriculum'
+import { SCHOOL_CURRICULA, allowedCurricula } from '@/lib/schoolCurriculum'
 import { ink, muted, blueText } from '@/theme'
 import { BookOpen } from '@/components/icons'
-import { card, field, btnPrimary, btnGhost } from './ui'
+import { card, btnPrimary, btnGhost } from './ui'
 import CardHead from './CardHead'
 import Notice from './Notice'
 
-const LEVELS = [
-  { key: 'k12', label: 'K-12 Classes' },
-  { key: 'college', label: 'College Classes' },
-]
-
-/* 2026-12-10 (owner): the admin chooses the curriculum the school's teachers
-   generate a syllabus against, one for K-12 and one for College. A teacher
-   then sees it fixed in the Generate dialog instead of choosing. */
+/* 2026-12-10 (owner): the admin, not the teachers, chooses the curricula the
+   school's teachers generate a syllabus against -- any of the four, several
+   allowed. A teacher sees one choice fixed, picks among several, and cannot
+   generate until at least one is chosen here. */
 export default function CurriculumCard({ settings, pending, error: loadError, onRetry, onSaved }) {
   const school = settings?.school
-  const saved = school?.curricula ?? {}
+  const saved = school ? allowedCurricula(school) : []
   const [picks, setPicks] = useState(null)
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
@@ -29,16 +25,27 @@ export default function CurriculumCard({ settings, pending, error: loadError, on
     onSuccess: () => {
       setPicks(null)
       setError('')
-      setDone('Saved. Your teachers see this curriculum when they generate a syllabus.')
+      setDone('Saved. Your teachers use these curricula when they generate a syllabus.')
       onSaved()
     },
     onError: (e) => { setError(e.message); setDone('') },
   })
 
+  function toggle(value, on) {
+    setDone('')
+    setPicks(on ? [...current, value] : current.filter((v) => v !== value))
+  }
+
   function submit(e) {
     e.preventDefault()
     setDone('')
-    mut.mutate({ k12: current.k12 ?? '', college: current.college ?? '' })
+    if (!current.length) {
+      setError('Choose at least one curriculum.')
+      return
+    }
+    setError('')
+    // In the list's own order, so the teacher's dropdown reads the same way.
+    mut.mutate(SCHOOL_CURRICULA.map((c) => c.value).filter((v) => current.includes(v)))
   }
 
   return (
@@ -50,7 +57,7 @@ export default function CurriculumCard({ settings, pending, error: loadError, on
         sub={
           loadError ? 'Your school’s details could not be loaded, so the curriculum cannot be shown yet.'
             : pending ? 'Checking the curriculum…'
-            : school ? 'Choose the curriculum your teachers follow. They see it when they generate a syllabus and cannot change it.'
+            : school ? 'Choose the curricula your teachers follow. They use only these when they generate a syllabus.'
             : 'This admin account is not linked to a school yet, so the curriculum cannot be set.'
         }
         style={{ marginBottom: school || loadError ? 16 : 0 }}
@@ -58,26 +65,24 @@ export default function CurriculumCard({ settings, pending, error: loadError, on
       {loadError && <Notice>{loadError.message}</Notice>}
       {loadError && <button type="button" onClick={onRetry} style={{ ...btnGhost, marginTop: 8 }}>Try again</button>}
       {school && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 14, alignItems: 'end' }}>
-          {LEVELS.map((lv) => (
-            <label key={lv.key} style={{ fontSize: 13, fontWeight: 600, color: ink, display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {lv.label}
-              <select
-                name={lv.key}
-                style={{ ...field, padding: '9px 12px' }}
-                value={current[lv.key] ?? ''}
-                onChange={(e) => { setDone(''); setPicks({ ...current, [lv.key]: e.target.value }) }}
-              >
-                {/* Owner, 2026-12-10: the admin picks one of the four; no "Teachers choose". */}
-                <option value="" disabled>Choose a curriculum…</option>
-                {SCHOOL_CURRICULA.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
-              </select>
-            </label>
-          ))}
-          <p style={{ gridColumn: '1 / -1', margin: 0, fontSize: 12.5, color: muted, lineHeight: 1.5 }}>
-            If only one level is set, it applies to every class. Until you save one, teachers choose for themselves.
+        <div style={{ display: 'grid', gap: 10 }}>
+          <fieldset style={{ border: 'none', margin: 0, padding: 0, display: 'grid', gap: 8 }}>
+            <legend style={{ fontSize: 13, fontWeight: 600, color: ink, marginBottom: 6 }}>Curricula</legend>
+            {SCHOOL_CURRICULA.map((c) => (
+              <label key={c.value} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, color: ink, cursor: 'pointer' }}>
+                <input type="checkbox" name="curricula" value={c.value}
+                       checked={current.includes(c.value)}
+                       onChange={(e) => toggle(c.value, e.target.checked)} />
+                {c.label}
+              </label>
+            ))}
+          </fieldset>
+          <p style={{ margin: 0, fontSize: 12.5, color: muted, lineHeight: 1.5 }}>
+            {saved.length
+              ? 'With one chosen, teachers see it fixed. With more, they pick one of these.'
+              : 'None chosen yet: your teachers cannot generate a syllabus until you choose at least one.'}
           </p>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, gridColumn: '1 / -1', marginTop: 4 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 4 }}>
             <button type="submit" style={btnPrimary} disabled={mut.isPending}>
               {mut.isPending ? 'Saving…' : 'Save Curriculum'}
             </button>
