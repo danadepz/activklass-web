@@ -9,6 +9,7 @@ import UsersTab from './UsersTab'
 import ClassesTab from './ClassesTab'
 import SubscriptionTab from './SubscriptionTab'
 import HomeTab from './HomeTab'
+import ProfilePanel from './ProfilePanel'
 import PendingAdminPreview from './PendingAdminPreview'
 import { pendingSchoolAdmin, schoolApprovedUnpaid } from '@/lib/schoolStatus'
 
@@ -23,7 +24,7 @@ import { pendingSchoolAdmin, schoolApprovedUnpaid } from '@/lib/schoolStatus'
  * usage is counted live from the users collection; nothing is enforced.
  */
 const TABS = [
-  { key: 'home', label: 'Home', hint: 'Your account and the password you sign in with' },
+  { key: 'home', label: 'Home', hint: 'Your school’s settings' },
   { key: 'users', label: 'Users', hint: 'Create, upload, enable and disable accounts' },
   { key: 'classes', label: 'Class Overview', hint: 'All classes, records and school statistics' },
   { key: 'subscription', label: 'Subscription', hint: 'Plan, seat usage and storage' },
@@ -46,9 +47,13 @@ export default function AdminPage() {
     return TABS.some((t) => t.key === requested) ? requested : 'home'
   })
   const active = TABS.find((t) => t.key === tab) ?? TABS[0]
+  // My Profile (2026-12-10, owner): the admin's own account and Change
+  // Password, opened from the account menu -- not a tab, not on Home.
+  const [showProfile, setShowProfile] = useState(false)
 
   // F-2: scroll to top when switching tabs so the new panel starts in view
   const setTab = (key) => {
+    setShowProfile(false)
     setTabRaw(key)
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
@@ -83,7 +88,7 @@ export default function AdminPage() {
           </div>
           {/* Who is signed in, and Sign Out inside its menu. */}
           <div style={{ marginRight: -16 }}>
-            <AccountMenu profile={profile} />
+            <AccountMenu profile={profile} onProfile={preview ? undefined : () => { setShowProfile(true); window.scrollTo({ top: 0 }) }} />
           </div>
         </div>
       </header>
@@ -97,7 +102,7 @@ export default function AdminPage() {
           style={{ maxWidth: 1440, margin: '0 auto', display: 'flex', gap: 4, overflowX: 'auto' }}
         >
           {TABS.map((t) => {
-            const on = t.key === tab
+            const on = !showProfile && t.key === tab
             const tabLocked = locked && t.key !== 'subscription'
             return (
               <button
@@ -126,8 +131,14 @@ export default function AdminPage() {
       </div>
 
       <main style={{ maxWidth: 1440, margin: '0 auto', padding: '22px 24px 60px' }}>
-        <p style={{ fontSize: 13, color: faint, margin: '0 0 18px' }}>{active.hint}</p>
-        {TABS.map((t) => (
+        {showProfile && (
+          <>
+            <p style={{ fontSize: 13, color: faint, margin: '0 0 18px' }}>Your account and the password you sign in with</p>
+            <ProfilePanel />
+          </>
+        )}
+        {!showProfile && <p style={{ fontSize: 13, color: faint, margin: '0 0 18px' }}>{active.hint}</p>}
+        {!showProfile && TABS.map((t) => (
           <div
             key={t.key}
             role="tabpanel"

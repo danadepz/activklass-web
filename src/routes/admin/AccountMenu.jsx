@@ -35,7 +35,7 @@ export function initialsOf(profile) {
   return s || 'A'
 }
 
-export default function AccountMenu({ profile, roleLabel = 'School Admin', onChangePassword }) {
+export default function AccountMenu({ profile, roleLabel = 'School Admin', onProfile, onChangePassword }) {
   const [open, setOpen] = useState(false)
   const ref = useRef(null)
   const name = `${profile?.first_name ?? ''} ${profile?.last_name ?? ''}`.trim()
@@ -98,6 +98,14 @@ export default function AccountMenu({ profile, roleLabel = 'School Admin', onCha
               </div>
             )}
           </div>
+
+          {onProfile && (
+            <button type="button" role="menuitem" className={itemClass} style={itemStyle}
+                    onClick={() => { setOpen(false); onProfile() }}>
+              <Icon><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></Icon>
+              My Profile
+            </button>
+          )}
 
           {onChangePassword && (
             <button type="button" role="menuitem" className={itemClass} style={itemStyle}

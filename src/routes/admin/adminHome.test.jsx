@@ -1,8 +1,9 @@
 /**
  * The signed-in admin is not a row in the Users table (a school can have
- * thousands of accounts). They live on the Home tab: a view-only My Account
- * card with the Reset Password button, then the Change Password form. Home is
- * the first tab, Users the second.
+ * thousands of accounts). Since 2026-12-10 (owner) they live in My Profile,
+ * opened from the header's account menu: a view-only My Account card with the
+ * Reset Password button, then the Change Password form. Home, the first tab,
+ * holds only the school's settings; Users is the second.
  *
  * Static markup, the house pattern.
  */
@@ -43,6 +44,7 @@ vi.mock('./BulkUpload', () => ({ default: () => null }))
 
 import UsersTab from './UsersTab.jsx'
 import HomeTab from './HomeTab.jsx'
+import ProfilePanel from './ProfilePanel.jsx'
 
 describe('Users table does not list the signed-in admin', () => {
   const html = renderToStaticMarkup(<UsersTab />)
@@ -59,8 +61,23 @@ describe('Users table does not list the signed-in admin', () => {
   })
 })
 
-describe('Home tab', () => {
+describe('Home tab: the school settings only', () => {
   const html = renderToStaticMarkup(<HomeTab />)
+  it('holds School & Login Prefix, Term End Dates and Curriculum', () => {
+    const prefix = html.indexOf('School &amp; Login Prefix')
+    expect(prefix).toBeGreaterThan(-1)
+    expect(html.indexOf('Term End Dates')).toBeGreaterThan(prefix)
+    expect(html).toContain('Curriculum')
+  })
+  it('no longer holds My Account or Change Password (2026-12-10, owner: they belong in the profile)', () => {
+    expect(html).not.toContain('My Account')
+    expect(html).not.toContain('Change Password')
+    expect(html).not.toContain('Reset Password')
+  })
+})
+
+describe('My Profile', () => {
+  const html = renderToStaticMarkup(<ProfilePanel />)
   it('shows the signed-in admin view-only, with the school', () => {
     expect(html).toContain('My Account')
     expect(html).toContain('Derick Lungcob')
@@ -68,17 +85,17 @@ describe('Home tab', () => {
     expect(html).toContain('San Roque National High School')
     expect(html).not.toMatch(/<input/)
   })
-  it('puts School & Login Prefix and Term End Dates before My Account', () => {
-    const prefix = html.indexOf('School &amp; Login Prefix')
-    expect(prefix).toBeGreaterThan(-1)
-    expect(html.indexOf('Term End Dates')).toBeGreaterThan(prefix)
-    expect(html.indexOf('My Account')).toBeGreaterThan(html.indexOf('Term End Dates'))
-  })
   it('keeps the Reset Password button', () => {
     expect(html).toContain('Reset Password')
   })
   it('puts the Change Password form under the account card', () => {
+    expect(html.indexOf('My Account')).toBeGreaterThan(-1)
     expect(html.indexOf('My Account')).toBeLessThan(html.indexOf('Change Password'))
+  })
+  it('is opened from the account menu, not a tab', () => {
+    const src = readFileSync(fileURLToPath(new URL('./index.jsx', import.meta.url)), 'utf8')
+    expect(src).toMatch(/<AccountMenu profile=\{profile\} onProfile=/)
+    expect(src).toContain('<ProfilePanel />')
   })
 })
 

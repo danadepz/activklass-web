@@ -66,6 +66,13 @@ describe('open: the menu holds the account actions', () => {
     expect(so).toBeGreaterThan(cp)
   })
 
+  it('offers My Profile, before Sign Out, when a handler is given', () => {
+    const withProfile = render({ open: true, onChangePassword: undefined, onProfile: () => {} })
+    expect(withProfile).toContain('My Profile')
+    expect(withProfile.indexOf('My Profile')).toBeLessThan(withProfile.indexOf('Sign Out'))
+    expect(render({ open: true })).not.toContain('My Profile')
+  })
+
   it('omits Change Password when no handler is given', () => {
     expect(render({ open: true, onChangePassword: undefined })).not.toContain('Change Password')
   })
@@ -89,11 +96,11 @@ describe('wiring', () => {
     expect(pageSrc).not.toContain('Signed in as')
   })
 
-  it('the account menu no longer offers Change Password; it lives on the Home tab', () => {
-    expect(pageSrc).toContain('<AccountMenu profile={profile} />')
+  it('the account menu opens My Profile, where Change Password lives (2026-12-10, owner)', () => {
+    expect(pageSrc).toMatch(/<AccountMenu profile=\{profile\} onProfile=/)
     expect(pageSrc).not.toContain('onChangePassword')
-    expect(pageSrc).toContain("{tab === 'home' && <HomeTab />}")
     expect(pageSrc).not.toContain("key: 'password'")
+    expect(pageSrc).not.toContain("key: 'profile'")
   })
 
   it('the Subscription tab no longer holds the Change Password form', () => {
