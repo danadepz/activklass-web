@@ -9,6 +9,7 @@ import { Plus, Trash, Edit, Eye, Sparkles } from '@/components/icons'
 import { ink, heading } from '@/theme'
 import { useTeacherClasses } from '@/hooks/useTeacherClasses'
 import { classEducationLevel } from '@/lib/classForm'
+import { CURRICULA, schoolCurriculum } from '@/lib/schoolCurriculum'
 import { useSyllabi } from '@/hooks/useSyllabi'
 import { normalizeScope, resolveSyllabusScope } from '@/lib/syllabusScope'
 import GenerateModuleModal from './GenerateModuleModal'
@@ -439,20 +440,6 @@ function move(list, index, delta) {
   return next
 }
 
-/**
- * The standard a generated syllabus is aligned to. This used to be guessed on
- * the server from the shape of the subject code alone -- "MATH10" was DepEd,
- * "Math 10" with a space was "general", every code blank, and nothing told the
- * teacher which had happened. Now it is a visible choice, defaulted from the
- * class or the level she typed, sent as-is. The values are the backend's.
- */
-const CURRICULA = [
-  { value: 'deped_k12', label: 'DepEd K-12 (MELCs)', hint: 'Topics follow the DepEd MELCs and each gets a competency code.' },
-  { value: 'ched_ge', label: 'CHED General Education', hint: 'Topics follow the CHED General Education outcomes.' },
-  { value: 'ched_professional', label: 'CHED Professional / Program', hint: 'Topics follow the CHED program standards for this course.' },
-  { value: 'general', label: 'No official standard', hint: 'No curriculum alignment — competency codes are left blank.' },
-  { value: 'custom', label: 'Other / institution-specific framework', hint: 'Use the exact framework identifier you supply. No official alignment is assumed.' },
-]
 const QUARTERS = [
   { value: '', label: 'Whole school year' },
   { value: '1', label: 'Quarter 1' },
@@ -509,7 +496,7 @@ export function UploadSyllabusModal({ onClose, onAttach }) {
   )
 }
 
-export function GenerateModal({ classes = [], onClose, onDraft }) {
+export function GenerateModal({ classes = [], schoolCurricula = null, onClose, onDraft }) {
   const { overlayProps, panelProps } = useDialogBehavior(onClose, { label: 'Generate a syllabus with AI', closeOnBackdrop: false })
   const [classId, setClassId] = useState('')
   const [subjectCode, setSubjectCode] = useState('')
@@ -536,10 +523,14 @@ export function GenerateModal({ classes = [], onClose, onDraft }) {
   const [generating, setGenerating] = useState(false)
 
   const clazz = classes.find((c) => c.id === classId) ?? null
-  const isCollege = clazz
-    ? classEducationLevel(clazz) === 'College'
-    : curriculum.startsWith('ched') || educationLevel.trim() === 'College'
-  const effectiveCurriculum = curriculum === 'custom' ? customCurriculum.trim() : curriculum
+  // An institution's admin chose the curriculum (2026-12-10, owner): a
+  // teacher of that school sees it fixed, no dropdown. Picked by level.
+  const levelIsCollege = clazz ? classEducationLevel(clazz) === 'College' : educationLevel.trim() === 'College'
+  const schoolPick = schoolCurriculum(schoolCurricula, levelIsCollege)
+  const isCollege = schoolPick
+    ? levelIsCollege || schoolPick.startsWith('ched')
+    : clazz ? levelIsCollege : curriculum.startsWith('ched') || educationLevel.trim() === 'College'
+  const effectiveCurriculum = schoolPick ?? (curriculum === 'custom' ? customCurriculum.trim() : curriculum)
 
   // Picking a class fills five fields at once, so a wrong pick used to mean
   // emptying each by hand (or Cancel and reopen, which nobody guesses). Clear
@@ -577,7 +568,7 @@ export function GenerateModal({ classes = [], onClose, onDraft }) {
   }
   const grade = gradeNumber(gradeLevel)
   const isSeniorHigh = !isCollege && (grade === 11 || grade === 12)
-  const curriculumHint = CURRICULA.find((c) => c.value === curriculum)?.hint
+  const curriculumHint = CURRICULA.find((c) => c.value === (schoolPick ?? curriculum))?.hint
 
   const inputCls =
     'rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white w-full'
@@ -790,6 +781,14 @@ export function GenerateModal({ classes = [], onClose, onDraft }) {
 
         <div>
           <label className="block text-sm font-medium text-slate-700">Curriculum</label>
+          {schoolPick ? (
+            <>
+              <p className={inputCls} data-testid="school-curriculum">
+                {CURRICULA.find((c) => c.value === schoolPick)?.label ?? schoolPick}
+              </p>
+              <p className="mt-1 text-xs text-slate-500">Set by your school admin. {curriculumHint}</p>
+            </>
+          ) : (<>
           <select value={curriculum} onChange={(e) => setCurriculum(e.target.value)} className={inputCls}>
             <option value="">Choose a Curriculum…</option>
             {CURRICULA.map((c) => (
@@ -813,6 +812,7 @@ export function GenerateModal({ classes = [], onClose, onDraft }) {
               />
             </div>
           )}
+          </>)}
         </div>
 
         {!isCollege && (
@@ -1549,7 +1549,7 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
 
 export default function SyllabusIndexPage() {
   const queryClient = useQueryClient()
-  const { profile } = useAuth()
+  const { profile, school } = useAuth()
   const navigate = useNavigate()
   const [editingSyllabus, setEditingSyllabus] = useState(null)
   const [draft, setDraft] = useState(null)
@@ -1905,6 +1905,7 @@ export default function SyllabusIndexPage() {
       {showGenerate && (
         <GenerateModal
           classes={classes ?? []}
+          schoolCurricula={school?.curricula}
           onClose={() => setShowGenerate(false)}
           onDraft={(d, classIds = [], scope = {}) => {
             setShowGenerate(false)
