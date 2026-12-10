@@ -27,9 +27,13 @@ describe('Home tab: Curriculum card', () => {
     expect(html).toContain('Save Curriculum')
   })
 
-  it('offers the presets and "Teachers choose", never the free-text framework', () => {
+  it('offers only the four presets (owner, 2026-12-10): no "Teachers choose", no free-text framework', () => {
     const html = render({})
-    expect(html).toContain('Teachers choose')
+    expect(html).not.toContain('Teachers choose')
+    expect(html).toContain('<option value="" disabled="" selected="">Choose a curriculum…</option>')
+    const offered = [...html.matchAll(/<option value="([a-z0-9_]+)"/g)].map((m) => m[1])
+    expect(offered).toEqual(['deped_k12', 'ched_ge', 'ched_professional', 'general',
+                             'deped_k12', 'ched_ge', 'ched_professional', 'general'])
     expect(html).toContain('CHED Professional / Program')
     expect(html).not.toContain('institution-specific framework')
   })

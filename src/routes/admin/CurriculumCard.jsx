@@ -50,7 +50,7 @@ export default function CurriculumCard({ settings, pending, error: loadError, on
         sub={
           loadError ? 'Your school’s details could not be loaded, so the curriculum cannot be shown yet.'
             : pending ? 'Checking the curriculum…'
-            : school ? 'Choose the curriculum your teachers follow. They see it when they generate a syllabus and cannot change it. Leave a level blank to let teachers choose.'
+            : school ? 'Choose the curriculum your teachers follow. They see it when they generate a syllabus and cannot change it.'
             : 'This admin account is not linked to a school yet, so the curriculum cannot be set.'
         }
         style={{ marginBottom: school || loadError ? 16 : 0 }}
@@ -68,13 +68,14 @@ export default function CurriculumCard({ settings, pending, error: loadError, on
                 value={current[lv.key] ?? ''}
                 onChange={(e) => { setDone(''); setPicks({ ...current, [lv.key]: e.target.value }) }}
               >
-                <option value="">Teachers choose</option>
+                {/* Owner, 2026-12-10: the admin picks one of the four; no "Teachers choose". */}
+                <option value="" disabled>Choose a curriculum…</option>
                 {SCHOOL_CURRICULA.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
               </select>
             </label>
           ))}
           <p style={{ gridColumn: '1 / -1', margin: 0, fontSize: 12.5, color: muted, lineHeight: 1.5 }}>
-            If only one level is set, it applies to every class.
+            If only one level is set, it applies to every class. Until you save one, teachers choose for themselves.
           </p>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, gridColumn: '1 / -1', marginTop: 4 }}>
             <button type="submit" style={btnPrimary} disabled={mut.isPending}>
