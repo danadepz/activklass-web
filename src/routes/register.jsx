@@ -264,7 +264,8 @@ export default function Register() {
     staleTime: 0,
   })
   const schools = schoolsQuery.data ?? []
-  const addingSchool = form.schoolId === NEW_SCHOOL
+  // An Institution sign-up registers its own school, so it never picks from the directory.
+  const addingSchool = kind === 'institution' || form.schoolId === NEW_SCHOOL
 
   const registrationPolicyQuery = useQuery({
     queryKey: ['subscription-registration-policy'],
@@ -328,7 +329,7 @@ export default function Register() {
     }
     if (n === 3) {
       return (
-        (!form.schoolId
+        (!form.schoolId && !addingSchool
           ? 'Select your school.'
           : addingSchool
             ? schoolNameError(form.newSchoolName) || schoolAbbrError(form.newSchoolAbbr)
@@ -824,17 +825,19 @@ export default function Register() {
           {step === 3 && (
             <>
               <Field id="reg-school" label="School">
-                <select id="reg-school" className="ak-input" required value={form.schoolId} onChange={set('schoolId')} style={selectStyle(form.schoolId)}>
-                  <option value="" disabled>
-                    {schoolsQuery.isLoading ? 'Loading schools…' : 'Select your school'}
-                  </option>
-                  {schools.map((s) => (
-                    <option key={s.id} value={s.id}>{s.name} ({s.abbreviation})</option>
-                  ))}
-                  <option value={NEW_SCHOOL}>Others</option>
-                </select>
+                {kind !== 'institution' && (
+                  <select id="reg-school" className="ak-input" required value={form.schoolId} onChange={set('schoolId')} style={selectStyle(form.schoolId)}>
+                    <option value="" disabled>
+                      {schoolsQuery.isLoading ? 'Loading schools…' : 'Select your school'}
+                    </option>
+                    {schools.map((s) => (
+                      <option key={s.id} value={s.id}>{s.name} ({s.abbreviation})</option>
+                    ))}
+                    <option value={NEW_SCHOOL}>Others</option>
+                  </select>
+                )}
                 {addingSchool && (
-                  <div className="grid gap-3.5 md:grid-cols-[1fr_140px]" style={{ marginTop: 12 }}>
+                  <div className="grid gap-3.5 md:grid-cols-[1fr_140px]" style={{ marginTop: kind === 'institution' ? 0 : 12 }}>
                     <Field id="reg-school-name" label="Full Name of School">
                       <input id="reg-school-name" className="ak-input" required maxLength={120} placeholder="Name of Your School" value={form.newSchoolName} onChange={set('newSchoolName')} style={authInputStyle} />
                     </Field>

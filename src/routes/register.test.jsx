@@ -1178,3 +1178,19 @@ describe('retry — a signed-in account with no profile finishes the path it cho
     expect(signedInAsSomeoneElse('retry@school.edu', 'retry@school.edu')).toBe('')
   })
 })
+
+/* An Institution sign-up registers its own school, so step 3 has no school
+   dropdown on that path — only the name and abbreviation of the new school. */
+describe('Institution sign-up never picks from the school directory', () => {
+  it('treats the institution path as always adding a new school', () => {
+    expect(registerSource).toContain("const addingSchool = kind === 'institution' || form.schoolId === NEW_SCHOOL")
+  })
+
+  it('renders the school <select> only off the institution path', () => {
+    const gateAt = registerSource.indexOf("{kind !== 'institution' && (")
+    const selectAt = registerSource.indexOf('<select id="reg-school"')
+    expect(gateAt).toBeGreaterThan(-1)
+    expect(selectAt).toBeGreaterThan(gateAt)
+    expect(selectAt - gateAt).toBeLessThan(80)
+  })
+})

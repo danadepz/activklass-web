@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '@/context/useAuth'
+import { Lock } from '@/components/icons'
+import Button from '@/components/ui/Button'
 import { navy, gold, cream, faint, sansFamily as sans, serif } from '@/theme'
 import AccountMenu from './AccountMenu'
 import UsersTab from './UsersTab'
@@ -8,7 +10,7 @@ import ClassesTab from './ClassesTab'
 import SubscriptionTab from './SubscriptionTab'
 import HomeTab from './HomeTab'
 import PendingAdminPreview from './PendingAdminPreview'
-import { pendingSchoolAdmin } from '@/lib/schoolStatus'
+import { pendingSchoolAdmin, schoolApprovedUnpaid } from '@/lib/schoolStatus'
 
 /**
  * Admin console.
@@ -28,8 +30,11 @@ const TABS = [
 ]
 
 export default function AdminPage() {
-  const { profile } = useAuth()
+  const { profile, school, isSuperAdmin } = useAuth()
   const preview = pendingSchoolAdmin(profile)
+  // Approved but not yet paid for the year: everything but Subscription is
+  // shown greyed out and locked, pointing there to pay (owner, 2026-12-10).
+  const locked = !preview && schoolApprovedUnpaid(school, isSuperAdmin)
   // A PayMongo seat-increase checkout returns to /admin?tab=subscription --
   // read once on mount so that lands on the Subscription tab instead of the
   // Users default, which would never mount SubscriptionTab to poll the
@@ -93,6 +98,7 @@ export default function AdminPage() {
         >
           {TABS.map((t) => {
             const on = t.key === tab
+            const tabLocked = locked && t.key !== 'subscription'
             return (
               <button
                 key={t.key}
@@ -104,11 +110,13 @@ export default function AdminPage() {
                 className="whitespace-nowrap transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1E6FB0]"
                 style={{
                   padding: '13px 16px 11px', fontSize: 14, fontWeight: 700, fontFamily: sans,
-                  color: on ? navy : '#5B6B8C',
+                  color: tabLocked ? '#A3AEC4' : on ? navy : '#5B6B8C',
                   background: 'transparent', border: 'none', cursor: 'pointer',
                   borderBottom: on ? `3px solid ${gold}` : '3px solid transparent',
+                  display: 'inline-flex', alignItems: 'center', gap: 6,
                 }}
               >
+                {tabLocked && <Lock className="w-3.5 h-3.5" aria-label="Locked" />}
                 {t.label}
               </button>
             )
@@ -131,13 +139,55 @@ export default function AdminPage() {
                 same sections, view only: the real tabs read a school that
                 does not exist until the approval. */}
             {preview && tab === t.key && <PendingAdminPreview tab={t.key} profile={profile} />}
-            {!preview && tab === 'home' && t.key === 'home' && <HomeTab />}
-            {!preview && tab === 'users' && t.key === 'users' && <UsersTab />}
-            {!preview && tab === 'classes' && t.key === 'classes' && <ClassesTab />}
-            {!preview && tab === 'subscription' && t.key === 'subscription' && <SubscriptionTab />}
+            {!preview && tab === t.key && t.key === 'subscription' && <SubscriptionTab />}
+            {!preview && tab === t.key && t.key !== 'subscription' && (
+              locked
+                ? <LockedPanel schoolName={school?.name} onGo={() => setTab('subscription')}>{panelFor(t.key)}</LockedPanel>
+                : panelFor(t.key)
+            )}
           </div>
         ))}
       </main>
+    </div>
+  )
+}
+
+function panelFor(key) {
+  if (key === 'home') return <HomeTab />
+  if (key === 'users') return <UsersTab />
+  if (key === 'classes') return <ClassesTab />
+  return null
+}
+
+/* The real tab, greyed out and inert under a card that sends the admin to
+   Subscription. Workflow lock, not security -- firestore.rules decide access. */
+function LockedPanel({ schoolName, onGo, children }) {
+  return (
+    <div style={{ position: 'relative', minHeight: 420 }}>
+      <div
+        inert
+        aria-hidden="true"
+        style={{ opacity: 0.45, filter: 'grayscale(1)', pointerEvents: 'none', userSelect: 'none', maxHeight: '70vh', overflow: 'hidden' }}
+      >
+        {children}
+      </div>
+      <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', paddingTop: 72 }}>
+        <div
+          role="status"
+          style={{
+            background: '#FFFFFF', border: '1px solid rgba(14,42,92,0.12)', borderRadius: 16,
+            boxShadow: '0 12px 40px rgba(14,42,92,0.16)', padding: '26px 28px', maxWidth: 440, textAlign: 'center',
+          }}
+        >
+          <Lock className="w-7 h-7" style={{ color: navy, margin: '0 auto 10px' }} aria-hidden="true" />
+          <div style={{ ...serif, fontSize: 22, color: navy, marginBottom: 8 }}>Your Dashboard Is Locked</div>
+          <p style={{ fontSize: 14, color: '#5B6B8C', lineHeight: 1.5, margin: '0 0 18px' }}>
+            {schoolName ?? 'Your school'} is approved. Pay for the school year on the Subscription
+            page to unlock it for you and everyone you add.
+          </p>
+          <Button onClick={onGo}>Go to Subscription</Button>
+        </div>
+      </div>
     </div>
   )
 }

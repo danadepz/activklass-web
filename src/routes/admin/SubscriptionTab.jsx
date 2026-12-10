@@ -1,12 +1,17 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useAuth } from '@/context/useAuth'
+import { schoolApprovedUnpaid } from '@/lib/schoolStatus'
+import SubscriptionQuoteReview from '@/components/SubscriptionQuoteReview'
 import InstallmentStatus from '@/components/subscription/InstallmentStatus'
 import PaymentSuccessModal from '@/components/subscription/PaymentSuccessModal'
+import SeatsCard from '@/components/subscription/SeatsCard'
 import SubscriptionExpiry from '@/components/SubscriptionExpiry'
 import { followPayment } from '@/lib/subscriptionPayment'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   confirmSeatIncrease, fetchMyOwnerId, fetchPlans, fetchStorageUsage, fetchSubscription,
-  formatDecimalBytes, formatBytes, startSeatIncreaseCheckout, toMillis, useCheckoutReturn,
+  formatDecimalBytes, formatBytes, recordTermsAcceptance, startCheckout, startSeatIncreaseCheckout,
+  toMillis, updateInitialSetup, useCheckoutReturn,
 } from '@/lib/subscription'
 import {
   fetchSchoolInvites, inviteTeacher, releaseMember, revokeInvite,
@@ -302,10 +307,13 @@ export const SEAT_CHECKOUT_BANNER = {
 function SeatCheckoutBanner({ state, receipt, dismiss }) {
   if (!state) return null
   const balancePaid = state === 'paid' && receipt?.kind === 'installment_balance'
+  const yearPaid = state === 'paid' && receipt?.kind === 'subscription'
   const s = balancePaid
     ? { ...SEAT_CHECKOUT_BANNER.paid, text: 'Payment received — the remaining balance is paid. Nothing more is due this term.' }
-    : SEAT_CHECKOUT_BANNER[state]
-  const seatsLine = state === 'paid' && !balancePaid && receipt?.newLimits
+    : yearPaid
+      ? { ...SEAT_CHECKOUT_BANNER.paid, text: 'Payment received — your school year is paid and the dashboard is unlocked.' }
+      : SEAT_CHECKOUT_BANNER[state]
+  const seatsLine = state === 'paid' && !balancePaid && !yearPaid && receipt?.newLimits
     ? `Your school now has ${receipt.newLimits.teacher_seats} teacher seats and `
       + `${receipt.newLimits.student_seats} student seats.`
     : null
@@ -332,6 +340,67 @@ function SeatCheckoutBanner({ state, receipt, dismiss }) {
         </button>
       )}
     </div>
+  )
+}
+
+/**
+ * An approved school that has not paid for its year (T-82 Option C) pays
+ * here, from its own dashboard (owner, 2026-12-10) -- the rest of the admin
+ * console stays greyed out until it does. The seats and the payment option
+ * chosen at registration can still be changed here first (owner, 2026-12-06).
+ * A gateway checkout returns to /admin?tab=subscription, where
+ * useCheckoutReturn confirms it; an in-app payment shows "Payment Confirmed"
+ * at once, and the tab's re-read unlocks the console without signing out.
+ */
+function PayForYearCard({ ownerId, subscription, onPaid }) {
+  const qc = useQueryClient()
+  async function saveOption(paymentOption) {
+    await updateInitialSetup(ownerId, { paymentOption })
+    qc.invalidateQueries({ queryKey: ['subscription', ownerId] })
+  }
+  const mut = useMutation({
+    mutationFn: async ({ pricingVersion, totalPhp, termsVersion, paymentOption }) => {
+      let termsAcceptanceId
+      if (termsVersion) {
+        const record = await recordTermsAcceptance(ownerId, { termsVersion })
+        termsAcceptanceId = record.acceptance_id
+      }
+      return startCheckout(ownerId, {
+        quoteReviewed: true,
+        pricingVersion,
+        quoteTotalPhp: totalPhp,
+        termsVersion,
+        termsAcceptanceId,
+        paymentOption,
+      })
+    },
+    // A refusal is shown inside the confirm popup (SubscriptionQuoteReview).
+    onSuccess: (res) => followPayment(res, (answer) => onPaid({ ...answer.payment, reference: answer.reference })),
+  })
+  return (
+    <section style={{ ...card, padding: '18px 20px', borderColor: 'rgba(245,197,24,0.55)' }}>
+      <CardHead
+        icon={<School className="w-5 h-5" style={{ color: goldDeep }} />}
+        tint="rgba(245,197,24,0.15)"
+        title="Pay for This School Year"
+        sub="Your school is approved. Paying for the year unlocks the dashboard for you and every teacher and student you add."
+      />
+      <SeatsCard schoolId={ownerId} subscription={subscription} disabled={mut.isPending} />
+      <div style={{ marginTop: 16 }}>
+        <SubscriptionQuoteReview
+          ownerId={ownerId}
+          disabled={mut.isPending}
+          initialOption={subscription?.selected_payment_option}
+          onOptionChange={saveOption}
+          onContinue={(quote, paymentOption) => mut.mutateAsync({
+            pricingVersion: quote.pricing_version,
+            totalPhp: quote.total_contract_php,
+            termsVersion: quote.terms?.available ? quote.terms.version : undefined,
+            paymentOption,
+          })}
+        />
+      </div>
+    </section>
   )
 }
 
@@ -611,6 +680,15 @@ export default function SubscriptionTab() {
     retry: false,
   })
 
+  // Once paid, the server flips schools/{id}'s status mirror to active; re-read
+  // it so the admin console unlocks now rather than at the next sign-in.
+  const { school, isSuperAdmin, refreshProfile } = useAuth()
+  const subStatus = data?.subscription?.status
+  const lockedInAuth = schoolApprovedUnpaid(school, isSuperAdmin)
+  useEffect(() => {
+    if (lockedInAuth && subStatus && subStatus !== 'approved_unpaid') refreshProfile()
+  }, [lockedInAuth, subStatus, refreshProfile])
+
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ['subscription'] })
     qc.invalidateQueries({ queryKey: ['admin-storage'] })
@@ -651,6 +729,10 @@ export default function SubscriptionTab() {
   return (
     <div style={{ display: 'grid', gap: 22 }}>
       <SeatCheckoutBanner {...checkout} />
+
+      {subscription.status === 'approved_unpaid' && (
+        <PayForYearCard ownerId={ownerId} subscription={subscription} onPaid={showPaid} />
+      )}
 
       <InstallmentStatus ownerId={ownerId} subscription={subscription} installment={data.installment} onPaid={showPaid} />
       <PaymentSuccessModal open={Boolean(paid)} payment={paid} onConfirm={() => setPaid(null)} />

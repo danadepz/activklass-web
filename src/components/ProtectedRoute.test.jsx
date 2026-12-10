@@ -1,7 +1,9 @@
 /**
  * T-82, Option C (2026-09-26): a superadmin approves an Institution request
- * before any money moves, and the approved admin lands on /pay-to-activate
- * instead of the real dashboard until they pay. This is the fourth gate,
+ * before any money moves. Since 2026-12-10 (owner) the school's admin goes
+ * on to their own dashboard -- greyed out and locked, paying from its
+ * Subscription tab -- and only the school's other members land on
+ * /pay-to-activate until it is paid. This is the fourth gate,
  * built the same shape as the three that came before it (temp-password,
  * awaitingVerification, schoolSuspended): checked in both ProtectedRoute and
  * RoleHomeRedirect, opted out of by exactly the one screen it sends people
@@ -51,8 +53,16 @@ function roleHomeRedirect(authOverrides = {}) {
 }
 
 describe('ProtectedRoute — the approved_unpaid gate', () => {
-  it('sends an admin whose school is approved_unpaid to /pay-to-activate instead of the page', () => {
+  it('lets the admin of an approved_unpaid school into their own (locked) dashboard', () => {
     const html = protectedRoute({ roles: ['admin'] }, { school: { subscription_status: 'approved_unpaid' } })
+    expect(html).toContain('OUTLET')
+  })
+
+  it('still sends anyone else in an approved_unpaid school to /pay-to-activate', () => {
+    const html = protectedRoute(
+      { roles: ['teacher'] },
+      { profile: { role: 'teacher', is_temp_password: false }, school: { subscription_status: 'approved_unpaid' } },
+    )
     expect(redirectTarget(html)).toBe('/pay-to-activate')
     expect(html).not.toContain('OUTLET')
   })
@@ -80,15 +90,23 @@ describe('ProtectedRoute — the approved_unpaid gate', () => {
     }
   })
 
-  it('checks approved_unpaid before the roles check — an admin who fails role too is sent to /pay-to-activate, not /portal', () => {
-    const html = protectedRoute({ roles: ['teacher'] }, { school: { subscription_status: 'approved_unpaid' } })
+  it('checks approved_unpaid before the roles check — a student who fails role too is sent to /pay-to-activate, not /portal', () => {
+    const html = protectedRoute(
+      { roles: ['teacher'] },
+      { profile: { role: 'student', is_temp_password: false }, school: { subscription_status: 'approved_unpaid' } },
+    )
     expect(redirectTarget(html)).toBe('/pay-to-activate')
   })
 })
 
 describe('RoleHomeRedirect — the same gate, so "/" agrees with every other route', () => {
-  it('sends an approved_unpaid admin to /pay-to-activate instead of /admin', () => {
+  it('sends an approved_unpaid admin home to /admin, where the console is locked', () => {
     const html = roleHomeRedirect({ school: { subscription_status: 'approved_unpaid' } })
+    expect(redirectTarget(html)).toBe('/admin')
+  })
+
+  it('sends anyone else in an approved_unpaid school to /pay-to-activate', () => {
+    const html = roleHomeRedirect({ profile: { role: 'teacher', is_temp_password: false }, school: { subscription_status: 'approved_unpaid' } })
     expect(redirectTarget(html)).toBe('/pay-to-activate')
   })
 

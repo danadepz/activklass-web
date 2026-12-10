@@ -100,9 +100,11 @@ export default function ProtectedRoute({
   /* Fourth gate, same shape: a school a superadmin approved but that has not
      yet paid for its year (T-82, Option C — confirm identity first, ask for
      money second). Only /pay-to-activate opts out, for the same
-     redirect-loop reason as the other three. Workflow gate, not security —
-     firestore.rules do not care what this reads either. */
-  if (!allowApprovedUnpaid && schoolApprovedUnpaid(school, isSuperAdmin)) {
+     redirect-loop reason as the other three. The school's own admin is let
+     through (owner, 2026-12-10): their dashboard opens greyed out and locked,
+     and pays from its Subscription tab (routes/admin). Workflow gate, not
+     security — firestore.rules do not care what this reads either. */
+  if (!allowApprovedUnpaid && schoolApprovedUnpaid(school, isSuperAdmin) && profile.role !== 'admin') {
     return <Navigate to="/pay-to-activate" replace />
   }
   if (superAdmin && !isSuperAdmin) return <Navigate to="/portal" replace />
@@ -146,7 +148,7 @@ export function RoleHomeRedirect() {
   if (profile.is_temp_password) return <Navigate to="/change-password" replace />
   if (awaitingVerification(profile)) return <Navigate to="/pending-verification" replace />
   if (schoolSuspended(school, isSuperAdmin)) return <Navigate to="/suspended" replace />
-  if (schoolApprovedUnpaid(school, isSuperAdmin)) return <Navigate to="/pay-to-activate" replace />
+  if (schoolApprovedUnpaid(school, isSuperAdmin) && profile.role !== 'admin') return <Navigate to="/pay-to-activate" replace />
   // Developers land in the ops console. Checked before role, since we hold a
   // normal role too — the claim is what distinguishes us.
   if (isSuperAdmin) return <Navigate to="/superadmin" replace />
