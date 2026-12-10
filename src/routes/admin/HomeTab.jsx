@@ -11,6 +11,7 @@ import CardHead from './CardHead'
 import Notice from './Notice'
 import { initialsOf } from './AccountMenu'
 import { resetPasswordPromptSpec, LoginPrefixCard, TermDatesCard } from './UsersTab'
+import CurriculumCard from './CurriculumCard'
 
 /**
  * The admin's home: the school's own settings (login prefix and term dates),
@@ -89,6 +90,8 @@ export default function HomeTab() {
         <TermDatesCard settings={settings} pending={schoolPending} error={schoolError}
                        calendar={school?.academic_calendar}
                        onRetry={refetchSchool} onSaved={refreshSchool} />
+        <CurriculumCard settings={settings} pending={schoolPending} error={schoolError}
+                        onRetry={refetchSchool} onSaved={refreshSchool} />
       </div>
 
       <section style={{ ...card, padding: 22 }}>
