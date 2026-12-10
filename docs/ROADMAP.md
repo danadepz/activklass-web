@@ -1196,3 +1196,22 @@ now, and RA 10173 erasure is the reason it will not stay the answer).
   first; `npm run test` has the same 19 failing tests as main 9e92afa and none new (the two
   rules files that timed out under load pass alone, 375/375); lint clean on the changed files;
   build clean. **Owed:** the owner's browser pass.
+
+## Registration names what is taken on its own step — 2026-12-10 (web + backend, not committed)
+- [~] **School Year** on step 3 is no longer chosen: it is the school year in progress through the
+  next (`currentSchoolYearStart`), greyed out and read-only. **Already taken is named on the step
+  that asked for it:** step 2 refuses a phone already on an account, step 3 a taken abbreviation and,
+  for an Institution, a school already on ActivKlass or waiting in a pending request (approval's own
+  rule — same normalized name, same campus or no campus on either side), step 4 an email that is
+  already a sign-in. Each warning is short and direct (owner): "Phone number is already taken.", "Abbreviation is already taken.", "School is already registered.", "Email is already taken.", "Seats must be whole numbers." The submit-time checks are unchanged, and
+  a pre-check that cannot get an answer lets the person through. **Seat counts are whole numbers**
+  (`wholeSeats` in `lib/validation.js`; "." and "e" are refused in the box; the last step re-checks).
+  Cross-repo: `POST /api/auth/register/school-registered` and `/register/email-in-use` (yes/no only;
+  email shares the phone check's per-IP limit). *Verified:* `registerStepChecks.test.jsx` (14; each
+  of three deliberate breaks turned a test red), `register.test.jsx` (old pins re-pointed),
+  `validation.test.js`; backend `tests/smoke_registration_prechecks.py` (fails without the
+  endpoints); full web suite has no failures outside files that already failed. Browser, local site
+  against a local backend on live data: a known-used phone stopped step 2, "San Roque National High
+  School" stopped step 3, a new school and free email reached the seats step, "25.7" typed held 25.
+  No account was created. **Owed:** a taken email in the browser (no known address was read);
+  the backend release.

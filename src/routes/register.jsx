@@ -17,6 +17,7 @@ import {
   passwordError,
   phoneError,
   PHONE_IN_USE_ERROR,
+  wholeSeats,
   schoolAbbrError,
   schoolNameError,
   verificationIdError,
@@ -31,12 +32,8 @@ import { useAuth } from '@/context/useAuth'
 import { CALENDARS, trialEndsFrom, TRIAL_DAYS } from '@/lib/pricing'
 import {
   currentSchoolYearStart,
-  fromYearOptions,
-  parseSchoolYear,
-  pickSchoolYear,
   schoolYearError,
   schoolYearValue,
-  toYearOptions,
 } from '@/lib/schoolYear'
 import AuthLayout, {
   SubmitButton,
@@ -119,11 +116,47 @@ const STEPS = {
 }
 const SIGN_IN_STEP = 4
 
+// Owner 2026-12-10: warnings are short and direct.
+const SCHOOL_REGISTERED_ERROR = 'School is already registered.'
+
 const selectStyle = (hasValue) => ({
   ...authInputStyle,
   cursor: 'pointer',
   color: hasValue ? undefined : '#9AA6BD',
 })
+
+// Owner 2026-12-10: what is already taken is named on the step that asked
+// for it, not after the whole walk (createAccount still re-checks at the
+// end). Each answer is a yes/no; any failure to get one lets the person
+// through, because the submit-time checks and approval still refuse.
+export async function registrationStepTaken(n, { form, kind, addingSchool, completing }) {
+  const ask = async (path, body, key) => {
+    try {
+      const answer = await api(path, { method: 'POST', body, requireAuth: false })
+      return Boolean(answer?.[key])
+    } catch {
+      return false
+    }
+  }
+  if (n === 2 && await ask('/api/auth/register/phone-in-use', { phone: form.phone.trim() }, 'in_use')) {
+    return PHONE_IN_USE_ERROR
+  }
+  if (n === 3 && addingSchool) {
+    const clash = await abbrConflictError(form.newSchoolAbbr, form.newSchoolName).catch(() => '')
+    if (clash) return 'Abbreviation is already taken.'
+  }
+  if (n === 3 && kind === 'institution' && await ask(
+    '/api/auth/register/school-registered',
+    { name: form.newSchoolName.trim(), campus: form.campus.trim() },
+    'registered',
+  )) {
+    return SCHOOL_REGISTERED_ERROR
+  }
+  if (n === SIGN_IN_STEP && !completing && await ask('/api/auth/register/email-in-use', { email: form.email.trim() }, 'in_use')) {
+    return 'Email is already taken.'
+  }
+  return ''
+}
 
 export default function Register() {
   const navigate = useNavigate()
@@ -185,20 +218,10 @@ export default function Register() {
     idType: ID_TYPES[0].value,
     idNumber: '',
     idLink: '',
-    // An institution's school year, "2026-2027" (step 3), saved with the
-    // request and copied onto the school at approval. '' until chosen.
-    schoolYear: '',
+    // An institution's school year, "2026-2027": not chosen (owner 2026-12-10),
+    // always the school year in progress through the next, shown read-only on step 3.
+    schoolYear: schoolYearValue(currentSchoolYearStart()),
   })
-  // The first year the school-year picker offers; it slides forward when the
-  // last year on offer is chosen (lib/schoolYear.js). Never earlier than the
-  // school year in progress.
-  const [yearWindow, setYearWindow] = useState(() => currentSchoolYearStart())
-  const chosenYear = parseSchoolYear(form.schoolYear)
-  const pickYear = (pick) => {
-    const next = pickSchoolYear(yearWindow, pick)
-    setYearWindow(next.windowStart)
-    setForm((f) => ({ ...f, schoolYear: schoolYearValue(next.from) }))
-  }
   // A completing session never shows the email field, so take the address
   // from the session: an empty form.email made signedInAsSomeoneElse refuse
   // every retry as "You're signed in as …".
@@ -239,9 +262,11 @@ export default function Register() {
   // without the field snapping back to the floor after every keystroke);
   // the floor/cap the slider used to enforce physically is instead clamped
   // on blur, in `clampSeat` below.
-  const setSeat = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }))
+  // Seats are whole numbers (owner 2026-12-10): keep only the digits before
+  // any decimal point as it is typed, and round whatever is left on blur.
+  const setSeat = (key) => (e) => setForm((f) => ({ ...f, [key]: wholeSeats(e.target.value) }))
   const clampSeat = (key, min, max) => () => setForm((f) => {
-    const n = Number(f[key])
+    const n = Math.round(Number(f[key]))
     return { ...f, [key]: Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : min }
   })
   // Signing out from this page ends the other session and nothing else: the
@@ -351,6 +376,8 @@ export default function Register() {
       return verificationIdError(form.idNumber, form.idType) || linkError(form.idLink, { label: 'The link to your ID' })
     }
     if (n === lastStep) {
+      const seats = kind === 'individual' ? [form.soloStudents] : [form.teacherSeats, form.studentsPerTeacher]
+      if (seats.some((v) => !/^\d+$/.test(String(v).trim()))) return 'Seats must be whole numbers.'
       if (registrationPolicyQuery.isError || !registrationPolicy) return 'The server pricing policy is unavailable. Try again before submitting.'
       if (registrationQuoteQuery.isLoading || registrationQuoteQuery.isFetching) return 'Loading the current server quote. Try again in a moment.'
       const response = registrationQuoteQuery.data
@@ -376,7 +403,13 @@ export default function Register() {
     setError(null)
     const problem = stepProblem(step)
     if (problem) { setError(problem); return }
-    if (step < lastStep) { setStep(completing && step + 1 === SIGN_IN_STEP ? step + 2 : step + 1); return }
+    if (step < lastStep) {
+      setSubmitting(true)
+      const taken = await registrationStepTaken(step, { form, kind, addingSchool, completing }).finally(() => setSubmitting(false))
+      if (taken) { setError(taken); return }
+      setStep(completing && step + 1 === SIGN_IN_STEP ? step + 2 : step + 1)
+      return
+    }
     if (!consented) { setError('Please read and agree to the Privacy Notice and the Terms and Conditions to continue.'); return }
     if (kind === 'institution') {
       // The price is in hand (stepProblem checked the quote): ask how the
@@ -600,7 +633,7 @@ export default function Register() {
         // The school year the institution is registering for ("2026-2027"):
         // copied onto the school at approval as school_year_current, and what
         // every teacher's class form then reads. firestore.rules pins its shape.
-        school_year: schoolYearValue(chosenYear.from),
+        school_year: form.schoolYear,
         teacher_seats: Number(form.teacherSeats),
         students_per_teacher: Number(form.studentsPerTeacher),
         student_seats: totalStudents,
@@ -862,43 +895,23 @@ export default function Register() {
                   Position field, locked to admin.
                   T-242 (triplecookiemonster-319, Kristine): dropped the individual
                   Position dropdown too, defaulting to 'teacher' in state.
-                  Institutions choose the School Year they are registering for
-                  (2026-12-05, owner: it was a fixed, greyed-out label written
-                  into this file, so it never changed). It is saved with the request, becomes the
-                  school's year at approval, and every teacher's class form reads
-                  it. Two linked dropdowns, always one year apart, five years at a
-                  time (lib/schoolYear.js). Solo teachers do not have a school year
+                  Institutions register for the school year in progress through the
+                  next (owner 2026-12-10), greyed out and computed from today
+                  (currentSchoolYearStart), never a hard-coded label as before
+                  2026-12-05. It is saved with the request and becomes the school's
+                  year at approval. Solo teachers do not have a school year
                   and only select their Academic Calendar. */}
               {kind === 'institution' ? (
                 <div className="grid gap-3.5 md:grid-cols-2">
-                  <Field id="reg-school-year-from" label="School Year">
-                    <div className="flex items-center gap-2">
-                      <select
-                        id="reg-school-year-from"
-                        aria-label="School year, first year"
-                        className="ak-input"
-                        required
-                        value={chosenYear ? String(chosenYear.from) : ''}
-                        onChange={(e) => pickYear({ from: e.target.value })}
-                        style={selectStyle(chosenYear)}
-                      >
-                        <option value="" disabled>Select</option>
-                        {fromYearOptions(yearWindow).map((y) => <option key={y} value={y}>{y}</option>)}
-                      </select>
-                      <span aria-hidden="true" style={{ color: '#9AA6BD' }}>–</span>
-                      <select
-                        id="reg-school-year-to"
-                        aria-label="School year, second year"
-                        className="ak-input"
-                        required
-                        value={chosenYear ? String(chosenYear.to) : ''}
-                        onChange={(e) => pickYear({ to: e.target.value })}
-                        style={selectStyle(chosenYear)}
-                      >
-                        <option value="" disabled>Select</option>
-                        {toYearOptions(yearWindow).map((y) => <option key={y} value={y}>{y}</option>)}
-                      </select>
-                    </div>
+                  <Field id="reg-school-year" label="School Year">
+                    <input
+                      id="reg-school-year"
+                      className="ak-input"
+                      readOnly
+                      disabled
+                      value={form.schoolYear.replace('-', ' – ')}
+                      style={{ ...authInputStyle, background: '#EEF1F6', color: '#6B778C', cursor: 'not-allowed' }}
+                    />
                   </Field>
                   <Field id="reg-calendar" label="Academic Calendar">
                     <select id="reg-calendar" className="ak-input" required value={form.calendar} onChange={set('calendar')} style={selectStyle(form.calendar)}>
@@ -1328,6 +1341,8 @@ function SeatNumberInput({ id, label, value, onChange, onBlur, min, max, step })
         value={value}
         onChange={onChange}
         onBlur={onBlur}
+        // A number box takes "." and "e" by default; seats are whole numbers.
+        onKeyDown={(e) => { if (['.', ',', 'e', 'E', '+', '-'].includes(e.key)) e.preventDefault() }}
         style={{ ...authInputStyle, fontSize: 20, fontWeight: 700, color: navy, fontVariantNumeric: 'tabular-nums' }}
       />
       <div className="flex justify-between" style={{ fontSize: 12, color: '#9AA6BD', marginTop: 6 }}>

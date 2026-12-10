@@ -343,8 +343,8 @@ const registerSource = readFileSync(fileURLToPath(new URL('./register.jsx', impo
 
 describe('T-88 — a phone number another account already uses', () => {
   it('tells the person it is on another account, in words with no vendor or raw error in them', () => {
-    expect(PHONE_IN_USE_ERROR).toMatch(/already on another account/i)
-    expect(PHONE_IN_USE_ERROR).toMatch(/Double-check what you typed, or use a different number/)
+    // Owner 2026-12-10: short and direct.
+    expect(PHONE_IN_USE_ERROR).toBe('Phone number is already taken.')
     expect(PHONE_IN_USE_ERROR).not.toMatch(/firebase|firestore|flask|admin sdk|error|exception/i)
     // Says nothing about WHOSE account it is — the endpoint answers yes/no only.
     expect(PHONE_IN_USE_ERROR).not.toMatch(/account of|belongs to|owned by/i)
@@ -393,9 +393,13 @@ describe('T-88 — a phone number another account already uses', () => {
    back above `signedInAsSomeoneElse` or above the `getDoc` branch and either
    of these goes red. */
 describe('T-94 — the existing-account branch is settled before the phone check runs', () => {
-  const phoneCheckAt = registerSource.indexOf("'/api/auth/register/phone-in-use'")
-  const signedInGuardAt = registerSource.indexOf('signedInAsSomeoneElse(auth.currentUser?.email, form.email)')
-  const existingProfileAt = registerSource.indexOf("getDoc(doc(db, 'users', auth.currentUser.uid))")
+  // The final submit's own check (createAccount). Since 2026-12-10 step 2 also
+  // asks first, with a Sign in link for someone whose number it is
+  // (registerStepChecks.test.jsx); this submit-time order is unchanged.
+  const submitSource = registerSource.slice(registerSource.indexOf('async function createAccount()'))
+  const phoneCheckAt = submitSource.indexOf("'/api/auth/register/phone-in-use'")
+  const signedInGuardAt = submitSource.indexOf('signedInAsSomeoneElse(auth.currentUser?.email, form.email)')
+  const existingProfileAt = submitSource.indexOf("getDoc(doc(db, 'users', auth.currentUser.uid))")
 
   it('checks for a different signed-in session before asking about the phone', () => {
     expect(signedInGuardAt).toBeGreaterThan(-1)
@@ -417,8 +421,8 @@ describe('T-94 — the existing-account branch is settled before the phone check
      before anything that would be harder to walk back (the school directory
      write, the institution request, the profile write itself). */
   it('still runs the check for a genuinely new registration, before anything else gets written', () => {
-    const schoolWriteAt = registerSource.indexOf('addSchoolToDirectory(')
-    const profileWriteAt = registerSource.indexOf("setDoc(doc(db, 'users', uid)")
+    const schoolWriteAt = submitSource.indexOf('addSchoolToDirectory(')
+    const profileWriteAt = submitSource.indexOf("setDoc(doc(db, 'users', uid)")
     expect(schoolWriteAt).toBeGreaterThan(-1)
     expect(profileWriteAt).toBeGreaterThan(-1)
     expect(phoneCheckAt).toBeLessThan(schoolWriteAt)
@@ -755,7 +759,7 @@ describe('T-129 — Title Case on the field labels', () => {
   })
 
   it('solo teachers have no school year to choose, unlike the institution', () => {
-    expect(registerSource).toMatch(/kind === 'institution'\s*\?[\s\S]*?label="School Year"[\s\S]*?id="reg-school-year-to"[\s\S]*?:[\s\S]*?label="Academic Calendar"/)
+    expect(registerSource).toMatch(/kind === 'institution'\s*\?[\s\S]*?label="School Year"[\s\S]*?id="reg-school-year"[\s\S]*?:[\s\S]*?label="Academic Calendar"/)
   })
 
   it('the institution seat field: Students Per Teacher, not "Students per teacher"', () => {
@@ -822,7 +826,8 @@ describe('T-129 (andecobs-170) — the seat sliders become number inputs, same f
     // it would snap back to the floor the instant it dipped below it. The
     // slider enforced its floor/cap physically; the number input enforces
     // the same floor/cap on blur instead, after the person is done typing.
-    expect(registerSource).toMatch(/const setSeat = \(key\) => \(e\) => setForm\(\(f\) => \(\{ \.\.\.f, \[key\]: e\.target\.value \}\)\)/)
+    // Since 2026-12-10 the typed value is cut to whole digits (wholeSeats), still unclamped.
+    expect(registerSource).toContain('const setSeat = (key) => (e) => setForm((f) => ({ ...f, [key]: wholeSeats(e.target.value) }))')
     expect(registerSource).toContain("const registrationPolicyQuery = useQuery")
     expect(registerSource).toContain('registrationLimits?.institution?.teacher_seats')
     expect(registerSource).toContain('registrationLimits?.institution?.students_per_teacher')
@@ -925,39 +930,31 @@ describe('Back is one shared top-left "‹ Back" link, not a button beside Next'
   })
 })
 
-describe('Institution school year (2026-12-05): chosen once, on step 3, and saved with the request', () => {
+describe('Institution school year (2026-12-10): set automatically, greyed out, saved with the request', () => {
   const step5 = registerSource.slice(registerSource.indexOf("step === 5 && kind === 'institution'"))
 
-  it('step 3 offers two linked dropdowns, not a fixed or greyed-out box', () => {
-    expect(registerSource).toContain('id="reg-school-year-from"')
-    expect(registerSource).toContain('id="reg-school-year-to"')
-    expect(registerSource).toContain('onChange={(e) => pickYear({ from: e.target.value })}')
-    expect(registerSource).toContain('onChange={(e) => pickYear({ to: e.target.value })}')
-    expect(registerSource).toContain('fromYearOptions(yearWindow)')
-    expect(registerSource).toContain('toYearOptions(yearWindow)')
-    expect(registerSource).not.toMatch(/readOnly[\s\S]{0,200}reg-school-year/)
+  it('step 3 shows one read-only, disabled field, not dropdowns', () => {
+    expect(registerSource).toMatch(/id="reg-school-year"\s+className="ak-input"\s+readOnly\s+disabled/)
+    expect(registerSource).not.toContain('reg-school-year-from')
+    expect(registerSource).not.toContain('pickYear')
   })
 
-  it('starts at the school year in progress, so past years are never offered', () => {
-    expect(registerSource).toContain('useState(() => currentSchoolYearStart())')
+  it('is the school year in progress through the next, computed from today', () => {
+    expect(registerSource).toContain('schoolYear: schoolYearValue(currentSchoolYearStart()),')
   })
 
-  it('Next refuses until a year is chosen, for institutions only', () => {
+  it('stays validated for institutions only', () => {
     expect(registerSource).toContain("(kind === 'institution' ? schoolYearError(form.schoolYear) : '')")
   })
 
-  it('step 5 no longer asks for it again, and keeps just Teachers and Students Per Teacher', () => {
+  it('step 5 does not ask for it again', () => {
     expect(step5).not.toContain('reg-school-year')
-    expect(step5).not.toContain('formatSchoolYear')
     expect(registerSource).not.toContain('formatSchoolYear')
-    const at = step5.indexOf('id="reg-teacher-seats"')
-    expect(step5.lastIndexOf('sm:grid-cols-2', at)).toBeGreaterThan(-1)
-    expect(step5.indexOf('id="reg-students-per-teacher"')).toBeGreaterThan(at)
   })
 
-  it('is saved with the subscription request as school_year, "2026-2027"', () => {
+  it('is saved with the subscription request as school_year', () => {
     const write = registerSource.slice(registerSource.indexOf("collection(db, 'subscription_requests')"))
-    expect(write.slice(0, write.indexOf("status: 'pending'"))).toContain('school_year: schoolYearValue(chosenYear.from),')
+    expect(write.slice(0, write.indexOf("status: 'pending'"))).toContain('school_year: form.schoolYear,')
   })
 })
 

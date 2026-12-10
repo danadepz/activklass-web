@@ -447,7 +447,7 @@ export function formatSchoolYear(value) {
  * `09434969549` get the same answer.
  */
 export const PHONE_IN_USE_ERROR =
-  'That phone number is already on another account. Double-check what you typed, or use a different number.'
+  'Phone number is already taken.'
 
 /**
  * A shareable https link — the attachment path beside every upload in this
@@ -729,4 +729,10 @@ export function termDatesError(next, saved = {}, today) {
 export function truncateForDisplay(value, max) {
   const text = String(value ?? '')
   return text.length > max ? `${text.slice(0, max)}…` : text
+}
+
+/** A seat count as typed, cut to the whole number before any decimal point or
+ *  other character (owner 2026-12-10: seats are whole numbers). */
+export function wholeSeats(value) {
+  return String(value ?? '').match(/^\d*/)[0]
 }
