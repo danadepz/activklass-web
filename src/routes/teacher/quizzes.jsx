@@ -15,13 +15,17 @@ import {
 } from '@/hooks/useBankedQuestions'
 import { withQuestionTopic } from '@/lib/questionBank'
 import { newQuizState } from './quizLeaveGuard'
-import { LIFECYCLE_TABS, lifecycleOf } from '@/lib/quizAttempts'
-import { describeWindow, fromQuiz } from '@/lib/deliverables'
+import { LIFECYCLE_TABS, classDeadline, hasClassDeadlines, lifecycleOf } from '@/lib/quizAttempts'
+import { describeWindow, formatDay, formatTime, fromQuiz, parseWindowDate } from '@/lib/deliverables'
+import { draftReadiness } from '@/lib/quizEditorChecks'
 import { useAuth } from '@/context/useAuth'
-import { ArrowRight, Plus, Sparkles, Trash, Edit, BookOpen, Lock, Check } from '@/components/icons'
-import { navy, navyDeep, ink, gold, goldDeep, muted, faint, green, blueText, red, line, serif, mono, sansFamily as sans } from '@/theme'
+import { ArrowRight, Plus, Trash, Edit, BookOpen, Lock } from '@/components/icons'
+import { navy, navyDeep, ink, gold, goldDeep, green, red, line, serif, mono, sansFamily as sans } from '@/theme'
 import { useTeacherClasses } from '@/hooks/useTeacherClasses'
 import { useQuizzes } from '@/hooks/useQuizzes'
+import { useQuizListAttempts } from '@/hooks/useQuizListAttempts'
+import { quizListNotes, quizListSummary, quizProgress } from '@/lib/quizListStats'
+import QuizClassPicker from './QuizClassPicker'
 import { removeQuizFromAllRecords } from '@/hooks/useQuizRecordSync'
 import { useSyllabi } from '@/hooks/useSyllabi'
 import { publishedSyllabi } from '@/lib/syllabusStatus'
@@ -38,13 +42,6 @@ import {
   questionTypeCompatibility, validateBloomAllocation,
 } from '@/lib/bloomsAllocation'
 
-const STATUS_PILL = {
-  draft: { label: 'Draft', color: muted, bg: 'rgba(14,42,92,0.06)', border: 'rgba(14,42,92,0.15)' },
-  scheduled: { label: 'Published · not open yet', color: blueText, bg: 'rgba(14,42,92,0.06)', border: 'rgba(14,42,92,0.25)' },
-  ongoing: { label: 'Ongoing', color: green, bg: 'rgba(31,138,91,0.10)', border: 'rgba(31,138,91,0.4)' },
-  closed: { label: 'Closed', color: goldDeep, bg: 'rgba(245,197,24,0.18)', border: 'rgba(245,197,24,0.5)' },
-  completed: { label: 'Completed', color: muted, bg: 'rgba(14,42,92,0.06)', border: 'rgba(14,42,92,0.15)' },
-}
 /* T-260: the pill says where the quiz is in its life, not just its stored
    status -- closed by the teacher reads Closed, past its closing time reads
    Completed. Same lifecycleOf the tabs use. */
@@ -91,6 +88,15 @@ const fieldStyle = {
   width: '100%', padding: '12px 14px', fontSize: 14, fontFamily: sans, color: ink,
   background: '#FFFFFF', border: '1.5px solid rgba(14,42,92,0.14)', borderRadius: 10,
 }
+/* The question count the Generate dialog steps through. The same range as
+   QUESTION_COUNT in lib/ai.js and the endpoint's clamp; generateQuiz
+   clamps again, so the request can never leave it. */
+const QUESTION_COUNT = { min: 1, max: 30 }
+
+/* The Generate dialog's own label and field, as the prototype draws them. */
+const PROTO_MUTED = '#4E5D78'
+const protoLabel = { display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5, fontWeight: 700, color: ink }
+const protoField = { height: 44, border: '1px solid #D5DAE5', borderRadius: 10, fontSize: 14, background: '#FFFFFF', color: ink, fontWeight: 500, width: '100%', boxSizing: 'border-box' }
 const btnModalGhost = {
   padding: '12px 20px', fontSize: 14, fontWeight: 600, fontFamily: sans, color: '#3A4A6B',
   background: '#FFFFFF', border: '1.5px solid rgba(14,42,92,0.14)', borderRadius: 10, cursor: 'pointer',
@@ -194,7 +200,6 @@ export function GenerateQuizModal({ classes, onClose, initialClassId = '', initi
     setForm(openedWithForm)
     setError(null)
   }
-  const selectStyle = { ...fieldStyle, cursor: 'pointer' }
   const bloomsSelected = BLOOMS_LEVELS.filter((b) => (form.blooms_levels ?? []).includes(b.key))
   function toggleBloom(key) {
     setForm((f) => {
@@ -213,14 +218,24 @@ export function GenerateQuizModal({ classes, onClose, initialClassId = '', initi
       }
     })
   }
-  const COUNT_OPTIONS = [5, 10, 15, 20]
   // Labelled for teachers; the keys are what /api/quizzes/generate accepts.
   const TYPE_LABELS = {
-    mcq: 'Multiple choice',
+    mcq: 'Multiple Choice',
     true_false: 'True / False',
-    short_answer: 'Short answer',
     matching: 'Matching',
+    short_answer: 'Short Answer',
     essay: 'Essay',
+  }
+  const TYPE_ORDER = Object.keys(TYPE_LABELS).filter((t) => QUIZ_TYPES.includes(t))
+  // The count steps 1 to 30, the clamp generateQuiz and the endpoint share.
+  // In Automatic the split follows it; in Manual the teacher's split stays.
+  function setCount(next) {
+    const count = Math.min(Math.max(next, QUESTION_COUNT.min), QUESTION_COUNT.max)
+    setForm((f) => ({
+      ...f,
+      count,
+      ...(f.allocation_mode === 'automatic' ? { bloom_allocation: f.blooms_levels.length > 0 && f.blooms_levels.length <= count ? automaticBloomAllocation(count, f.blooms_levels) : Object.fromEntries(BLOOMS_ORDER.map((level) => [level, 0])) } : {}),
+    }))
   }
   const toggleType = (t) =>
     setForm((f) => {
@@ -377,48 +392,87 @@ export function GenerateQuizModal({ classes, onClose, initialClassId = '', initi
     }
   }
 
+  /* What each Bloom level asks of a student, in a line, under its tile. */
+  const LEVEL_HINTS = {
+    remember: 'Recall facts, terms and steps.',
+    understand: 'Explain an idea in their own words.',
+    apply: 'Use a method on a new problem.',
+    analyze: 'Break a problem down and spot errors.',
+    evaluate: 'Judge a choice and justify it.',
+    create: 'Produce original work. Needs an essay question.',
+  }
+  /* Light to dark as the level rises; the same ramp the editor's Bloom panel uses. */
+  const LEVEL_SHADES = { remember: '#C9D6EC', understand: '#9AB2DA', apply: '#6A8DC4', analyze: '#3F68A8', evaluate: '#1E4A8A', create: navy }
+  const allocated = BLOOMS_ORDER.reduce((sum, level) => sum + Number(form.bloom_allocation[level] || 0), 0)
+  function setAllocationMode(mode) {
+    setForm((f) => ({
+      ...f,
+      allocation_mode: mode,
+      ...(mode === 'automatic' ? { bloom_allocation: f.blooms_levels.length > 0 && f.blooms_levels.length <= Number(f.count) ? automaticBloomAllocation(Number(f.count), f.blooms_levels) : Object.fromEntries(BLOOMS_ORDER.map((level) => [level, 0])) } : {}),
+    }))
+  }
+  function stepAllocation(key, delta) {
+    setForm((f) => ({
+      ...f,
+      bloom_allocation: { ...f.bloom_allocation, [key]: Math.max(1, Math.min(Number(f.count), (Number(f.bloom_allocation[key]) || 0) + delta)) },
+    }))
+  }
+  const pickedClass = classes.find((c) => c.id === selectedClassId)
+  const stepHead = (n, title, hint) => (
+    <div>
+      <div className="flex items-baseline gap-2.5">
+        <span style={{ fontSize: 12, fontWeight: 800, color: goldDeep }}>Step {n}</span>
+        <span style={{ fontSize: 15, fontWeight: 800, color: ink }}>{title}</span>
+      </div>
+      {hint && <p style={{ fontSize: 12.5, color: PROTO_MUTED, margin: '4px 0 0', lineHeight: 1.5 }}>{hint}</p>}
+    </div>
+  )
+  const segment = (on) => ({
+    minHeight: 36, padding: '0 14px', border: 0, borderRadius: 8, fontWeight: 700, fontSize: 13, cursor: 'pointer',
+    background: on ? navy : 'transparent', color: on ? '#FFFFFF' : '#3A4A6B',
+  })
+  const stepButton = { width: 44, height: 42, border: 0, background: '#FFFFFF', fontSize: 20, cursor: 'pointer', color: navy }
+  const blocked = generating || needsClass || !!allocationError || typeGuidance.some((issue) => issue.blocked)
+  const levelsLine = bloomsSelected.length === 0 ? 'None Selected' : `${bloomsSelected.length} ${bloomsSelected.length === 1 ? 'Level' : 'Levels'} Selected`
+
   return (
     <div {...overlayProps} style={{ position: 'fixed', inset: 0, background: 'rgba(14,23,51,0.55)', backdropFilter: 'blur(3px)', WebkitBackdropFilter: 'blur(3px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100, padding: 24 }}>
-      <form {...panelProps} onSubmit={generate} style={{ margin: 'auto', width: '100%', maxWidth: 1024, background: '#FFFFFF', borderRadius: 20, boxShadow: '0 40px 80px -20px rgba(14,42,92,0.45)', overflow: 'hidden', display: 'flex', flexDirection: 'column', maxHeight: '90vh' }}>
-        <div style={{ padding: '24px 28px 20px', borderBottom: '1px solid rgba(14,42,92,0.07)', display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0 }}>
-          <span style={{ width: 36, height: 36, borderRadius: 10, background: navy, color: gold, display: 'grid', placeItems: 'center', flexShrink: 0 }}>
-            <Sparkles className="h-[18px] w-[18px]" />
-          </span>
-          <h2 style={{ ...serif, fontSize: 22, margin: 0, color: ink }}>Generate Quiz with AI</h2>
+      <form {...panelProps} onSubmit={generate} style={{ margin: 'auto', width: '100%', maxWidth: 900, background: '#FFFFFF', borderRadius: 18, boxShadow: '0 24px 60px rgba(6,24,64,0.35)', overflow: 'hidden', display: 'flex', flexDirection: 'column', maxHeight: '90vh' }}>
+        <div style={{ padding: '22px 26px', background: navy, color: '#FFFFFF', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, flexShrink: 0 }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: gold }}>AI Draft · You Review Every Question</div>
+            <h2 style={{ fontSize: 24, fontWeight: 800, margin: '6px 0 0', color: '#FFFFFF' }}>Generate Questions with AI</h2>
+            <p style={{ fontSize: 13.5, color: '#DCE3F0', lineHeight: 1.55, margin: '6px 0 0' }}>
+              With a syllabus topic picked, questions stay inside its learning objectives. Nothing
+              reaches students until you review and publish it.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={generating}
+            aria-label="Close"
+            style={{ flex: 'none', width: 40, height: 40, borderRadius: 10, border: '1px solid rgba(255,255,255,0.35)', background: 'transparent', color: '#FFFFFF', fontSize: 18, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+          >
+            ×
+          </button>
         </div>
-        <div style={{ padding: '24px 28px', overflowY: 'auto' }} className="flex flex-col gap-4">
-          <p style={{ fontSize: 13.5, color: muted, lineHeight: 1.55, margin: 0 }}>
-            Builds a draft quiz from a topic. You review every question and answer key in the
-            editor before anything reaches students.
-          </p>
-          {/* The guide a teacher asked for (T-59): what each field changes, in the
-              order the form asks for it. A native <details>, folded by default
-              (owner, 2026-09-13) with the summary line visible to unfold; no component --
-              the Generate Syllabus dialog carries its own copy of the block. */}
-          <details style={{ background: 'rgba(14,42,92,0.04)', border: '1px solid rgba(14,42,92,0.08)', borderRadius: 10, padding: '10px 14px' }}>
-            <summary style={{ fontSize: 13, fontWeight: 600, color: navy, cursor: 'pointer', userSelect: 'none' }}>
-              How to get a good draft
-            </summary>
-            <ol style={{ listStyle: 'decimal', margin: '8px 0 0', paddingLeft: 18, fontSize: 12.5, color: muted, lineHeight: 1.55, display: 'grid', gap: 4 }}>
-              <li>Pick the class first — its syllabus topics fill the list below.</li>
-              <li>Pick a syllabus topic rather than typing one: the questions stay inside that topic's learning objectives, and the editor flags any that stray.</li>
-              <li>Choose how many questions, the thinking level, and the question types. Essays are marked by you.</li>
-              <li>Generate draft opens the quiz in the editor. Check each question and its key, then publish.</li>
-            </ol>
-          </details>
+        <div style={{ padding: '24px 26px', overflowY: 'auto' }} className="flex flex-col gap-6">
           {error && <AlertBox>{error}</AlertBox>}
 
           <div>
-            <label style={labelStyle}>Target Class Context</label>
-            <select className="ak-input" required value={selectedClassId} onChange={(e) => { setSelectedClassId(e.target.value); setForm(f => ({ ...f, topic_id: f.topic_id === initialTopicId ? f.topic_id : '' })) }} style={selectStyle}>
-              <option value="">— Choose a class —</option>
-              {classes.map((c) => (
-                <option key={c.id} value={c.id}>{c.section} ({c.subject})</option>
-              ))}
-            </select>
+            {stepHead(1, 'Class', 'Pick one class. The quiz is drafted for it, and its syllabus topics fill the list below.')}
+            <div style={{ marginTop: 12, maxWidth: 580 }}>
+              <QuizClassPicker
+                classes={classes}
+                value={selectedClassId}
+                placeholder="Choose a Class"
+                onChange={(id) => { setSelectedClassId(id); setForm(f => ({ ...f, topic_id: f.topic_id === initialTopicId ? f.topic_id : '' })) }}
+              />
+            </div>
             {needsClass && (
-              <p style={{ fontSize: 12, color: faint, margin: '8px 0 0', lineHeight: 1.5 }}>
-                Choose a class to unlock the rest of the form — its syllabus topics fill the list below.
+              <p role="status" style={{ fontSize: 12.5, fontWeight: 600, color: '#6B5200', margin: '10px 0 0' }}>
+                Choose a class to unlock the rest of the form.
               </p>
             )}
           </div>
@@ -426,140 +480,74 @@ export function GenerateQuizModal({ classes, onClose, initialClassId = '', initi
           {/* A native <fieldset disabled> greys and freezes every control
               inside it at once -- selects, inputs, the type chips and the
               bank checkbox -- with no per-field wiring to keep in step. */}
-          <fieldset disabled={needsClass} className="flex flex-col gap-4" style={{ margin: 0, padding: 0, border: 0, minWidth: 0, opacity: needsClass ? 0.45 : 1, pointerEvents: needsClass ? 'none' : 'auto', transition: 'opacity 150ms' }}>
-          {needsClass ? null : topics.length > 0 ? (
-            <div>
-              <label style={labelStyle}>Syllabus Topic</label>
-              <select className="ak-input" value={form.topic_id} onChange={(e) => setForm((f) => ({ ...f, topic_id: e.target.value }))} style={selectStyle}>
-                <option value="">— Describe a topic instead —</option>
-                {topics.map((t) => (
-                  <option key={t.id} value={t.id}>{t.label}</option>
-                ))}
-              </select>
-              {/* The highest-drift case: with no objectives the model has only a
-                  title to go on, and fills the gap with its own idea of the
-                  subject -- which may not be what was taught. Said before
-                  generating, because after it the flag has nothing to check. */}
-              {topicMissing && (
-                <p role="status" style={{ fontSize: 12, color: goldDeep, margin: '8px 0 0', lineHeight: 1.5 }}>
-                  The sub-module you came from is not in this class's syllabus. Pick the class it
-                  belongs to, or describe the topic below.
-                </p>
-              )}
-              {pickedTopic?.objectives.length === 0 && (
-                <p role="status" style={{ fontSize: 12, color: goldDeep, margin: '8px 0 0', lineHeight: 1.5 }}>
-                  This topic has no learning objectives written, so the AI only has its title to go on
-                  and may test things you did not teach. Add objectives on the Syllabus page first, or
-                  review the draft closely.
-                </p>
-              )}
-            </div>
-          ) : (
-            <p style={{ fontSize: 12, color: faint, margin: 0 }}>Tip: build a syllabus first and you can target its topics here.</p>
-          )}
-          {(!form.topic_id || topicMissing) && (
-            <div>
-              <label style={labelStyle}>Topic Description</label>
-              <input className="ak-input" required={!form.topic_id} placeholder="e.g. Arithmetic sequences" value={form.topic} onChange={(e) => setForm((f) => ({ ...f, topic: e.target.value }))} style={fieldStyle} />
-            </div>
-          )}
-          <div className="grid grid-cols-2 gap-3.5">
-            <div>
-              <label style={labelStyle}># Questions</label>
-              <select className="ak-input" value={form.count} onChange={(e) => setForm((f) => {
-                const count = e.target.value
-              return { ...f, count, ...(f.allocation_mode === 'automatic' ? { bloom_allocation: f.blooms_levels.length > 0 && f.blooms_levels.length <= Number(count) ? automaticBloomAllocation(Number(count), f.blooms_levels) : Object.fromEntries(BLOOMS_ORDER.map((level) => [level, 0])) } : {}) }
-              })} style={selectStyle}>
-                {COUNT_OPTIONS.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {/* Feature 2: checkboxes instead of a single <select>, so a quiz can
-              aim at more than one level. Native inputs keep keyboard and
-              screen-reader behaviour for free; the pill around each one is
-              the Question types toggle's shape, tinted rather than filled so
-              the navy tick stays visible. */}
-          <fieldset style={{ border: 'none', margin: 0, padding: 0, minWidth: 0 }}>
-            <legend style={{ ...labelStyle, padding: 0 }}>Thinking level (Bloom's)</legend>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3" style={{ marginTop: 1 }}>
-              {BLOOMS_LEVELS.map((b) => {
-                const on = (form.blooms_levels ?? []).includes(b.key)
-                return (
-                  <label
-                    key={b.key}
-                    className="flex items-center gap-2.5 transition hover:brightness-[0.98]"
-                    style={{
-                      padding: '9px 12px',
-                      borderRadius: 10,
-                      cursor: 'pointer',
-                      fontSize: 13,
-                      lineHeight: 1.3,
-                      background: on ? 'rgba(14,42,92,0.07)' : '#FFFFFF',
-                      border: `1.5px solid ${on ? navy : 'rgba(14,42,92,0.14)'}`,
-                      color: on ? navy : muted,
-                      fontWeight: on ? 700 : 600,
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={on}
-                      onChange={() => toggleBloom(b.key)}
-                      style={{ width: 16, height: 16, flexShrink: 0, accentColor: navy, cursor: 'pointer' }}
-                    />
-                    <span>
-                      <span style={{ fontVariantNumeric: 'tabular-nums', color: on ? navy : muted }}>Level {b.level}</span>
-                      {' – '}
-                      {b.label}
-                    </span>
-                  </label>
-                )
-              })}
-            </div>
-            <p role="status" style={{ fontSize: 12, fontWeight: 600, color: bloomsSelected.length ? navy : goldDeep, margin: '8px 0 0' }}>
-              {bloomsSelected.length === 0 ? (
-                'None selected — select at least one Bloom level to continue.'
-              ) : (
+          <fieldset disabled={needsClass} className="flex flex-col gap-6" style={{ margin: 0, padding: 0, border: 0, minWidth: 0, opacity: needsClass ? 0.4 : 1, pointerEvents: needsClass ? 'none' : 'auto', transition: 'opacity 150ms' }}>
+          {stepHead(2, 'What to Ask')}
+          <div className="grid gap-4 sm:grid-cols-2" style={{ marginTop: -12 }}>
+            <div className="flex flex-col gap-1.5">
+              {needsClass ? null : topics.length > 0 ? (
                 <>
-                  <Check className="mr-1 inline h-3.5 w-3.5" style={{ verticalAlign: '-2px' }} />
-                  {bloomsSelected.length === 1 ? '1 level selected' : `${bloomsSelected.length} levels selected`}: {bloomsSelected.map((b) => b.label).join(', ')}
+                  <label style={protoLabel}>
+                    Syllabus Topic
+                    <select className="ak-input" value={form.topic_id} onChange={(e) => setForm((f) => ({ ...f, topic_id: e.target.value }))} style={{ ...protoField, padding: '0 10px', cursor: 'pointer' }}>
+                      <option value="">— Describe a Topic Instead —</option>
+                      {topics.map((t) => (
+                        <option key={t.id} value={t.id}>{t.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  {pickedTopic && pickedTopic.objectives.length > 0 && (
+                    <span style={{ fontSize: 12, fontWeight: 600, color: green }}>
+                      {pickedTopic.objectives.length} learning {pickedTopic.objectives.length === 1 ? 'objective' : 'objectives'} found. Questions stay inside them.
+                    </span>
+                  )}
+                  {/* The highest-drift case: with no objectives the model has only a
+                      title to go on, and fills the gap with its own idea of the
+                      subject -- which may not be what was taught. Said before
+                      generating, because after it the flag has nothing to check. */}
+                  {pickedTopic?.objectives.length === 0 && (
+                    <span role="status" style={{ fontSize: 12, fontWeight: 600, color: goldDeep, lineHeight: 1.5 }}>
+                      This topic has no learning objectives written, so the AI only has its title to go on
+                      and may test things you did not teach. Add objectives on the Syllabus page first, or
+                      review the draft closely.
+                    </span>
+                  )}
+                  {topicMissing && (
+                    <span role="status" style={{ fontSize: 12, fontWeight: 600, color: goldDeep, lineHeight: 1.5 }}>
+                      The sub-module you came from is not in this class's syllabus. Pick the class it
+                      belongs to, or describe the topic below.
+                    </span>
+                  )}
+                  {!form.topic_id && (
+                    <span style={{ fontSize: 12, fontWeight: 600, color: PROTO_MUTED }}>
+                      Describe what was taught. Picking a syllabus topic keeps questions closer to the lesson.
+                    </span>
+                  )}
                 </>
+              ) : (
+                <p style={{ fontSize: 12, color: PROTO_MUTED, margin: 0 }}>Tip: build a syllabus first and you can target its topics here.</p>
               )}
-            </p>
-          </fieldset>
-          <div className="grid grid-cols-1 gap-3.5">
-            <label style={labelStyle}>Allocation mode
-              <select className="ak-input" value={form.allocation_mode} onChange={(e) => setForm((f) => ({ ...f, allocation_mode: e.target.value, ...(e.target.value === 'automatic' ? { bloom_allocation: f.blooms_levels.length > 0 && f.blooms_levels.length <= Number(f.count) ? automaticBloomAllocation(Number(f.count), f.blooms_levels) : Object.fromEntries(BLOOMS_ORDER.map((level) => [level, 0])) } : {}) }))} style={{ ...selectStyle, marginTop: 7 }}>
-                <option value="automatic">Automatic</option><option value="manual">Manual</option>
-              </select>
-            </label>
-          </div>
-          <section aria-label="Bloom question allocation preview" style={{ border: '1px solid rgba(14,42,92,0.12)', borderRadius: 10, padding: 12 }}>
-            <strong style={{ display: 'block', fontSize: 13, color: navy, marginBottom: 8 }}>Question allocation preview</strong>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {BLOOMS_LEVELS.map((level) => {
-                const selected = form.blooms_levels.includes(level.key)
-                const value = Number(form.bloom_allocation[level.key] ?? 0)
-                return <label key={level.key} style={{ fontSize: 12, color: selected ? ink : faint }}>
-                  {level.label}
-                  {form.allocation_mode === 'manual' && selected ? <input aria-label={`${level.label} question count`} type="number" min="1" max={form.count} step="1" value={value} onChange={(e) => setForm((f) => ({ ...f, bloom_allocation: { ...f.bloom_allocation, [level.key]: e.target.value === '' ? '' : Number(e.target.value) } }))} style={{ ...fieldStyle, padding: '6px 8px', marginTop: 3 }} /> : <span style={{ float: 'right', fontWeight: 700 }}>{value}</span>}
+              {(!form.topic_id || topicMissing) && (
+                <label style={{ ...protoLabel, marginTop: 6 }}>
+                  Topic Description
+                  <input className="ak-input" required={!form.topic_id} placeholder="e.g. Arithmetic sequences" value={form.topic} onChange={(e) => setForm((f) => ({ ...f, topic: e.target.value }))} style={{ ...protoField, padding: '0 12px' }} />
                 </label>
-              })}
+              )}
             </div>
-            <p role="status" style={{ margin: '9px 0 0', fontSize: 12, color: allocationError ? red : navy }}>
-              {allocationError ?? `${BLOOMS_ORDER.reduce((sum, level) => sum + Number(form.bloom_allocation[level] || 0), 0)} of ${form.count} questions allocated.`}
-            </p>
-          </section>
-          <p style={{ fontSize: 11.5, color: faint, margin: '-6px 0 0', lineHeight: 1.45 }}>
-            Thinking level is how hard students must think: Remembering recalls facts, Applying uses them, Creating makes something new.
-          </p>
+            <div style={protoLabel}>
+              Number of Questions
+              <div className="inline-flex items-center overflow-hidden" style={{ border: '1px solid #D5DAE5', borderRadius: 10, width: 'max-content' }}>
+                <button type="button" aria-label="Fewer Questions" disabled={Number(form.count) <= QUESTION_COUNT.min} onClick={() => setCount(Number(form.count) - 1)} style={stepButton}>−</button>
+                <div role="status" style={{ minWidth: 70, textAlign: 'center', fontSize: 15, fontWeight: 800, color: ink }}>{form.count}</div>
+                <button type="button" aria-label="More Questions" disabled={Number(form.count) >= QUESTION_COUNT.max} onClick={() => setCount(Number(form.count) + 1)} style={stepButton}>+</button>
+              </div>
+              <span style={{ fontSize: 12, fontWeight: 500, color: PROTO_MUTED }}>From {QUESTION_COUNT.min} to {QUESTION_COUNT.max}.</span>
+            </div>
+          </div>
 
           <div>
-            <label style={labelStyle}>Question Types</label>
-            <div className="flex flex-wrap gap-2 mt-1">
-              {QUIZ_TYPES.map((t) => {
+            <div style={{ fontSize: 12.5, fontWeight: 700, color: ink }}>Question Types</div>
+            <div className="flex flex-wrap gap-2" style={{ marginTop: 8 }}>
+              {TYPE_ORDER.map((t) => {
                 const on = form.types.includes(t)
                 return (
                   <button
@@ -568,46 +556,125 @@ export function GenerateQuizModal({ classes, onClose, initialClassId = '', initi
                     onClick={() => toggleType(t)}
                     aria-pressed={on}
                     className="transition hover:brightness-105"
-                    style={{
-                      fontSize: 12.5,
-                      fontWeight: 600,
-                      padding: '6px 12px',
-                      borderRadius: 999,
-                      cursor: 'pointer',
-                      background: on ? navy : '#FFFFFF',
-                      color: on ? gold : muted,
-                      border: `1px solid ${on ? navy : 'rgba(14,42,92,0.16)'}`,
-                    }}
+                    style={{ fontSize: 13, fontWeight: 700, minHeight: 38, padding: '0 14px', borderRadius: 999, cursor: 'pointer', background: on ? navy : '#FFFFFF', color: on ? '#FFFFFF' : ink, border: `1px solid ${on ? navy : '#D5DAE5'}` }}
                   >
                     {TYPE_LABELS[t] ?? t}
                   </button>
                 )
               })}
             </div>
-            <p style={{ fontSize: 11.5, color: faint, margin: '8px 0 0' }}>
-              Essays are graded by you, not auto-marked.
-            </p>
-            {typeGuidance.map((issue) => <p key={issue.level} role="status" style={{ fontSize: 11.5, color: issue.blocked ? red : muted, margin: '6px 0 0' }}>{issue.message}</p>)}
           </div>
 
-          <div>
-            <label style={labelStyle}>Extra context for the AI (optional)</label>
+          {/* Checkboxes, so a quiz can aim at more than one level. Native
+              inputs keep keyboard and screen-reader behaviour for free; each
+              tile is a label around its checkbox, so the whole tile toggles it. */}
+          <fieldset style={{ border: 'none', margin: 0, padding: 0, minWidth: 0 }}>
+            <div className="flex flex-wrap items-baseline justify-between gap-3">
+              <legend style={{ padding: 0, fontSize: 15, fontWeight: 800, color: ink, float: 'left' }}>Thinking Levels (Bloom's Taxonomy)</legend>
+              <span role="status" style={{ fontSize: 12.5, fontWeight: 800, color: bloomsSelected.length ? navy : red }}>{levelsLine}</span>
+            </div>
+            <p style={{ clear: 'both', fontSize: 12.5, color: PROTO_MUTED, margin: '4px 0 0', lineHeight: 1.5 }}>
+              Pick the levels the quiz should test. Lower levels check recall; higher levels ask students to reason and create.
+            </p>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3" style={{ marginTop: 12 }}>
+              {BLOOMS_LEVELS.map((b) => {
+                const on = (form.blooms_levels ?? []).includes(b.key)
+                return (
+                  <label
+                    key={b.key}
+                    className="flex items-start gap-3 transition hover:brightness-[0.98]"
+                    style={{ padding: '12px 14px', borderRadius: 12, cursor: 'pointer', background: on ? '#F3F6FC' : '#FFFFFF', border: `2px solid ${on ? navy : '#E3E6EE'}` }}
+                  >
+                    <input type="checkbox" checked={on} onChange={() => toggleBloom(b.key)} className="sr-only" />
+                    <span aria-hidden style={{ flexShrink: 0, width: 34, height: 34, borderRadius: 9, display: 'grid', placeItems: 'center', fontWeight: 800, fontSize: 14, background: on ? LEVEL_SHADES[b.key] : '#EEF1F7', color: on ? (b.level >= 3 ? '#FFFFFF' : navy) : '#5A6B82' }}>
+                      {b.level}
+                    </span>
+                    <span style={{ minWidth: 0 }}>
+                      <span style={{ display: 'block', fontSize: 14, fontWeight: 800, color: ink }}>
+                        <span className="sr-only">Level {b.level} – </span><span>{b.label}</span>
+                      </span>
+                      <span style={{ display: 'block', fontSize: 12, color: PROTO_MUTED, marginTop: 2, lineHeight: 1.4 }}>{LEVEL_HINTS[b.key]}</span>
+                    </span>
+                  </label>
+                )
+              })}
+            </div>
+          </fieldset>
+
+          <section aria-label="Question Split" style={{ border: '1px solid #E3E6EE', borderRadius: 14, padding: 18, background: '#FAFAF6' }}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div style={{ fontSize: 15, fontWeight: 800, color: ink }}>Question Split</div>
+                <div style={{ fontSize: 12.5, color: PROTO_MUTED, marginTop: 2 }}>How many questions each level gets.</div>
+              </div>
+              <div role="group" aria-label="Split Mode" className="inline-flex gap-1" style={{ background: '#EEF1F7', borderRadius: 11, padding: 4 }}>
+                <button type="button" aria-pressed={form.allocation_mode === 'automatic'} onClick={() => setAllocationMode('automatic')} style={segment(form.allocation_mode === 'automatic')}>Automatic</button>
+                <button type="button" aria-pressed={form.allocation_mode === 'manual'} onClick={() => setAllocationMode('manual')} style={segment(form.allocation_mode === 'manual')}>Manual</button>
+              </div>
+            </div>
+            <div aria-hidden className="flex overflow-hidden" style={{ height: 14, borderRadius: 999, background: '#EEF1F7', marginTop: 16 }}>
+              {BLOOMS_ORDER.map((level) => {
+                const value = Number(form.bloom_allocation[level] || 0)
+                if (!value) return null
+                return <div key={level} style={{ height: 14, width: `${(value / Math.max(allocated, Number(form.count))) * 100}%`, background: LEVEL_SHADES[level] }} />
+              })}
+            </div>
+            <div className="flex flex-col" style={{ marginTop: 10 }}>
+              {BLOOMS_LEVELS.map((level) => {
+                const selected = form.blooms_levels.includes(level.key)
+                const value = Number(form.bloom_allocation[level.key] ?? 0)
+                const editable = form.allocation_mode === 'manual' && selected
+                return (
+                  <div key={level.key} className="grid items-center gap-3" style={{ gridTemplateColumns: '22px minmax(120px, 170px) minmax(0, 1fr) 130px', padding: '9px 0', borderBottom: '1px solid #EEF0F4', opacity: selected ? 1 : 0.4 }}>
+                    <span aria-hidden style={{ width: 14, height: 14, borderRadius: 4, background: LEVEL_SHADES[level.key] }} />
+                    <span style={{ fontSize: 13.5, fontWeight: 700, color: ink }}>Level {level.level} · {level.label}</span>
+                    <span aria-hidden style={{ height: 8, borderRadius: 999, background: '#EEF1F7', overflow: 'hidden' }}>
+                      <span style={{ display: 'block', height: 8, borderRadius: 999, width: `${Math.min(100, (value / Math.max(1, Number(form.count))) * 100)}%`, background: LEVEL_SHADES[level.key] }} />
+                    </span>
+                    {editable ? (
+                      <span className="inline-flex items-center overflow-hidden" style={{ justifySelf: 'end', border: '1px solid #D5DAE5', borderRadius: 9, background: '#FFFFFF' }}>
+                        <button type="button" aria-label={`Fewer ${level.label} Questions`} onClick={() => stepAllocation(level.key, -1)} style={{ width: 34, height: 32, border: 0, background: '#FFFFFF', fontSize: 17, color: navy, cursor: 'pointer' }}>−</button>
+                        <span style={{ minWidth: 36, textAlign: 'center', fontWeight: 800, fontSize: 14, color: ink }}>{value}</span>
+                        <button type="button" aria-label={`More ${level.label} Questions`} onClick={() => stepAllocation(level.key, 1)} style={{ width: 34, height: 32, border: 0, background: '#FFFFFF', fontSize: 17, color: navy, cursor: 'pointer' }}>+</button>
+                      </span>
+                    ) : (
+                      <span style={{ justifySelf: 'end', fontWeight: 800, fontSize: 15, color: navy }}>{value}</span>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+            <p role="status" style={{ margin: '12px 0 0', fontSize: 13, fontWeight: 700, color: allocationError ? red : green }}>
+              {allocationError ?? `${allocated} of ${form.count} Questions Split`}
+            </p>
+          </section>
+
+          {typeGuidance.length > 0 && (
+            <div role="status" style={{ borderRadius: 12, padding: '14px 16px', background: '#FFF8DB', border: '1px solid #F1E2A6' }}>
+              <div style={{ fontSize: 13.5, fontWeight: 800, color: '#6B5200' }}>Notes on Question Types</div>
+              <ul style={{ margin: '8px 0 0', paddingLeft: 18, listStyle: 'disc', display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5, lineHeight: 1.45 }}>
+                {typeGuidance.map((issue) => <li key={issue.level} style={{ color: issue.blocked ? red : '#4A3A00' }}>{issue.message}</li>)}
+              </ul>
+            </div>
+          )}
+
+          <label style={protoLabel}>
+            Extra Context for the AI (Optional)
             <textarea
               rows={2}
               placeholder="e.g. Emphasize word problems, avoid trick questions"
               value={form.extra_context}
               onChange={(e) => setForm((f) => ({ ...f, extra_context: e.target.value }))}
-              style={{ ...fieldStyle, resize: 'vertical' }}
+              style={{ ...protoField, height: 'auto', padding: '10px 12px', resize: 'vertical' }}
             />
-            <p style={{ fontSize: 11.5, color: faint, margin: '8px 0 0', lineHeight: 1.45 }}>
-              Say what to focus on or leave out; the more specific, the closer the draft. This
-              shapes the draft only — it is not shown to students.
-            </p>
-          </div>
+            <span style={{ fontSize: 12, fontWeight: 500, color: PROTO_MUTED, lineHeight: 1.45 }}>
+              Say what to focus on or leave out. This shapes the draft only and is not shown to students.
+            </span>
+          </label>
 
           {/* The bank is a paid-plan feature: a trial sees the option, greyed,
               and the generation itself goes ahead without banking. */}
-          <label className="flex items-start gap-2.5" style={{ borderTop: '1px solid rgba(14,42,92,0.07)', paddingTop: 16, cursor: locks.quizBank ? 'not-allowed' : 'pointer', opacity: locks.quizBank ? 0.55 : 1 }}>
+          <label className="flex items-start gap-2.5" style={{ borderTop: '1px solid #E3E6EE', paddingTop: 16, cursor: locks.quizBank ? 'not-allowed' : 'pointer', opacity: locks.quizBank ? 0.55 : 1 }}>
             <input
               type="checkbox"
               checked={form.save_to_bank && !locks.quizBank}
@@ -617,9 +684,9 @@ export function GenerateQuizModal({ classes, onClose, initialClassId = '', initi
             />
             <span>
               <span style={{ display: 'block', fontSize: 13, fontWeight: 600, color: ink }}>
-                Also save these to my Quiz Bank
+                Also Save These to My Quiz Bank
               </span>
-              <span style={{ display: 'block', fontSize: 11.5, color: faint, marginTop: 2 }}>
+              <span style={{ display: 'block', fontSize: 12, color: PROTO_MUTED, marginTop: 2 }}>
                 Filed under this topic once you save the quiz. Questions already in your bank are skipped.
               </span>
             </span>
@@ -627,21 +694,23 @@ export function GenerateQuizModal({ classes, onClose, initialClassId = '', initi
           {locks.quizBank && <PaidPlanHint style={{ marginTop: 8 }} />}
           </fieldset>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 12, padding: '16px 28px', borderTop: '1px solid rgba(14,42,92,0.07)', background: 'rgba(14,42,92,0.02)', flexShrink: 0 }}>
+        <div className="flex flex-wrap items-center justify-end gap-2.5" style={{ padding: '16px 26px', borderTop: '1px solid #E3E6EE', background: '#FAFAF6', flexShrink: 0 }}>
+          <span className="mr-auto" style={{ fontSize: 12.5, color: PROTO_MUTED }}>
+            {pickedClass ? `Draft for ${pickedClass.subject ? `${pickedClass.section} · ${pickedClass.subject}` : pickedClass.section}${pickedTopic ? ` · ${pickedTopic.label}` : ''}` : 'No class chosen yet.'}
+          </span>
           <button
             type="button"
             onClick={clearForm}
             disabled={generating || isUntouched}
-            className="mr-auto text-sm text-slate-500 underline-offset-2 hover:text-slate-700 hover:underline disabled:opacity-40 disabled:hover:no-underline"
+            className="text-sm text-slate-500 underline-offset-2 hover:text-slate-700 hover:underline disabled:opacity-40 disabled:hover:no-underline"
           >
             Clear Form
           </button>
-          <button type="button" onClick={onClose} disabled={generating} className="transition hover:brightness-105 disabled:opacity-50" style={btnModalGhost}>
+          <button type="button" onClick={onClose} disabled={generating} className="transition hover:brightness-105 disabled:opacity-50" style={{ minHeight: 44, padding: '0 18px', borderRadius: 10, border: '1px solid #D5DAE5', background: '#FFFFFF', fontWeight: 700, fontSize: 14, color: navy, cursor: 'pointer' }}>
             Cancel
           </button>
-          <button type="submit" disabled={generating || needsClass || !!allocationError || typeGuidance.some((issue) => issue.blocked)} className="transition hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed" style={btnModalPrimary}>
-            {generating ? 'Generating…' : 'Generate draft'}
-            <GoldArrow />
+          <button type="submit" disabled={blocked} className="transition hover:brightness-105 disabled:cursor-not-allowed" style={{ minHeight: 44, padding: '0 22px', borderRadius: 10, border: 0, fontWeight: 800, fontSize: 14, cursor: 'pointer', background: blocked ? '#D5DAE5' : gold, color: blocked ? '#5A6B82' : ink }}>
+            {generating ? 'Generating…' : needsClass ? 'Choose a Class First' : `Generate ${form.count} Questions`}
           </button>
         </div>
         {generating && (
@@ -751,7 +820,82 @@ export function CreateQuizModal({ classes, onClose }) {
   )
 }
 
-function QuizCard({ quiz, classes, onDelete }) {
+/* The row as the prototype draws it: the coloured edge and the pill say where
+   the quiz is in its life; the pill's own words are the prototype's (Open,
+   Opens Soon), the key is still statusPillKey's. */
+const CARD_STATUS = {
+  draft: { label: 'Draft', accent: gold, bg: '#FFF6D1', fg: '#6B5200' },
+  scheduled: { label: 'Opens Soon', accent: '#1E6FB0', bg: '#E6F0FA', fg: '#1E5A8F' },
+  ongoing: { label: 'Open', accent: green, bg: '#E3F4EC', fg: '#166534' },
+  closed: { label: 'Closed', accent: '#5A6B82', bg: '#EEF1F7', fg: '#3A4A6B' },
+  completed: { label: 'Completed', accent: '#5A6B82', bg: '#EEF1F7', fg: '#3A4A6B' },
+}
+const CHIP = {
+  navy: { background: '#EEF1F7', color: navy },
+  gold: { background: '#FFF6D1', color: '#6B5200' },
+  red: { background: '#FDECEA', color: '#9B2C20' },
+}
+const chipStyle = (tone) => ({ fontSize: 12, fontWeight: 600, padding: '4px 9px', borderRadius: 8, ...CHIP[tone] })
+const cardButton = { minHeight: 40, padding: '0 14px', borderRadius: 10, fontWeight: 700, fontSize: 13, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', cursor: 'pointer' }
+const cardSecondary = { ...cardButton, border: '1px solid #D5DAE5', background: '#FFFFFF', color: navy }
+const cardPrimary = { ...cardButton, border: 0, background: navy, color: '#FFFFFF' }
+
+/** "2 days", "5 hours", "under an hour" until `ms`. */
+function timeUntil(ms, now = Date.now()) {
+  const hours = (ms - now) / 3600000
+  if (hours >= 24) { const d = Math.round(hours / 24); return `${d} ${d === 1 ? 'day' : 'days'}` }
+  if (hours >= 1) { const h = Math.round(hours); return `${h} ${h === 1 ? 'hour' : 'hours'}` }
+  return 'under an hour'
+}
+
+/** A Firestore timestamp, a Date or an ISO string, as a Date; null otherwise. */
+function asDate(value) {
+  if (!value) return null
+  const d = typeof value.toDate === 'function' ? value.toDate() : new Date(value)
+  return Number.isNaN(d.getTime()) ? null : d
+}
+
+/* The block on the right of a row: one figure and its bar, by lifecycle.
+   Submitted of expected while it is open, when it opens before then, the class
+   average once it is over, and how ready a draft is to publish. `progress` is
+   undefined while the attempts load, so the block says nothing it cannot
+   vouch for yet. */
+function QuizProgress({ quiz, progress }) {
+  const phase = lifecycleOf(quiz)
+  let label, text, pct = 0, bar = green, aria = null
+  if (phase === 'draft') {
+    const { done, total } = draftReadiness(quiz)
+    label = 'Ready to Publish'; text = `${done} of ${total}`; pct = (done / total) * 100; bar = gold
+  } else if (phase === 'scheduled') {
+    const opens = parseWindowDate(quiz.opens_at)
+    label = 'Opens In'; text = opens ? timeUntil(opens.getTime()) : '—'; bar = '#1E6FB0'
+  } else if (!progress) {
+    label = phase === 'past' ? 'Class Average' : 'Submitted'; text = 'Loading progress…'
+  } else if (progress.expected === 0) {
+    label = 'Submitted'; text = 'No students assigned yet'
+  } else if (phase === 'past') {
+    label = 'Class Average'; bar = navy
+    text = progress.average === null ? 'No marks yet' : `${progress.average}%`
+    pct = progress.average ?? 0
+  } else {
+    label = 'Submitted'; text = `${progress.submitted} of ${progress.expected}`
+    pct = (progress.submitted / progress.expected) * 100
+    aria = `${progress.submitted} of ${progress.expected} students submitted`
+  }
+  return (
+    <>
+      <div className="flex items-baseline justify-between gap-3" style={{ fontSize: 12.5 }}>
+        <span style={{ color: '#4E5D78', fontWeight: 600 }}>{label}</span>
+        <strong style={{ color: ink }}>{text}</strong>
+      </div>
+      <div role={aria ? 'img' : undefined} aria-label={aria ?? undefined} aria-hidden={aria ? undefined : true} style={{ height: 8, marginTop: 8, background: '#EEF1F7', borderRadius: 999, overflow: 'hidden' }}>
+        <div style={{ width: `${Math.round(pct)}%`, height: 8, background: bar, borderRadius: 999 }} />
+      </div>
+    </>
+  )
+}
+
+export function QuizCard({ quiz, classes, onDelete, progress }) {
   const [removeQuiz, removing] = useAsyncAction(() => onDelete(quiz.id))
   // Nothing in this client writes question_count / total_points -- only the Flask
   // model does, and quizzes are Firestore-direct here. Derive both from the
@@ -759,7 +903,9 @@ function QuizCard({ quiz, classes, onDelete }) {
   // exists (a quiz that came through the backend).
   const count = quiz.question_count ?? (quiz.questions?.length ?? 0)
   const points = quiz.total_points ?? totalPoints(quiz.questions)
-  const s = STATUS_PILL[statusPillKey(quiz)] ?? STATUS_PILL.draft
+  const pillKey = statusPillKey(quiz)
+  const s = CARD_STATUS[pillKey] ?? CARD_STATUS.draft
+  const phase = lifecycleOf(quiz)
   const isAi = quiz.generated_by === 'ai_generated'
   const isRemediation = typeof quiz.remediation_plan_id === 'string'
   const remediationLabel = quiz.remediation_stage === 'guided_practice' ? 'Remediation · Guided Practice'
@@ -768,78 +914,102 @@ function QuizCard({ quiz, classes, onDelete }) {
   const remediationStatus = quiz.remediation_status === 'ready' ? 'Ready — awaiting remediation publication'
     : quiz.status === 'published' || quiz.status === 'closed' ? 'Published remediation' : 'Draft'
   const remediationClassId = quiz.class_ids?.[0] ?? quiz.class_id
-  // The same sentence the student's dashboard and class page print for this
-  // window (lib/deliverables.js), so "Due Fri 19 Sep, 11:59 PM" here is
-  // exactly what they read. The pill beside it is the teacher's status; this
-  // is the date. classId only feeds the href, which the card does not use.
-  const window = describeWindow(fromQuiz(quiz, { classId: quiz.class_ids?.[0] ?? '' }))
 
   const assignedClasses = classes.filter((c) => (quiz.class_ids ?? []).includes(c.id))
+  // The same sentence the student's dashboard and class page print for this
+  // window (lib/deliverables.js), so "Due Fri 19 Sep, 11:59 PM" here is
+  // exactly what they read. With a deadline per class there is no one
+  // sentence true for every class: the line names the class that closes
+  // first, a chip says the deadlines differ, and the tooltip lists each one.
+  const perClassDeadlines = hasClassDeadlines(quiz)
+  const firstToClose = perClassDeadlines
+    ? [...assignedClasses].sort((a, b) => (classDeadline(quiz, a.id) ?? '\uffff').localeCompare(classDeadline(quiz, b.id) ?? '\uffff'))[0]
+    : null
+  const editedAt = phase === 'draft' ? asDate(quiz.updated_at) : null
+  const when = editedAt
+    ? `Edited ${formatDay(editedAt)}, ${formatTime(editedAt)}`
+    : firstToClose
+      ? `${firstToClose.section || firstToClose.id}: ${describeWindow(fromQuiz(quiz, { classId: firstToClose.id }))}`
+      : describeWindow(fromQuiz(quiz, { classId: quiz.class_ids?.[0] ?? '' }))
+  const windowTitle = perClassDeadlines
+    ? assignedClasses.map((c) => `${c.section || c.id}: ${describeWindow(fromQuiz(quiz, { classId: c.id }))}`).join('\n')
+    : "What students read for this quiz's window"
+  // A quiz given to specific students says how many, so a five-student
+  // make-up never reads like a whole-class quiz.
+  const onlyFor = Array.isArray(quiz.assigned_to) ? quiz.assigned_to.length : null
+  const subjects = [...new Set(assignedClasses.map((c) => c.subject).filter(Boolean))]
+  const topicLine = [...subjects, quiz.topic_label].filter(Boolean).join(' · ')
+  const published = quiz.status === 'published' || quiz.status === 'closed'
+  const quizHref = `/teacher/quizzes/${quiz.id}`
+  const remediationHref = isRemediation && !published
+    ? `/teacher/classes/${remediationClassId}/scaffolds?editPlan=${encodeURIComponent(quiz.remediation_plan_id)}`
+    : quizHref
 
   return (
-    <div
-      className="ak-card-hov block relative bg-white rounded-xl border border-slate-200 p-5 hover:shadow-md transition"
+    <article
+      className="ak-card-hov relative flex flex-wrap items-center bg-white transition hover:shadow-md"
+      style={{ gap: 18, padding: '18px 20px', borderRadius: 14, border: '1px solid #E3E6EE', borderLeft: `5px solid ${s.accent}` }}
     >
-      <div className="flex items-center justify-between gap-2" style={{ marginBottom: 10 }}>
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <span style={{ display: 'inline-flex', alignItems: 'center', padding: '3px 10px', fontSize: 11, fontWeight: 700, color: s.color, background: s.bg, border: `1px solid ${s.border}`, borderRadius: 999 }}>
+      <div style={{ flex: '999 1 380px', minWidth: 0 }}>
+        <div className="flex flex-wrap items-center gap-2">
+          <span style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', padding: '3px 9px', borderRadius: 999, background: s.bg, color: s.fg }}>
             {isRemediation ? remediationStatus : s.label}
           </span>
-          <span title="What students read for this quiz's window" style={{ display: 'inline-flex', alignItems: 'center', padding: '3px 10px', fontSize: 11, fontWeight: 600, color: muted, background: 'rgba(14,42,92,0.04)', border: '1px solid rgba(14,42,92,0.12)', borderRadius: 999 }}>
-            {window}
-          </span>
+          {topicLine && <span style={{ fontSize: 12.5, color: '#4E5D78' }}>{topicLine}</span>}
         </div>
-        <div className="flex items-center gap-2">
-          {isAi && (
-            <span className="inline-flex items-center gap-1" style={{ ...mono, fontSize: 11, color: blueText, fontWeight: 600 }}>
-              <Sparkles className="h-3 w-3" /> AI
-            </span>
+        <Link to={isRemediation ? remediationHref : quizHref} style={{ display: 'block', marginTop: 6, fontSize: 17, fontWeight: 800, color: ink, textDecoration: 'none', lineHeight: 1.3 }}>
+          {quiz.title}
+        </Link>
+        <div className="flex flex-wrap gap-1.5" style={{ marginTop: 10 }}>
+          {assignedClasses.length === 0 ? (
+            <span data-chip="class" style={chipStyle('red')}>No Class Yet</span>
+          ) : (
+            assignedClasses.map((c) => (
+              /* Section alone ("Newton") does not say what the quiz is for (T-36). */
+              <span key={c.id} data-chip="class" style={chipStyle('navy')}>{c.subject ? `${c.section} · ${c.subject}` : c.section}</span>
+            ))
           )}
-          {!isRemediation && <button
-            onClick={removeQuiz}
-            disabled={removing}
-            title="Delete quiz"
-            aria-label="Delete quiz"
-            className="text-red-500 hover:text-red-700 hover:bg-red-50 p-1 rounded transition disabled:opacity-40"
-          >
-            <Trash className="h-4 w-4" />
-          </button>}
+          {perClassDeadlines && <span title={windowTitle} style={chipStyle('gold')}>Deadline Differs by Class</span>}
+          {onlyFor !== null && <span style={chipStyle('gold')}>{onlyFor} {onlyFor === 1 ? 'Student' : 'Students'} Only</span>}
+          <span data-chip="size" style={chipStyle('navy')}>{count} {count === 1 ? 'Question' : 'Questions'} · {points} pts</span>
+          {quiz.attempts_unlimited && <span style={chipStyle('navy')}>Unlimited Attempts</span>}
+          {progress?.toMark > 0 && <span style={chipStyle('red')}>{progress.toMark} to Mark</span>}
+          {isAi && <span style={chipStyle('navy')}>AI-Generated</span>}
+          {isRemediation && <span style={chipStyle('gold')}>{remediationLabel}</span>}
         </div>
       </div>
-      {isRemediation && <span className="mb-1 inline-flex rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[10px] font-bold text-amber-900">{remediationLabel}</span>}
-      <div style={{ fontSize: 16, fontWeight: 700, color: ink, lineHeight: 1.3 }}>{quiz.title}</div>
 
-      <div className="mt-3 flex flex-wrap gap-1.5">
-        {assignedClasses.length === 0 ? (
-          <span className="text-xs text-slate-400 bg-slate-50 px-2 py-0.5 rounded border border-slate-100">Not assigned</span>
+      <div style={{ flex: '1 1 220px', minWidth: 200 }}>
+        <QuizProgress quiz={quiz} progress={progress} />
+        <div title={perClassDeadlines ? windowTitle : undefined} style={{ fontSize: 12, color: '#4E5D78', marginTop: 8 }}>{when}</div>
+      </div>
+
+      <div className="flex items-center gap-2" style={{ flex: 'none' }}>
+        {isRemediation ? (
+          <Link to={remediationHref} style={cardPrimary}>{published ? 'View Results' : 'Open Remediation'}</Link>
+        ) : phase === 'draft' ? (
+          <>
+            <button type="button" onClick={removeQuiz} disabled={removing} className="disabled:opacity-40" style={cardSecondary}>Delete</button>
+            <Link to={quizHref} style={cardPrimary}>Continue</Link>
+          </>
         ) : (
-          assignedClasses.map((c) => (
-            /* Section alone ("Newton") does not say what the quiz is for.
-               Same ` · ` form the Assign modal above already uses. */
-            <span key={c.id} className="text-xs font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
-              {c.subject ? `${c.section} · ${c.subject}` : c.section}
-            </span>
-          ))
+          <>
+            <button
+              type="button"
+              onClick={removeQuiz}
+              disabled={removing}
+              title="Delete quiz"
+              aria-label="Delete quiz"
+              className="rounded p-1.5 text-red-500 transition hover:bg-red-50 hover:text-red-700 disabled:opacity-40"
+            >
+              <Trash className="h-4 w-4" />
+            </button>
+            <Link to={quizHref} style={cardSecondary}>Edit Settings</Link>
+            <Link to={`${quizHref}#results`} style={cardPrimary}>Results</Link>
+          </>
         )}
       </div>
-
-      <div className="flex items-center gap-4" style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid rgba(14,42,92,0.07)' }}>
-        <div>
-          <div style={{ fontSize: 10.5, fontWeight: 700, color: faint, letterSpacing: '0.06em', textTransform: 'uppercase' }}>Items</div>
-          <div style={{ ...mono, fontSize: 14, fontWeight: 700, color: ink, marginTop: 2 }}>{count}</div>
-        </div>
-        <div>
-          <div style={{ fontSize: 10.5, fontWeight: 700, color: faint, letterSpacing: '0.06em', textTransform: 'uppercase' }}>Points</div>
-          <div style={{ ...mono, fontSize: 14, fontWeight: 700, color: ink, marginTop: 2 }}>{points}</div>
-        </div>
-        {isRemediation
-          ? <Link to={quiz.status === 'published' || quiz.status === 'closed'
-            ? `/teacher/quizzes/${quiz.id}`
-            : `/teacher/classes/${remediationClassId}/scaffolds?editPlan=${encodeURIComponent(quiz.remediation_plan_id)}`}
-          style={{ ...mono, marginLeft: 'auto', fontSize: 12, fontWeight: 700, color: navy, textDecoration: 'none' }} className="hover:underline">{quiz.status === 'published' || quiz.status === 'closed' ? 'View Results' : 'Open Remediation'}</Link>
-          : <Link to={`/teacher/quizzes/${quiz.id}`} style={{ ...mono, marginLeft: 'auto', fontSize: 12, fontWeight: 700, color: navy, textDecoration: 'none' }} className="hover:underline">Open</Link>}
-      </div>
-    </div>
+    </article>
   )
 }
 
@@ -1438,6 +1608,8 @@ export default function QuizzesIndexPage() {
   const { profile } = useAuth()
   // Ongoing first: it is the only tab that can need attention today.
   const [filter, setFilter] = useState('ongoing')
+  const [search, setSearch] = useState('')
+  const [classFilter, setClassFilter] = useState('')
   const [activeTab, setActiveTab] = useState('quizzes') // 'quizzes' or 'bank'
   const { locks } = useMySubscription()
   const [showCreate, setShowCreate] = useState(false)
@@ -1452,6 +1624,9 @@ export default function QuizzesIndexPage() {
 
   // Fetch quizzes
   const { data: sqliteQuizzes, isLoading, refetch } = useQuizzes()
+  // Every attempt in the teacher's classes, for each card's progress and the
+  // To Mark count. Loads after the list; until then the cards say so.
+  const { data: classAttempts } = useQuizListAttempts(classes)
 
   // Fetch syllabi for the Quiz Bank structure. A draft syllabus is not offered
   // here (owner decision 2026-12-07): it is unfinished and applied to no class.
@@ -1523,8 +1698,27 @@ export default function QuizzesIndexPage() {
   }
   counts.all = sqliteQuizzes.length
 
+  const progressById = classAttempts
+    ? Object.fromEntries(sqliteQuizzes.map((q) => [q.id, quizProgress({ quiz: q, classes: classes ?? [], attempts: classAttempts })]))
+    : null
+  const summary = quizListSummary({ quizzes: sqliteQuizzes, progressById })
+
+  const needle = search.trim().toLowerCase()
   const filteredQuizzes = sqliteQuizzes.filter(
-    (q) => filter === 'all' || lifecycleOf(q) === filter,
+    (q) => (filter === 'all' || lifecycleOf(q) === filter)
+      && (!needle || (q.title ?? '').toLowerCase().includes(needle))
+      && (!classFilter || (q.class_ids ?? []).includes(classFilter)),
+  )
+  const narrowed = !!needle || !!classFilter
+
+  const notes = quizListNotes({ quizzes: sqliteQuizzes, progressById })
+  const nextClosing = notes.nextClosingMs === null ? null : new Date(notes.nextClosingMs)
+  const stat = (label, value, note, color = ink) => (
+    <div style={{ background: '#FFFFFF', border: '1px solid #E3E6EE', borderRadius: 14, padding: '16px 18px', boxShadow: '0 6px 20px rgba(14,42,92,0.08)' }}>
+      <div style={{ fontSize: 12.5, fontWeight: 600, color: '#4E5D78' }}>{label}</div>
+      <div style={{ fontSize: 28, fontWeight: 800, color, marginTop: 4, lineHeight: 1.2 }}>{value}</div>
+      <div style={{ fontSize: 12, color: '#4E5D78' }}>{note}</div>
+    </div>
   )
 
   return (
@@ -1556,23 +1750,19 @@ export default function QuizzesIndexPage() {
       </div>
 
       {/* Tab Switcher */}
-      <div className="flex border-b border-slate-200">
+      <div className="inline-flex rounded-xl bg-white p-1" style={{ border: `1px solid ${line}` }}>
         <button
           onClick={() => setActiveTab('quizzes')}
-          className={`px-4 py-2 text-sm font-semibold border-b-2 transition ${
-            activeTab === 'quizzes'
-              ? 'border-[#0E2A5C] text-[#0E2A5C]'
-              : 'border-transparent text-slate-500 hover:text-slate-800'
+          className={`rounded-lg px-4 py-2 text-sm font-bold transition ${
+            activeTab === 'quizzes' ? 'bg-[#0E2A5C] text-white' : 'text-slate-500 hover:text-slate-800'
           }`}
         >
           Quizzes
         </button>
         <button
           onClick={() => setActiveTab('bank')}
-          className={`px-4 py-2 text-sm font-semibold border-b-2 transition ${
-            activeTab === 'bank'
-              ? 'border-[#0E2A5C] text-[#0E2A5C]'
-              : 'border-transparent text-slate-500 hover:text-slate-800'
+          className={`rounded-lg px-4 py-2 text-sm font-bold transition ${
+            activeTab === 'bank' ? 'bg-[#0E2A5C] text-white' : 'text-slate-500 hover:text-slate-800'
           }`}
         >
           Quiz Bank{locks.quizBank && <Lock aria-hidden className="h-3 w-3 inline-block ml-1 -mb-0.5" />}
@@ -1581,39 +1771,76 @@ export default function QuizzesIndexPage() {
 
       {activeTab === 'quizzes' ? (
         <>
-          <div className="flex items-center gap-1.5 border-b border-slate-100 pb-2">
-            {FILTERS.map((f) => (
-              <button
-                key={f}
-                onClick={() => setFilter(f)}
-                title={FILTER_HINTS[f]}
-                className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
-                  filter === f
-                    ? 'bg-[#0E2A5C] text-white shadow-sm'
-                    : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
-                }`}
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {stat('Open Now', summary.openNow, summary.openNow ? `across ${notes.openClasses} ${notes.openClasses === 1 ? 'class' : 'classes'}` : 'none open right now')}
+            {stat('Closing in 48 Hours', summary.closingSoon, nextClosing ? `next ${formatDay(nextClosing)}, ${formatTime(nextClosing)}` : 'nothing due soon', summary.closingSoon ? goldDeep : ink)}
+            {/* Attempts waiting on essay marking, the same count each row's "to Mark" chip adds up. */}
+            {stat('Essays to Mark', summary.toMark ?? '—', notes.toMarkQuizzes === null ? 'loading…' : notes.toMarkQuizzes ? `attempts, in ${notes.toMarkQuizzes} ${notes.toMarkQuizzes === 1 ? 'quiz' : 'quizzes'}` : 'nothing waiting', summary.toMark ? red : ink)}
+            {stat('Drafts', summary.drafts, 'not yet published')}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex flex-wrap gap-1 rounded-xl bg-white p-1" style={{ border: `1px solid ${line}` }}>
+              {FILTERS.map((f) => (
+                <button
+                  key={f}
+                  onClick={() => setFilter(f)}
+                  title={FILTER_HINTS[f]}
+                  aria-pressed={filter === f}
+                  className={`flex items-center gap-1.5 rounded-[9px] px-3.5 text-[13.5px] font-bold transition ${
+                    filter === f ? 'bg-[#0E2A5C] text-white' : 'text-[#3A4A6B] hover:bg-slate-50'
+                  }`}
+                  style={{ minHeight: 40 }}
+                >
+                  {FILTER_LABELS[f]}
+                  {/* The count is the reason to click, or the reason not to. */}
+                  <span
+                    className="rounded-full"
+                    style={{ fontSize: 12, padding: '1px 7px', background: filter === f ? gold : '#EEF1F7', color: filter === f ? ink : '#3A4A6B' }}
+                  >{counts[f] ?? 0}</span>
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="search"
+                aria-label="Search quizzes"
+                placeholder="Search Quizzes"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="ak-input rounded-lg bg-white px-3 text-sm"
+                style={{ height: 42, width: 240, border: '1px solid #D5DAE5', borderRadius: 10 }}
+              />
+              <select
+                aria-label="Filter by class"
+                value={classFilter}
+                onChange={(e) => setClassFilter(e.target.value)}
+                className="ak-input rounded-lg bg-white px-2 text-sm"
+                style={{ height: 42, border: '1px solid #D5DAE5', borderRadius: 10, cursor: 'pointer' }}
               >
-                {FILTER_LABELS[f]}
-                {/* The count is the reason to click, or the reason not to. */}
-                <span style={{ ...mono, fontSize: 10, opacity: 0.75 }}>{counts[f] ?? 0}</span>
-              </button>
-            ))}
+                <option value="">All Classes</option>
+                {(classes ?? []).map((c) => (
+                  <option key={c.id} value={c.id}>{c.subject ? `${c.section} · ${c.subject}` : c.section}</option>
+                ))}
+              </select>
+            </div>
           </div>
 
           {filteredQuizzes.length === 0 ? (
             <div className="bg-white rounded-xl border border-slate-200 p-12 text-center">
               <p className="text-slate-500">
-                {filter === 'all' ? 'No quizzes yet.' : FILTER_EMPTY_STATES[filter]}
+                {narrowed ? 'No quiz here matches your search or class.' : filter === 'all' ? 'No quizzes yet.' : FILTER_EMPTY_STATES[filter]}
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="flex flex-col gap-3">
               {filteredQuizzes.map((quiz) => (
                 <QuizCard
                   key={quiz.id}
                   quiz={quiz}
                   classes={classes ?? []}
                   onDelete={handleDelete}
+                  progress={progressById?.[quiz.id]}
                 />
               ))}
             </div>

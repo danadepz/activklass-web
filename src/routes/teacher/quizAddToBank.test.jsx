@@ -113,7 +113,8 @@ describe('Add quiz questions to the Quiz Bank (T-239)', () => {
 
   it('renders "Add to Quiz Bank" in builder actions on a draft quiz', () => {
     const html = render({ status: 'draft' })
-    expect(html).toContain('Import from Bank')
+    // 2026-12-12 redesign: the prototype names it From Bank.
+    expect(html).toContain('From Bank')
     expect(html).toContain('Add to Quiz Bank')
   })
 })

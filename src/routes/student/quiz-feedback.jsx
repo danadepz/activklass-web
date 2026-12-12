@@ -9,7 +9,7 @@ import { correctAnswerText, studentAnswerText } from '@/lib/quizGrading'
 import { attemptQuestionStatus, filterAttemptReviewQuestions, matchingAnswerRows } from '@/lib/attemptReviewDisplay'
 import { feedbackVisibility } from '@/lib/quizFeedback'
 import { questionsOfAttempt } from '@/lib/quizPool'
-import { finishedAttempts } from '@/lib/quizAttempts'
+import { finishedAttempts, quizForClass } from '@/lib/quizAttempts'
 import { Check, X, Clock, Sparkles, ChevronLeft } from '@/components/icons'
 import { navy, ink, gold, goldDeep, muted, faint, green, blueText, red, line, serif, mono } from '@/theme'
 
@@ -150,7 +150,8 @@ export default function QuizFeedback() {
     )
   }
 
-  const visible = feedbackVisibility({ quiz, attemptCount })
+  // Results set to open when the quiz closes open on this class's deadline.
+  const visible = feedbackVisibility({ quiz: quizForClass(quiz, attempt.class_id), attemptCount })
   const pct = Math.round((attempt.score_ratio ?? 0) * 100)
   const pending = attempt.has_essays_pending
   const passed = pct >= 75

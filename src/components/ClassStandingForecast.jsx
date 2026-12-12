@@ -4,6 +4,7 @@ import { predictRisk, riskReasons } from '@/lib/ai'
 import { db } from '@/lib/firebase'
 import { fetchMyExcusals } from '@/lib/quizExcusals'
 import { sessionStatus } from '@/lib/attendanceSessions'
+import { quizForClass } from '@/lib/quizAttempts'
 import {
   attendanceRateFromLog,
   attendanceTrendFromLog,
@@ -42,9 +43,14 @@ export default function ClassStandingForecast({
   attendanceLog,
   attempts,
   assessments,
-  quizzes,
+  quizzes: sharedQuizzes,
   attemptedQuizIds,
 }) {
+  // A quiz shared with other classes is due on this class's own deadline.
+  const quizzes = useMemo(
+    () => sharedQuizzes?.map((q) => quizForClass(q, classId)),
+    [sharedQuizzes, classId],
+  )
   // The student's own official excusals (A4): the same quizzes leave their
   // missing-work count as leave it on the teacher's screen. Only a SUCCESSFUL
   // read is evidence: while it is pending or after it fails the excusals are

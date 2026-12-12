@@ -17,6 +17,7 @@
  * would simply read the answers there. Keep the two in step; this copy is the
  * original.
  */
+import { latestDeadline } from './quizAttempts.js'
 
 /** When the result becomes readable. */
 export const RELEASE_IMMEDIATE = 'immediate'
@@ -64,10 +65,11 @@ const DETAIL_RANK = {
  * Why a quiz's feedback settings cannot be saved as written, or null.
  *
  * `after_close` without a closing date is the trap: it looks like a strict
- * setting and behaves like `never`, silently, for the rest of the term.
+ * setting and behaves like `never`, silently, for the rest of the term. With
+ * per-class deadlines every assigned class needs one (latestDeadline).
  */
 export function feedbackProblem(quiz) {
-  if (quiz?.feedback_release === RELEASE_AFTER_CLOSE && !quiz?.closes_at) {
+  if (quiz?.feedback_release === RELEASE_AFTER_CLOSE && !latestDeadline(quiz)) {
     return 'Releasing results when the quiz closes needs a closing date — set one, or choose a different release.'
   }
   return null

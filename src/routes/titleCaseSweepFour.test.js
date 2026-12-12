@@ -148,10 +148,12 @@ describe('T-178 — Lane 4: Quizzes', () => {
     expect(quizEditorSrc).toContain('Unlimited Until It Closes')
     expect(quizEditorSrc).toContain('Shuffle Questions')
     expect(quizEditorSrc).toContain('Shuffle Options')
-    expect(quizEditorSrc).toContain('Prevent Backtracking')
-    expect(quizEditorSrc).toContain('Marks Count From')
-    expect(quizEditorSrc).toContain('Release Results')
-    expect(quizEditorSrc).toContain('Result Visibility')
+    // Renamed by the owner-approved 2026-12-12 redesign, still Title Case:
+    // Prevent Going Back, Score That Counts, the release tiles, They See.
+    expect(quizEditorSrc).toContain('Prevent Going Back')
+    expect(quizEditorSrc).toContain('Score That Counts')
+    expect(quizEditorSrc).toContain('As Soon as They Submit')
+    expect(quizEditorSrc).toContain('They See')
     expect(quizEditorSrc).toContain('Draw Random Subset')
     expect(quizEditorSrc).toContain('Questions to Draw')
   })

@@ -70,7 +70,8 @@ const editor = (over = {}) => {
 
 /** The Publish button's opening tag, so `disabled` can be read off it. */
 function publishButton(html) {
-  const m = html.match(/<button[^>]*>Publish<span/)
+  // "Publish Quiz" since the 2026-12-12 redesign, in the editor's header.
+  const m = html.match(/<button[^>]*>(?:Publish Quiz|Publishing…)<\/button>/)
   expect(m, 'no Publish button').toBeTruthy()
   return m[0]
 }

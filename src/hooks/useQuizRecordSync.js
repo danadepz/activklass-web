@@ -26,6 +26,7 @@ import {
 } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
 import { fetchUsersByIds } from '@/lib/roster'
+import { assignedToStudent } from '@/lib/deliverables'
 import { syncEntries } from '@/lib/gradebook'
 import {
   assessmentFromQuiz,
@@ -137,7 +138,9 @@ async function postQuizScores({ quiz, classId, mapping, students, firestore, onl
 
   const { scores, pendingEssays, notTaken, versionMismatch, kept } = quizScoreCells({
     attemptsByStudent,
-    students,
+    // A quiz given to specific students is scored, and reported as not taken,
+    // only for them -- the rest of the class was never asked to sit it.
+    students: students.filter((s) => assignedToStudent(quiz, s.student_id ?? s.id)),
     totalPoints,
     // The teacher's choice, not this module's. It used to be hardcoded to the
     // best attempt, which quietly turned every retake into score-farming.
