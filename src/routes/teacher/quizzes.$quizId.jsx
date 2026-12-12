@@ -44,7 +44,28 @@ import {
   openForMs,
   studentAccessStatus,
   hasIndividualAccessOverride,
+  latestDeadline,
 } from '@/lib/quizAttempts'
+import {
+  classDeadlinesForForm,
+  classDeadlinesProblem,
+  deadlineFields,
+  startPerClass,
+  usesPerClassDeadlines,
+  setClassDeadline,
+  withoutPassedDeadlines,
+} from '@/lib/classDeadlines'
+import {
+  ASSIGN_ALL,
+  ASSIGN_STUDENTS,
+  assignedStudentIds,
+  assignmentMode,
+  assignmentPayload,
+  assignmentProblem,
+  describeAssignedTo,
+  rosterIds,
+  toggleStudent,
+} from '@/lib/quizAssignment'
 import { discardAttempt, grantExtraAttempt, setStudentQuizAccess, unlockAttempt } from '@/hooks/useAttemptSession'
 import { removeQuizFromAllRecords, syncQuizToAllRecords, syncQuizToClassRecord, useAutoPostScores } from '@/hooks/useQuizRecordSync'
 import { applyScoringEdits, applyWordingEdits, backToDraftRefusal, describeRegrade, wordingEditError } from './quizWording'
@@ -417,6 +438,158 @@ export function QuestionCard({ q, index, update, remove, moveUp, moveDown, saveT
 }
 
 /**
+ * Who the quiz is for: everyone in its classes, or students the teacher picks
+ * from those classes' rosters (stored as `assigned_to`, lib/quizAssignment.js).
+ * Names are read only once "Specific students" is chosen.
+ */
+function AssignToField({ classes, mode, selected, onModeChange, onToggle }) {
+  const ids = [...rosterIds(classes)].sort()
+  const [search, setSearch] = useState('')
+  const { data: users, isLoading, isError } = useQuery({
+    queryKey: ['fs-quiz-assign-roster', ids.join(',')],
+    queryFn: () => fetchUsersByIds(ids),
+    enabled: mode === ASSIGN_STUDENTS && ids.length > 0,
+    staleTime: 60 * 1000,
+  })
+  const byId = Object.fromEntries((users ?? []).map((u) => [u.id, u]))
+  const needle = search.trim().toLowerCase()
+  const nameOf = (u) => [u?.last_name, u?.first_name].filter(Boolean).join(', ') || 'Unnamed student'
+  const matches = (u) => !needle
+    || nameOf(u).toLowerCase().includes(needle)
+    || String(u?.student_number ?? '').toLowerCase().includes(needle)
+  const chosen = new Set(selected ?? [])
+  const radio = (value, text) => (
+    <label className="flex items-center gap-2" style={{ fontSize: 13, color: '#3A4A6B', cursor: 'pointer' }}>
+      <input
+        type="radio"
+        name="quiz-assign-to"
+        checked={mode === value}
+        onChange={() => onModeChange(value)}
+        style={{ accentColor: navy, width: 15, height: 15 }}
+      />
+      {text}
+    </label>
+  )
+
+  return (
+    <div>
+      <label style={labelStyle}>Assign To</label>
+      <div className="flex flex-wrap gap-4">
+        {radio(ASSIGN_ALL, 'Everyone in the assigned classes')}
+        {radio(ASSIGN_STUDENTS, 'Specific students only')}
+      </div>
+      {mode === ASSIGN_STUDENTS && (
+        <div className="mt-2" style={{ border: `1px solid ${line}`, borderRadius: 10, padding: 10 }}>
+          {classes.length === 0 ? (
+            <p style={{ fontSize: 12.5, color: muted, margin: 0 }}>Tick a class above first — students are picked from its roster.</p>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <input
+                  className="ak-input"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search by name or student number"
+                  aria-label="Search students"
+                  style={{ ...fieldStyle, maxWidth: 280, padding: '7px 10px' }}
+                />
+                <span style={{ fontSize: 12, fontWeight: 700, color: chosen.size ? navy : faint }}>
+                  {chosen.size} student{chosen.size === 1 ? '' : 's'} chosen
+                </span>
+              </div>
+              {isLoading && <p style={{ fontSize: 12.5, color: muted, margin: '8px 0 0' }}>Loading students…</p>}
+              {isError && <p style={{ fontSize: 12.5, color: red, margin: '8px 0 0' }}>Could not load the students. Check your connection and try again.</p>}
+              {users && (
+                <div className="mt-2 max-h-56 overflow-y-auto">
+                  {classes.map((c) => {
+                    const dropped = new Set(c.dropped_student_ids ?? [])
+                    const rows = (c.student_ids ?? [])
+                      .filter((id) => !dropped.has(id) && byId[id] && matches(byId[id]))
+                      .sort((a, b) => nameOf(byId[a]).localeCompare(nameOf(byId[b])))
+                    if (rows.length === 0) return null
+                    return (
+                      <div key={c.id} className="mb-2">
+                        <div style={{ fontSize: 11, fontWeight: 700, color: muted, letterSpacing: '0.04em', textTransform: 'uppercase', margin: '4px 0' }}>
+                          {c.subject ? `${c.section} · ${c.subject}` : c.section}
+                        </div>
+                        {rows.map((id) => (
+                          <label key={`${c.id}-${id}`} className="flex items-center gap-2 rounded p-1 text-sm hover:bg-slate-50" style={{ cursor: 'pointer' }}>
+                            <input
+                              type="checkbox"
+                              checked={chosen.has(id)}
+                              onChange={() => onToggle(id)}
+                              style={{ accentColor: navy, width: 15, height: 15 }}
+                            />
+                            <span>{nameOf(byId[id])}</span>
+                            {byId[id]?.student_number && (
+                              <span style={{ ...mono, fontSize: 11, color: faint }}>{byId[id].student_number}</span>
+                            )}
+                          </label>
+                        ))}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+              <p style={{ fontSize: 12, color: muted, margin: '6px 0 0', lineHeight: 1.5 }}>
+                Only the students ticked here see the quiz and can take it. The rest of the class does not see it.
+              </p>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * "Different deadline per class": the one switch between a single Closes date
+ * and a date per class, offered only when the quiz is shared by two or more
+ * classes. Never both at once -- a shared date behind per-class rows was one
+ * date too many to reason about.
+ */
+function PerClassToggle({ checked, onChange }) {
+  return (
+    <label className="flex items-center gap-2" style={{ fontSize: 12, color: '#3A4A6B', cursor: 'pointer', marginTop: 6 }}>
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} style={{ accentColor: navy, width: 15, height: 15 }} />
+      Different deadline per class
+    </label>
+  )
+}
+
+/**
+ * One deadline per class (`class_deadlines`, lib/classDeadlines.js). Each row
+ * edits only its own class; a blank row means that class has no deadline.
+ */
+function ClassDeadlines({ classes, value, onChange }) {
+  return (
+    <div style={{ border: `1px solid ${line}`, borderRadius: 12, padding: '12px 14px' }}>
+      <div style={{ ...labelStyle, marginBottom: 8 }}>Closes, per Class</div>
+      <div className="flex flex-col gap-2">
+        {classes.map((c) => {
+          const own = value?.[c.id] ?? ''
+          const name = c.subject ? `${c.section} · ${c.subject}` : c.section || c.id
+          return (
+            <div key={c.id} className="flex flex-wrap items-center gap-3" data-testid={`class-deadline-${c.id}`}>
+              <span style={{ fontSize: 13, color: ink, minWidth: 180, flex: '1 1 180px' }}>{name}</span>
+              <input
+                className="ak-input"
+                type="datetime-local"
+                aria-label={`Deadline for ${name}`}
+                value={own}
+                onChange={(e) => onChange(c.id, e.target.value)}
+                style={{ ...fieldStyle, width: 230 }}
+              />
+              <span style={{ fontSize: 12, color: faint, minWidth: 80 }}>{own ? '' : 'No deadline'}</span>
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+/**
  * The settings a teacher can still change once students are sitting the quiz.
  *
  * The whole builder is hidden after publishing, which is right for questions
@@ -426,20 +599,44 @@ export function QuestionCard({ q, index, update, remove, moveUp, moveDown, saveT
  * during an exam, and unpublishing the quiz to reach them would throw every
  * student out of it.
  */
-function LiveSettings({ quiz, refetch }) {
+function LiveSettings({ quiz, classes = [], refetch }) {
   const wasUnlimited = unlimitedAttempts(quiz)
   const [unlimited, setUnlimited] = useState(wasUnlimited)
   const [attemptsAllowed, setAttemptsAllowed] = useState(
     String(wasUnlimited ? 1 : quiz.attempts_allowed ?? 1),
   )
-  const [closesAt, setClosesAt] = useState(quiz.closes_at?.slice(0, 16) ?? '')
+  const classIds = quiz.class_ids ?? []
+  const [sharedClosesAt, setSharedClosesAt] = useState(quiz.closes_at?.slice(0, 16) ?? '')
+  const [perClass, setPerClass] = useState(() => usesPerClassDeadlines(quiz))
+  const [classDeadlines, setClassDeadlines] = useState(() =>
+    usesPerClassDeadlines(quiz)
+      ? startPerClass(classDeadlinesForForm(quiz), classIds, quiz.closes_at?.slice(0, 16))
+      : classDeadlinesForForm(quiz),
+  )
+  const perClassActive = perClass && classIds.length > 1
+  const nextDeadlines = deadlineFields({ perClass, closesAt: sharedClosesAt, map: classDeadlines, classIds })
+  // The date that ends the quiz for every class: the shared one, or with a
+  // date per class, the last of them (none if any class has no deadline).
+  const closesAt = perClassActive ? latestDeadline({ class_ids: classIds, ...nextDeadlines }) : sharedClosesAt
+  const [assignMode, setAssignMode] = useState(() => assignmentMode(quiz.assigned_to))
+  const [assignedStudents, setAssignedStudents] = useState(() => assignedStudentIds(quiz.assigned_to))
+  const liveClasses = classes.filter((c) => classIds.includes(c.id))
+  const liveRoster = rosterIds(liveClasses)
+  const nextAssignedTo = assignmentPayload(assignMode, assignedStudents, liveRoster)
   const [error, setError] = useState(null)
   const [saved, setSaved] = useState(false)
 
   const dirty =
     wasUnlimited !== unlimited ||
     (!unlimited && String(quiz.attempts_allowed ?? 1) !== attemptsAllowed) ||
-    (quiz.closes_at?.slice(0, 16) ?? '') !== closesAt
+    JSON.stringify(nextDeadlines) !== JSON.stringify(deadlineFields({
+      perClass: usesPerClassDeadlines(quiz),
+      closesAt: quiz.closes_at?.slice(0, 16) ?? '',
+      map: classDeadlinesForForm(quiz),
+      classIds,
+    })) ||
+    JSON.stringify(assignmentPayload(assignmentMode(quiz.assigned_to), assignedStudentIds(quiz.assigned_to))) !==
+      JSON.stringify(assignmentPayload(assignMode, assignedStudents))
 
   const [save, saving] = useAsyncAction(async () => {
     const parsed = Number(attemptsAllowed)
@@ -453,14 +650,33 @@ function LiveSettings({ quiz, refetch }) {
       setError('Unlimited attempts needs a closing date — that date is the only thing that ends the quiz.')
       return
     }
+    const assignError = assignmentProblem(assignMode, assignedStudents, liveRoster)
+    if (assignError) {
+      setError(assignError)
+      return
+    }
+    const deadlinesError = perClassActive
+      ? classDeadlinesProblem({ opensAt: quiz.opens_at, map: classDeadlines, classIds })
+      : null
+    if (deadlinesError) {
+      setError(deadlinesError)
+      return
+    }
     setError(null)
     try {
       const quizCollection = await quizCollectionForId(quiz.id)
       await updateDoc(doc(db, quizCollection, quiz.id), {
         attempts_allowed: unlimited ? null : parsed,
-        closes_at: closesAt || null,
+        ...nextDeadlines,
+        assigned_to: nextAssignedTo,
         updated_at: serverTimestamp(),
       })
+      // Students newly added to a published quiz are told, the way everyone
+      // was at publish. The server skips anyone already notified for it, so
+      // this only reaches the new names; best-effort, it never throws.
+      if (JSON.stringify(nextAssignedTo) !== JSON.stringify(quiz.assigned_to ?? ASSIGN_ALL)) {
+        await notifyQuizPublished(quiz.id)
+      }
       setSaved(true)
       setTimeout(() => setSaved(false), 2500)
       refetch()
@@ -506,13 +722,26 @@ function LiveSettings({ quiz, refetch }) {
         </label>
         <div style={{ minWidth: 230, flex: '0 1 260px' }}>
           <label style={labelStyle}>Closing Date and Time</label>
-          <input
-            className="ak-input"
-            type="datetime-local"
-            value={closesAt}
-            onChange={(e) => setClosesAt(e.target.value)}
-            style={fieldStyle}
-          />
+          {perClassActive ? (
+            <p style={{ fontSize: 13, color: muted, margin: '10px 0' }}>Set per class below.</p>
+          ) : (
+            <input
+              className="ak-input"
+              type="datetime-local"
+              value={sharedClosesAt}
+              onChange={(e) => setSharedClosesAt(e.target.value)}
+              style={fieldStyle}
+            />
+          )}
+          {classIds.length > 1 && (
+            <PerClassToggle
+              checked={perClass}
+              onChange={(on) => {
+                setPerClass(on)
+                if (on) setClassDeadlines((m) => startPerClass(m, classIds, sharedClosesAt))
+              }}
+            />
+          )}
         </div>
         <button
           onClick={save}
@@ -524,6 +753,26 @@ function LiveSettings({ quiz, refetch }) {
         </button>
         {saved && <span style={{ fontSize: 13, fontWeight: 700, color: green, marginBottom: 12 }}>Saved.</span>}
       </div>
+
+      <div className="mt-4">
+        <AssignToField
+          classes={liveClasses}
+          mode={assignMode}
+          selected={assignedStudents}
+          onModeChange={setAssignMode}
+          onToggle={(id) => setAssignedStudents((ids) => toggleStudent(ids, id))}
+        />
+      </div>
+
+      {perClassActive && (
+        <div className="mt-4">
+          <ClassDeadlines
+            classes={liveClasses}
+            value={classDeadlines}
+            onChange={(classId, due) => setClassDeadlines((m) => setClassDeadline(m, classId, due))}
+          />
+        </div>
+      )}
 
       <p style={{ fontSize: 12.5, color: muted, margin: '12px 0 0', lineHeight: 1.5 }}>
         Raising the class-wide allowance never removes an individual grant — the two add up. To give
@@ -998,7 +1247,7 @@ export function ResultsView({ classId, quizId, quiz, totalPoints, assignedTo, re
             const notes = attemptNotes({ lockedAttempt, notable })
             const allowed = attemptsAllowedFor(quiz, s.student_id)
             const granted = Number(quiz?.extra_attempts?.[s.student_id]) || 0
-            const access = studentAccessStatus({ quiz, studentId: s.student_id, attempts: studentAttempts })
+            const access = studentAccessStatus({ quiz, studentId: s.student_id, attempts: studentAttempts, classId })
             const hasOverride = hasIndividualAccessOverride(quiz, s.student_id)
             return (
               <tr key={s.student_id} style={{ borderBottom: '1px solid rgba(14,42,92,0.05)' }}>
@@ -1401,7 +1650,7 @@ export function StudentDetailsModal({ detailsFor, classId, quiz, totalPoints, on
   // this closes) -- detailsFor is a snapshot taken at the moment "View
   // details" was clicked and does not update on its own.
   const [attempts, setAttempts] = useState(detailsFor.attempts ?? [])
-  const modalAccess = studentAccessStatus({ quiz, studentId: s.student_id, attempts })
+  const modalAccess = studentAccessStatus({ quiz, studentId: s.student_id, attempts, classId })
   const modalHasOverride = hasIndividualAccessOverride(quiz, s.student_id)
   const [openAttemptId, setOpenAttemptId] = useState(() => {
     if (initialAttemptId) return initialAttemptId
@@ -1794,6 +2043,15 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
     prevent_backtracking: quiz.prevent_backtracking ?? false,
     opens_at: quiz.opens_at?.slice(0, 16) ?? '',
     closes_at: quiz.closes_at?.slice(0, 16) ?? '',
+    // "Different deadline per class", and the dates when it is on
+    // (lib/classDeadlines.js). Folded into closes_at / class_deadlines on save.
+    per_class_deadlines: usesPerClassDeadlines(quiz),
+    class_deadlines: usesPerClassDeadlines(quiz)
+      ? startPerClass(classDeadlinesForForm(quiz), quiz.class_ids, quiz.closes_at?.slice(0, 16))
+      : classDeadlinesForForm(quiz),
+    // Who it is for (lib/quizAssignment.js); folded into assigned_to on save.
+    assign_mode: assignmentMode(quiz.assigned_to),
+    assigned_students: assignedStudentIds(quiz.assigned_to),
     // Defaults match what the product did before these settings existed, so
     // opening and re-saving an old quiz cannot change what it reveals or how
     // it is marked.
@@ -1984,8 +2242,25 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
      not match is fixed by editing the questions right below this panel, and
      finding that out only when the Publish button refuses is a worse loop. */
   const poolWarning = poolProblem({ ...settings, questions: questions.map(toPayload) })
-  const feedbackWarning = feedbackProblem(settings)
-  const attemptsWarning = attemptsProblem(settings)
+  // What will be written for the deadline: one Closes date, or one per class.
+  const perClassActive = settings.per_class_deadlines && assignedClassIds.length > 1
+  const deadlineWrite = deadlineFields({
+    perClass: settings.per_class_deadlines,
+    closesAt: settings.closes_at,
+    map: settings.class_deadlines,
+    classIds: assignedClassIds,
+  })
+  const windowSettings = { ...settings, class_ids: assignedClassIds, ...deadlineWrite }
+  const feedbackWarning = feedbackProblem(windowSettings)
+  // Unlimited needs a date that ends it for every class.
+  const attemptsWarning = attemptsProblem({ ...windowSettings, closes_at: latestDeadline(windowSettings) })
+  const assignedRoster = rosterIds(classes.filter((c) => assignedClassIds.includes(c.id)))
+  const assignWarning = assignmentProblem(settings.assign_mode, settings.assigned_students, assignedRoster)
+  const deadlinesWarning = perClassActive && classDeadlinesProblem({
+    opensAt: settings.opens_at,
+    map: settings.class_deadlines,
+    classIds: assignedClassIds,
+  })
 
   const toggleClass = (id) => {
     setAssignedClassIds(prev =>
@@ -2003,7 +2278,8 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
       shuffle_options: !!settings.shuffle_options,
       prevent_backtracking: !!settings.prevent_backtracking,
       opens_at: settings.opens_at || null,
-      closes_at: settings.closes_at || null,
+      ...deadlineWrite,
+      assigned_to: assignmentPayload(settings.assign_mode, settings.assigned_students, assignedRoster),
       feedback_release: settings.feedback_release,
       feedback_detail: settings.feedback_detail,
       scoring_attempt: settings.scoring_attempt,
@@ -2146,6 +2422,14 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
     }
     if (attemptsWarning) {
       refusePublish(attemptsWarning)
+      return
+    }
+    if (deadlinesWarning) {
+      refusePublish(deadlinesWarning)
+      return
+    }
+    if (assignWarning) {
+      refusePublish(assignWarning)
       return
     }
     // Open publish mapping modal
@@ -2332,20 +2616,47 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
           </div>
           <div>
             <label style={labelStyle}>Closes</label>
-            <input className="ak-input" type="datetime-local" value={settings.closes_at} onChange={set('closes_at')} style={fieldStyle} />
+            {perClassActive ? (
+              <p style={{ fontSize: 13, color: muted, margin: '10px 0' }}>Set per class below.</p>
+            ) : (
+              <input className="ak-input" type="datetime-local" value={settings.closes_at} onChange={set('closes_at')} style={fieldStyle} />
+            )}
+            {assignedClassIds.length > 1 && (
+              <PerClassToggle
+                checked={settings.per_class_deadlines}
+                onChange={(on) =>
+                  setSettings((s) => ({
+                    ...s,
+                    per_class_deadlines: on,
+                    class_deadlines: on ? startPerClass(s.class_deadlines, assignedClassIds, s.closes_at) : s.class_deadlines,
+                  }))
+                }
+              />
+            )}
           </div>
           {/* The sentence the Quizzes page's cards and the student's screens
               print for this window (lib/deliverables.js), read off the
               unsaved fields so the teacher sees what a date will say before
               saving it. The quiz's status still counts: one closed by hand
               reads Closed whatever the dates are. */}
-          <p className="col-span-2 sm:col-span-4" style={{ fontSize: 12, color: muted, margin: '-4px 0 0', lineHeight: 1.5 }}>
+          {!perClassActive && <p className="col-span-2 sm:col-span-4" style={{ fontSize: 12, color: muted, margin: '-4px 0 0', lineHeight: 1.5 }}>
             Students will read this as{' '}
             <strong style={{ color: ink }}>
               {describeWindow(fromQuiz({ ...quiz, opens_at: settings.opens_at || null, closes_at: settings.closes_at || null }, { classId: assignedClassIds[0] ?? '' }))}
             </strong>
             {' '}— the same line the Quizzes page shows.
-          </p>
+          </p>}
+          {perClassActive && (
+            <div className="col-span-2 sm:col-span-4">
+              <ClassDeadlines
+                classes={classes.filter((c) => assignedClassIds.includes(c.id))}
+                value={settings.class_deadlines}
+                onChange={(classId, due) =>
+                  setSettings((s) => ({ ...s, class_deadlines: setClassDeadline(s.class_deadlines, classId, due) }))
+                }
+              />
+            </div>
+          )}
           <div className="flex flex-col gap-2 pb-2">
             <label className="flex items-center gap-2" style={{ fontSize: 13, color: '#3A4A6B', cursor: 'pointer' }}>
               <input type="checkbox" checked={settings.shuffle_questions} onChange={set('shuffle_questions')} style={{ accentColor: navy, width: 16, height: 16 }} />
@@ -2409,6 +2720,7 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
           </p>
           {feedbackWarning && <AlertBox tone="warn">{feedbackWarning}</AlertBox>}
           {attemptsWarning && <AlertBox tone="warn">{attemptsWarning}</AlertBox>}
+          {deadlinesWarning && <AlertBox tone="warn">{deadlinesWarning}</AlertBox>}
 
           <label className="flex items-start gap-2.5" style={{ cursor: 'pointer' }}>
             <input type="checkbox" checked={settings.pool_enabled} onChange={set('pool_enabled')} style={{ accentColor: navy, width: 16, height: 16, marginTop: 2 }} />
@@ -2474,6 +2786,16 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
                 </div>
               )
             })}
+          </div>
+          <div className="mt-3">
+            <AssignToField
+              classes={assignedClassesList}
+              mode={settings.assign_mode}
+              selected={settings.assigned_students}
+              onModeChange={(mode) => setSettings((s) => ({ ...s, assign_mode: mode }))}
+              onToggle={(id) => setSettings((s) => ({ ...s, assigned_students: toggleStudent(s.assigned_students, id) }))}
+            />
+            {assignWarning && <div className="mt-2"><AlertBox tone="warn">{assignWarning}</AlertBox></div>}
           </div>
         </div>
       </div>
@@ -3412,10 +3734,16 @@ export default function QuizBuilderPage() {
   async function reopenQuiz(previousStatus) {
     try {
       const stale = quiz.closes_at && Date.now() > new Date(quiz.closes_at).getTime()
+      // A class's own deadline already behind us would keep that class locked
+      // out after Reopen for the same reason; future ones are left alone.
+      const ownDeadlines = quiz.class_deadlines ?? {}
+      const keptDeadlines = withoutPassedDeadlines(ownDeadlines)
+      const staleClassDeadline = Object.keys(keptDeadlines).length !== Object.keys(ownDeadlines).length
       const quizCollection = await quizCollectionForId(quizId)
       await updateDoc(doc(db, quizCollection, quizId), {
         status: previousStatus,
         ...(stale ? { closes_at: null } : null),
+        ...(staleClassDeadline ? { class_deadlines: keptDeadlines } : null),
         updated_at: serverTimestamp(),
       })
       refetch()
@@ -3494,6 +3822,9 @@ export default function QuizBuilderPage() {
             {quiz.status} · {questionCount} questions · {totalPoints} pts ·{' '}
             {assignment.lead}
             {assignment.names && <span className="normal-case"> {assignment.names}</span>}
+            {Array.isArray(quiz.assigned_to) && (
+              <span className="normal-case"> · {describeAssignedTo(quiz.assigned_to)} only</span>
+            )}
           </p>
         </div>
         {quiz.status === 'published' && (
@@ -3534,7 +3865,7 @@ export default function QuizBuilderPage() {
         </>
       ) : (
         <div className="mt-6">
-          {quiz.status === 'published' && <LiveSettings quiz={quiz} refetch={refetch} />}
+          {quiz.status === 'published' && <LiveSettings quiz={quiz} classes={assignedClasses} refetch={refetch} />}
           {assignedClasses.length > 0 ? (
             <div>
               <div className="flex flex-wrap items-start gap-3 mt-6 mb-6" style={{ background: '#FFFFFF', border: `1px solid ${line}`, borderRadius: 16, padding: 22, minWidth: 0 }}>

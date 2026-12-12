@@ -41,7 +41,9 @@ describe('the requests', () => {
   it('publishing a quiz asks for the notice, after the quiz is saved as published', () => {
     const page = readFileSync(fileURLToPath(new URL('../routes/teacher/quizzes.$quizId.jsx', import.meta.url)), 'utf8')
     const publishedAt = page.indexOf("status: 'published',")
-    const notifyAt = page.indexOf('notifyQuizPublished(quiz.id)')
+    // Searched from the publish write on: the published Quiz Settings panel,
+    // earlier in the file, also notifies students newly added to a quiz.
+    const notifyAt = page.indexOf('notifyQuizPublished(quiz.id)', publishedAt)
     expect(publishedAt, 'publish write not found').toBeGreaterThan(-1)
     expect(notifyAt, 'publishing never notifies').toBeGreaterThan(publishedAt)
   })
