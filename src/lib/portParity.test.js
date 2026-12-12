@@ -385,6 +385,40 @@ describe('quizAttempts parity', () => {
   })
 })
 
+/* Per-class deadlines: a quiz shared by several classes closes for each on
+   its own date. A class that is closed in the browser must be closed on the
+   phone too, or the deadline is only as strict as the looser app. */
+describe('per-class deadline parity', () => {
+  const NOW = new Date('2026-12-10T12:00').getTime()
+  const quizzes = [
+    { status: 'published', class_ids: ['A', 'B', 'C'], closes_at: '2026-12-11T17:00', class_deadlines: { A: '2026-12-09T17:00', B: '2026-12-17T17:00' } },
+    { status: 'published', class_ids: ['A', 'B'], closes_at: null, class_deadlines: { A: '2026-12-09T17:00' } },
+    { status: 'published', class_ids: ['A', 'B'], closes_at: '2026-12-09T17:00', class_deadlines: { B: '2026-12-17T17:00' } },
+    { status: 'published', class_ids: ['A'], closes_at: '2026-12-11T17:00' },
+    { status: 'published', class_ids: ['A', 'B'], class_deadlines: {} },
+    { status: 'closed', class_ids: ['A', 'B'], class_deadlines: { B: '2026-12-17T17:00' } },
+  ]
+  const classIds = ['A', 'B', 'C', null, '']
+
+  it('agrees on each class deadline, the gate and the lifecycle', () => {
+    for (const quiz of quizzes) {
+      expect(mobileAttempts.latestDeadline(quiz)).toBe(webAttempts.latestDeadline(quiz))
+      expect(mobileAttempts.hasClassDeadlines(quiz)).toBe(webAttempts.hasClassDeadlines(quiz))
+      expect(mobileAttempts.lifecycleOf(quiz, NOW)).toBe(webAttempts.lifecycleOf(quiz, NOW))
+      for (const classId of classIds) {
+        expect(mobileAttempts.classDeadline(quiz, classId)).toBe(webAttempts.classDeadline(quiz, classId))
+        expect(mobileAttempts.quizForClass(quiz, classId)).toEqual(webAttempts.quizForClass(quiz, classId))
+        expect(mobileAttempts.canStart({ quiz, studentId: 's1', classId, now: NOW }))
+          .toEqual(webAttempts.canStart({ quiz, studentId: 's1', classId, now: NOW }))
+        expect(mobileAttempts.studentAccessStatus({ quiz, studentId: 's1', classId, now: NOW }))
+          .toBe(webAttempts.studentAccessStatus({ quiz, studentId: 's1', classId, now: NOW }))
+        const ctx = { classId: classId ?? '', now: NOW }
+        expect(mobileDeliverables.fromQuiz(quiz, ctx).state).toBe(webDeliverables.fromQuiz(quiz, ctx).state)
+      }
+    }
+  })
+})
+
 /* T-252: the mobile Quizzes tab derives a quiz's state and chip sentence from
    a port of deliverables.js, so the same quiz reads the same on both. */
 describe('deliverables (quiz) parity', () => {

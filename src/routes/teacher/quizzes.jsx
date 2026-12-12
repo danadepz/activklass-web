@@ -15,7 +15,7 @@ import {
 } from '@/hooks/useBankedQuestions'
 import { withQuestionTopic } from '@/lib/questionBank'
 import { newQuizState } from './quizLeaveGuard'
-import { LIFECYCLE_TABS, lifecycleOf } from '@/lib/quizAttempts'
+import { LIFECYCLE_TABS, hasClassDeadlines, lifecycleOf } from '@/lib/quizAttempts'
 import { describeWindow, fromQuiz } from '@/lib/deliverables'
 import { useAuth } from '@/context/useAuth'
 import { ArrowRight, Plus, Sparkles, Trash, Edit, BookOpen, Lock, Check } from '@/components/icons'
@@ -775,6 +775,12 @@ function QuizCard({ quiz, classes, onDelete }) {
   const window = describeWindow(fromQuiz(quiz, { classId: quiz.class_ids?.[0] ?? '' }))
 
   const assignedClasses = classes.filter((c) => (quiz.class_ids ?? []).includes(c.id))
+  // With a deadline per class there is no one sentence that is true for every
+  // class, so the chip says so and the tooltip lists each class's own line.
+  const perClassDeadlines = hasClassDeadlines(quiz)
+  const windowTitle = perClassDeadlines
+    ? assignedClasses.map((c) => `${c.section || c.id}: ${describeWindow(fromQuiz(quiz, { classId: c.id }))}`).join('\n')
+    : "What students read for this quiz's window"
 
   return (
     <div
@@ -785,8 +791,8 @@ function QuizCard({ quiz, classes, onDelete }) {
           <span style={{ display: 'inline-flex', alignItems: 'center', padding: '3px 10px', fontSize: 11, fontWeight: 700, color: s.color, background: s.bg, border: `1px solid ${s.border}`, borderRadius: 999 }}>
             {isRemediation ? remediationStatus : s.label}
           </span>
-          <span title="What students read for this quiz's window" style={{ display: 'inline-flex', alignItems: 'center', padding: '3px 10px', fontSize: 11, fontWeight: 600, color: muted, background: 'rgba(14,42,92,0.04)', border: '1px solid rgba(14,42,92,0.12)', borderRadius: 999 }}>
-            {window}
+          <span title={windowTitle} style={{ display: 'inline-flex', alignItems: 'center', padding: '3px 10px', fontSize: 11, fontWeight: 600, color: muted, background: 'rgba(14,42,92,0.04)', border: '1px solid rgba(14,42,92,0.12)', borderRadius: 999 }}>
+            {perClassDeadlines ? 'Deadline differs by class' : window}
           </span>
         </div>
         <div className="flex items-center gap-2">

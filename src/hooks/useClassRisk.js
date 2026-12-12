@@ -45,6 +45,7 @@ import {
 } from '@/lib/riskSignals'
 import { sessionLedger, studentAttendanceEvidence } from '@/lib/attendanceSessions'
 import { fetchClassExcusals } from '@/lib/quizExcusals'
+import { quizForClass } from '@/lib/quizAttempts'
 
 /**
  * Attendance per student from the date-keyed subcollection, through the
@@ -159,7 +160,7 @@ export function useClassRisk(classId, students, options = {}) {
     // from refetching on every focus.
     staleTime: 5 * 60 * 1000,
     queryFn: async () => {
-      const [attendance, quizzes, assessments, quizBank, classSnap, excused] = await Promise.all([
+      const [attendance, quizzes, assessments, sharedQuizzes, classSnap, excused] = await Promise.all([
         attendanceSignals(classId),
         quizSignals(classId),
         classAssessments(classId),
@@ -170,6 +171,8 @@ export function useClassRisk(classId, students, options = {}) {
         // Only a successful read -- empty or not -- is evidence.
         fetchClassExcusals(db, classId).catch(() => undefined),
       ])
+      // A quiz shared with other classes is due on THIS class's own deadline.
+      const quizBank = (sharedQuizzes ?? []).map((q) => quizForClass(q, classId))
       const quizDates = quizDueDates(quizBank, assessments)
       const quizBy = Object.fromEntries(students.map((s) => [s.student_id, quizFigures(quizzes.byStudent[s.student_id] ?? [], quizDates)]))
 

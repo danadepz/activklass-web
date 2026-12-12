@@ -969,7 +969,7 @@ export default function QuizPlayer() {
 
   /* One shared decision, from lib/quizAttempts, rather than four checks
      written out here and a different four in the phone app. */
-  const gate = canStart({ quiz, attempts, studentId: profile?.id })
+  const gate = canStart({ quiz, attempts, studentId: profile?.id, classId })
   if (!gate.ok) {
     const resultLink = last && (
       <> <Link to={`/student/quizzes/${last.id}/result`} style={{ color: navy, fontWeight: 700 }}>View your result</Link>.</>

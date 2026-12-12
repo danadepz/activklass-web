@@ -19,7 +19,7 @@
  * different zones would disagree, and that is recorded in the plan, not
  * fixed here.
  */
-import { finishedAttempts } from './quizAttempts'
+import { classDeadline, finishedAttempts } from './quizAttempts'
 
 /** The label a chip shows for each kind. 'other' reads as a plain task. */
 export const KIND_LABEL = Object.freeze({
@@ -105,7 +105,8 @@ export function fromQuiz(quiz, { classId, className = '', attempts = [], now = D
     className,
     topicId: quiz?.topic_id ?? null,
     opensAt: parseWindowDate(quiz?.opens_at),
-    dueAt: parseWindowDate(quiz?.closes_at),
+    // The class's own deadline when the teacher set one (classDeadline).
+    dueAt: parseWindowDate(classDeadline(quiz, classId)),
     closedByTeacher: quiz?.status === 'closed',
     done: finishedAttempts(attempts).length > 0,
     href: quizHref(classId, quiz?.id ?? ''),
