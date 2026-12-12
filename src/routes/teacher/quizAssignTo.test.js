@@ -41,8 +41,9 @@ describe('Assign To in the quiz editor', () => {
 
   it('offers both choices', () => {
     const field = body('AssignToField')
-    expect(field).toMatch(/Everyone in the assigned classes/)
-    expect(field).toMatch(/Specific students only/)
+    // Title Case since the 2026-12-12 redesign (owner: "Specific Students Only").
+    expect(field).toMatch(/Everyone in These Classes/)
+    expect(field).toMatch(/Specific Students Only/)
   })
 })
 
@@ -59,10 +60,11 @@ describe('deadlines: one Closes date, or one per class, never both', () => {
   })
 
   it('the per-class rows replace Closes rather than sitting under it', () => {
-    for (const name of ['BuilderForm', 'LiveSettings']) {
-      expect(body(name)).toMatch(/perClassActive \? \(\s*\n\s*<p[^>]*>Set per class below\.<\/p>/)
-      expect(body(name)).toMatch(/<PerClassToggle/)
-    }
+    // The draft editor says it in the 2026-12-12 redesign's words, in place
+    // of the Closes box; the live panel keeps its sentence.
+    expect(body('BuilderForm')).toMatch(/perClassActive \? \([\s\S]{0,400}?>Set for Each Class Below<\/p>/)
+    expect(body('LiveSettings')).toMatch(/perClassActive \? \(\s*\n\s*<p[^>]*>Set per class below\.<\/p>/)
+    for (const name of ['BuilderForm', 'LiveSettings']) expect(body(name)).toMatch(/<PerClassToggle/)
     expect(body('ClassDeadlines')).not.toMatch(/Uses Closes date/)
   })
 })
