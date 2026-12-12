@@ -268,13 +268,19 @@ export function tabSwitchWarningMessage(count) {
 /**
  * T-259: a password quiz is unlocked on the server first, and the attempt is
  * created only if that succeeded -- a wrong password throws before `start`.
+ * `needsPassword` is false when the student already holds a pass that still
+ * counts (GET /api/quizzes/{id}/pass). On a quiz that asks on every attempt the
+ * server answers with the one `attempt_id` this pass opens, handed to `start`.
  */
-export async function unlockThenStart({ quiz, classId, password, start }) {
-  if (quiz.password_required === true) {
-    await api(`/api/quizzes/${quiz.id}/unlock`, { method: 'POST', body: { password, class_id: classId } })
+export async function unlockThenStart({ quiz, classId, password, start, needsPassword = quiz.password_required === true }) {
+  if (needsPassword) {
+    const res = await api(`/api/quizzes/${quiz.id}/unlock`, { method: 'POST', body: { password, class_id: classId } })
+    return start({ attemptId: res?.attempt_id ?? null })
   }
-  return start()
+  return start({ attemptId: null })
 }
+
+export const PASSWORD_CLOSED_MESSAGE = 'Password entry for this quiz has closed. Ask your teacher.'
 
 export function StartCard({ quiz, attempts, classId, onStarted, remediationContext = null }) {
   const { profile } = useAuth()
@@ -284,7 +290,18 @@ export function StartCard({ quiz, attempts, classId, onStarted, remediationConte
   const [showPassword, setShowPassword] = useState(false)
   // T-259: the password is checked by Flask, never here -- the quiz document
   // carries only the flag. A right entry earns the pass the attempt rule reads.
-  const needsPassword = quiz.password_required === true
+  // The server says whether this sitting needs it: a pass already earned still
+  // counts unless the quiz asks on every attempt, and entry can have closed.
+  // Until it answers (or if it cannot), the field is shown, as before.
+  const passCheck = useQuery({
+    queryKey: ['quiz-pass', quiz.id, classId, attempts.length],
+    queryFn: () => api(`/api/quizzes/${quiz.id}/pass?class_id=${encodeURIComponent(classId)}`),
+    enabled: quiz.password_required === true,
+    staleTime: 0,
+    retry: false,
+  })
+  const needsPassword = quiz.password_required === true && passCheck.data?.needs_password !== false
+  const entryClosed = needsPassword && passCheck.data?.closed === true
 
   const attemptNumber = nextAttemptNumber(attempts)
   const questions = useMemo(
@@ -305,10 +322,20 @@ export function StartCard({ quiz, attempts, classId, onStarted, remediationConte
       if (typeof document !== 'undefined' && document.documentElement?.requestFullscreen) {
         document.documentElement?.requestFullscreen().catch(() => {})
       }
-      await unlockThenStart({ quiz, classId, password, start: () => startAttempt({ quiz, classId, studentId: profile.id, questions, attemptNumber, remediationContext }) })
+      await unlockThenStart({
+        quiz, classId, password, needsPassword,
+        start: ({ attemptId }) => startAttempt({ quiz, classId, studentId: profile.id, questions, attemptNumber, remediationContext, attemptId }),
+      })
       onStarted()
     } catch (err) {
-      setError(err.message)
+      // A pass that stopped counting between the check and Start (the teacher
+      // changed the password) is refused by the database rule: ask again.
+      if (!needsPassword && err?.code === 'permission-denied') {
+        setError('The quiz password has changed. Type the new one to start.')
+        passCheck.refetch?.()
+      } else {
+        setError(err.message)
+      }
       setStarting(false)
     }
   }
@@ -359,7 +386,12 @@ export function StartCard({ quiz, attempts, classId, onStarted, remediationConte
               {error}
             </p>
           )}
-          {needsPassword && (
+          {entryClosed && (
+            <p role="status" style={{ fontSize: 13, color: ink, background: 'rgba(14,42,92,0.05)', border: `1px solid ${line}`, borderRadius: 10, padding: '10px 12px', margin: '0 0 14px' }}>
+              {PASSWORD_CLOSED_MESSAGE}
+            </p>
+          )}
+          {needsPassword && !entryClosed && (
             <label style={{ display: 'block', marginBottom: 14 }}>
               <span style={{ display: 'block', fontSize: 14, fontWeight: 700, color: ink, marginBottom: 6 }}>Quiz Password</span>
               {/* Show / hide, as on the sign-in page, so a mistyped password can
@@ -380,7 +412,7 @@ export function StartCard({ quiz, attempts, classId, onStarted, remediationConte
           )}
           <button
             onClick={begin}
-            disabled={starting || (needsPassword && !password.trim())}
+            disabled={starting || entryClosed || (needsPassword && !password.trim())}
             className="transition hover:brightness-110 disabled:opacity-60 disabled:cursor-not-allowed"
             style={{
               width: '100%',

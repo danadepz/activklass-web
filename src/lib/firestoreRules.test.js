@@ -247,6 +247,54 @@ describe('quiz passwords (T-259)', () => {
   })
 })
 
+describe('quiz password settings: per class and every attempt (2026-12-12)', () => {
+  /** quiz-1 with protection on and the given settings, and STUDENT's pass, written past the rules. */
+  async function seed(quizExtra, pass) {
+    await testEnv.withSecurityRulesDisabled(async (admin) => {
+      const db = admin.firestore()
+      await setDoc(doc(db, 'quizzes', 'quiz-1'), {
+        teacher_id: TEACHER, status: 'published', class_ids: ['class-1', 'class-2'],
+        password_required: true, password_version: 2, ...quizExtra,
+      })
+      if (pass) await setDoc(doc(db, 'quiz_passes', `quiz-1_${STUDENT}`), { quiz_id: 'quiz-1', student_id: STUDENT, ...pass })
+    })
+  }
+  const start = (id = 'a-pw', classId = 'class-1') =>
+    setDoc(doc(ctx(STUDENT), 'quiz_attempts', id), { quiz_id: 'quiz-1', class_id: classId, student_id: STUDENT, status: 'in_progress' })
+  const perClass = { password_per_class: true, password_class_versions: { 'class-1': 3, 'class-2': 1 } }
+
+  it('per class: a pass earned in this class at its version starts the quiz', async () => {
+    await seed(perClass, { per_class: true, class_id: 'class-1', version: 3 })
+    await assertSucceeds(start())
+  })
+  it('per class: the same pass does not start it in another class', async () => {
+    // Both classes at version 3, so only the class on the pass can refuse it.
+    await seed({ password_per_class: true, password_class_versions: { 'class-1': 3, 'class-2': 3 } },
+      { per_class: true, class_id: 'class-1', version: 3 })
+    await assertFails(start('a-pw', 'class-2'))
+  })
+  it('per class: a pass from before that class password changed is refused', async () => {
+    await seed(perClass, { per_class: true, class_id: 'class-1', version: 2 })
+    await assertFails(start())
+  })
+  it('a pass from the other mode never counts, either way round', async () => {
+    await seed(perClass, { version: 3, class_id: 'class-1' })
+    await assertFails(start())
+    await seed({}, { per_class: true, class_id: 'class-1', version: 2 })
+    await assertFails(start())
+  })
+  it('every attempt: the pass opens only the attempt named by its nonce', async () => {
+    await seed({ password_every_attempt: true }, { version: 2, nonce: 'n1' })
+    await assertFails(start('a-pw'))
+    await assertFails(start(`quiz-1_${STUDENT}_n2`))
+    await assertSucceeds(start(`quiz-1_${STUDENT}_n1`))
+  })
+  it('every attempt off: any attempt id, as before', async () => {
+    await seed({ password_every_attempt: false }, { version: 2, nonce: 'n1' })
+    await assertSucceeds(start('anything'))
+  })
+})
+
 describe('quiz_attempts · finishing your own attempt', () => {
   beforeEach(() => seedAttempt('a1'))
 

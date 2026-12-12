@@ -28,6 +28,7 @@ import {
   getDoc,
   increment,
   serverTimestamp,
+  setDoc,
   updateDoc,
 } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
@@ -49,7 +50,7 @@ import { DEVICE_KIND, getDeviceId } from '@/lib/deviceId'
  * The drawn paper is stored now rather than at submit, so that a teacher
  * editing the quiz mid-sitting cannot change the questions under the student.
  */
-export async function startAttempt({ quiz, classId, studentId, questions, attemptNumber, remediationContext = null }) {
+export async function startAttempt({ quiz, classId, studentId, questions, attemptNumber, remediationContext = null, attemptId = null }) {
   const attemptData = {
     quiz_id: quiz.id,
     class_id: classId,
@@ -69,14 +70,23 @@ export async function startAttempt({ quiz, classId, studentId, questions, attemp
     device_kind: DEVICE_KIND,
   }
   if (remediationContext) attemptData.remediation_context_request = remediationContext
-  const ref = await addDoc(collection(db, 'quiz_attempts'), attemptData)
+  // A quiz that asks for its password on every attempt names the one attempt
+  // id the student's pass opens (POST /api/quizzes/{id}/unlock -> attempt_id);
+  // firestore.rules refuses any other id, so a pass cannot start two attempts.
+  let ref
+  if (attemptId) {
+    ref = doc(db, 'quiz_attempts', attemptId)
+    await setDoc(ref, attemptData)
+  } else {
+    ref = await addDoc(collection(db, 'quiz_attempts'), attemptData)
+  }
 
   const snap = await getDoc(ref)
   const startedAtMs = snap.data()?.started_at?.toMillis?.() ?? Date.now()
   const expiresAtMs = expiryFrom(startedAtMs, quiz.time_limit_minutes)
   if (expiresAtMs) await updateDoc(ref, { expires_at_ms: expiresAtMs })
 
-  return { id: ref.id, ...snap.data(), expires_at_ms: expiresAtMs ?? null }
+  return { id: attemptId ?? ref.id, ...snap.data(), expires_at_ms: expiresAtMs ?? null }
 }
 
 /**
