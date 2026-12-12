@@ -52,16 +52,15 @@ const q = (over) => ({
   id: 'q1', title: 'Chapter 5 Quiz', status: 'published', class_ids: [], ...over,
 })
 
-/** ITEMS and POINTS as the card renders them, read out of the first render. */
+/** The question count and points as the card renders them. Since the
+ *  2026-12-12 redesign they share one chip, "5 Questions · 7 pts", where
+ *  there were two cells (Items, Points). */
 function counts(quiz) {
   state.quizzes = [quiz]
   const html = renderToStaticMarkup(<QuizzesIndexPage />)
-  const grab = (label) => {
-    const m = html.match(new RegExp(`>${label}</div><div[^>]*>([^<]*)</div>`))
-    expect(m, `no ${label} cell rendered`).toBeTruthy()
-    return m[1].trim()
-  }
-  return { items: grab('Items'), points: grab('Points') }
+  const m = html.match(/data-chip="size"[^>]*>(\d+) Questions? · (\d+) pts</)
+  expect(m, 'no size chip rendered').toBeTruthy()
+  return { items: m[1], points: m[2] }
 }
 
 describe('Quizzes list card counts (T-37)', () => {
@@ -109,7 +108,7 @@ function chips(quiz, classes) {
   state.quizzes = [quiz]
   state.classes = classes
   const html = renderToStaticMarkup(<QuizzesIndexPage />)
-  return [...html.matchAll(/<span class="text-xs[^"]*rounded border[^"]*">([^<]*)<\/span>/g)]
+  return [...html.matchAll(/<span data-chip="class"[^>]*>([^<]*)<\/span>/g)]
     .map((m) => m[1].trim())
 }
 
@@ -144,8 +143,9 @@ describe('Quizzes list card names the class (T-36)', () => {
     expect(got.join(' ')).not.toMatch(/undefined/)
   })
 
-  it('leaves "Not assigned" exactly as it was', () => {
-    expect(chips(q({ class_ids: [] }), [])).toContain('Not assigned')
+  // "Not assigned" became the prototype's "No Class Yet" (2026-12-12).
+  it('says "No Class Yet" when the quiz has no class', () => {
+    expect(chips(q({ class_ids: [] }), [])).toContain('No Class Yet')
   })
 })
 
@@ -180,35 +180,24 @@ describe('Generate Quiz with AI — the guide a first-time teacher opens on to (
     expect(openGenerate()).not.toMatch(/llama|gemini|openai|anthropic|claude|firebase|math fallback/i)
   })
 
-  it('opens with a "How to get a good draft" block, folded, its summary line visible', () => {
-    // Folded by default since 2026-09-13 (owner). The summary is what unfolds it.
+  // The folded "How to get a good draft" block is gone (2026-12-12, owner:
+  // follow the prototype). Its four steps now sit where they apply: the class
+  // step says its topics fill the list, the topic note says a syllabus topic
+  // keeps questions to the lesson, and the header says nothing reaches
+  // students before review and publish.
+  it('says what each step does where it is asked, not in a folded guide', () => {
     const html = openGenerate()
-    expect(html).toMatch(/<details style/)
-    expect(html).not.toMatch(/<details open/)
-    expect(guideOf(html)).toContain('<summary')
-    expect(guideOf(html)).toContain('How to get a good draft')
+    expect(html).not.toContain('<details')
+    expect(html).toContain('Pick one class. The quiz is drafted for it, and its syllabus topics fill the list below.')
+    expect(html).toContain('questions stay inside its learning objectives')
+    expect(html).toContain('reaches students until you review and publish it.')
   })
 
-  it('walks the four steps in order: class, syllabus topic, count/level/types, then the editor', () => {
-    const steps = [...guideOf(openGenerate()).matchAll(/<li>([\s\S]*?)<\/li>/g)]
-      .map((m) => m[1].replace(/\s+/g, ' ').trim())
-    expect(steps).toHaveLength(4)
-    expect(steps[0]).toMatch(/^Pick the class first/)
-    expect(steps[0]).toContain('syllabus topics fill the list')
-    expect(steps[1]).toMatch(/^Pick a syllabus topic rather than typing one/)
-    expect(steps[1]).toContain('learning objectives')
-    expect(steps[1]).toContain('the editor flags any that stray')
-    expect(steps[2]).toMatch(/how many questions.*thinking level.*question types/)
-    expect(steps[2]).toContain('Essays are marked by you')
-    expect(steps[3]).toMatch(/^Generate draft opens the quiz in the editor/)
-    expect(steps[3]).toContain('then publish')
-  })
-
-  it('calls the select "Thinking level (Bloom\'s)" and says what the levels mean', () => {
+  it('heads the levels "Thinking Levels (Bloom\'s Taxonomy)" and says what they mean', () => {
     const html = openGenerate()
-    expect(html).toContain('Thinking level (Bloom&#x27;s)')
+    expect(html).toContain('Thinking Levels (Bloom&#x27;s Taxonomy)')
     expect(html).not.toMatch(/>Bloom&#x27;s level</)
-    expect(html).toContain('Remembering recalls facts, Applying uses them, Creating makes something new.')
+    expect(html).toContain('Lower levels check recall; higher levels ask students to reason and create.')
   })
 
   /* The other two pieces of help were to stay as they were: the no-syllabus
@@ -231,14 +220,15 @@ describe('Generate Quiz with AI — the guide a first-time teacher opens on to (
  * page's "+ Add -> Quiz") still arrives picked, and then nothing is gated.
  */
 describe('Generate Quiz with AI — the class is picked first', () => {
-  it('opens on "Choose a class" with the rest of the form disabled', () => {
+  // Since 2026-12-12 the class is one choice in a searchable picker grouped by
+  // subject (QuizClassPicker), not a <select>; it still opens on nothing picked.
+  it('opens on "Choose a Class" with the rest of the form disabled', () => {
     const html = openGenerate()
-    expect(html).toContain('— Choose a class —')
-    expect(html).toMatch(/<select[^>]*required[^>]*>/)
+    expect(html).toMatch(/<button[^>]*aria-haspopup="listbox"[^>]*>[\s\S]*?Choose a Class/)
     expect(html).toMatch(/<fieldset disabled/)
     expect(html).toContain('unlock the rest of the form')
     expect(html).not.toContain('build a syllabus first')
-    const generate = html.match(/<button[^>]*>Generate draft/)?.[0]
+    const generate = html.match(/<button[^>]*>Choose a Class First/)?.[0]
     expect(generate).toContain(' disabled=""')
   })
 
@@ -246,7 +236,8 @@ describe('Generate Quiz with AI — the class is picked first', () => {
     const html = openGenerate(undefined, 'c1')
     expect(html).not.toMatch(/<fieldset disabled/)
     expect(html).not.toContain('unlock the rest of the form')
-    const generate = html.match(/<button[^>]*>Generate draft/)?.[0]
+    const generate = html.match(/<button[^>]*>Generate 10 Questions/)?.[0]
+    expect(generate).toBeTruthy()
     expect(generate).not.toContain(' disabled=""')
   })
 })
