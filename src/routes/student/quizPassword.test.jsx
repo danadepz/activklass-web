@@ -34,6 +34,7 @@ vi.mock('@tanstack/react-query', () => ({
 
 const { api } = await import('@/lib/api')
 const { StartCard, unlockThenStart, PASSWORD_CLOSED_MESSAGE } = await import('./quiz-player.jsx')
+const { PASSWORD_AGAIN_MESSAGE, startNeedsPasswordAgain } = await import('@/lib/quizPassword')
 
 const quiz = (extra = {}) => ({
   id: 'quiz-1', title: 'Midterm', status: 'published', class_ids: ['c1'], attempts_allowed: 1,
@@ -105,5 +106,19 @@ describe('the start card asks only when it must', () => {
     const html = render(quiz())
     expect(html).not.toContain('Quiz Password')
     expect(html).not.toMatch(/<button[^>]* disabled=""[^>]*>Start<\/button>/)
+  })
+})
+
+describe('review of #81: a failed Start asks for the password again', () => {
+  it('the database refused the attempt on a password quiz: ask again', () => {
+    const refused = Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' })
+    expect(startNeedsPasswordAgain(quiz({ password_required: true }), refused)).toBe(true)
+    expect(PASSWORD_AGAIN_MESSAGE).toBe('The quiz could not start. Enter the password again.')
+  })
+  it('not on a quiz without a password, and not for the unlock\'s own refusals', () => {
+    const refused = Object.assign(new Error('x'), { code: 'permission-denied' })
+    expect(startNeedsPasswordAgain(quiz(), refused)).toBe(false)
+    const wrong = Object.assign(new Error("That password isn't right."), { status: 403, code: 'wrong_password' })
+    expect(startNeedsPasswordAgain(quiz({ password_required: true }), wrong)).toBe(false)
   })
 })

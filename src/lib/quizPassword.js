@@ -85,6 +85,15 @@ export function summarizePasswordLog(log = [], now = Date.now()) {
  * edits a copy and Save Password Settings sends only what changed.
  * ------------------------------------------------------------------------- */
 
+/**
+ * The classes a quiz is assigned to: `class_ids`, or the legacy `class_id` on
+ * a quiz saved before the list existed (the endpoint's assigned_classes()).
+ */
+export function quizClassIds(quiz) {
+  if (Array.isArray(quiz?.class_ids)) return quiz.class_ids.filter((id) => typeof id === 'string' && id)
+  return typeof quiz?.class_id === 'string' && quiz.class_id ? [quiz.class_id] : []
+}
+
 /** The minutes offered for Auto-Expire; the endpoint accepts 5 to 480. */
 export const EXPIRY_CHOICES = [15, 30, 45, 60, 90, 120, 180, 240]
 export const DEFAULT_EXPIRY_MINUTES = 30
@@ -106,7 +115,10 @@ export function settingsForm(settings = {}) {
 /**
  * The PUT body for what the form changed, or null when nothing did. A blank
  * password is never sent (the endpoint cannot remove one; settingsProblems
- * names it instead), and only the quiz's own classes are sent.
+ * names it instead), and only the quiz's own classes are sent. Class passwords
+ * are sent only while the form is per class: rows hidden by switching it off
+ * must not bump those classes or restart the expiry clock. The shared password
+ * is sent in both modes, since per class it is what a class without its own uses.
  */
 export function settingsBody(saved, form, classIds = []) {
   const base = settingsForm(saved)
@@ -114,7 +126,7 @@ export function settingsBody(saved, form, classIds = []) {
   const password = String(form.password ?? '').trim()
   if (password && password !== base.password) body.password = password
   const classPasswords = {}
-  for (const id of classIds) {
+  for (const id of form.per_class ? classIds : []) {
     const value = String(form.class_passwords?.[id] ?? '').trim()
     if (value && value !== (base.class_passwords[id] ?? '')) classPasswords[id] = value
   }
@@ -130,41 +142,48 @@ export function settingsBody(saved, form, classIds = []) {
 /**
  * What would make the server refuse the form, or null:
  * `{ password?: string, classes?: { [classId]: string }, noClasses?: true }`.
- * A password the teacher emptied is a problem when one was saved or the
- * password is (or is about to be) on, since the endpoint cannot clear it.
+ * A password the teacher emptied is a problem when one was saved, since the
+ * endpoint cannot clear it. Per class, a class with no password of its own
+ * uses the shared one (as the endpoint does), so it is a problem only while
+ * protection is on and there is no shared password either.
  */
 export function settingsProblems(form, { saved = {}, required = false, classIds = [] } = {}) {
   const out = {}
+  const shared = String(form.password ?? '')
+  if (shared.trim()) {
+    const problem = quizPasswordError(shared)
+    if (problem) out.password = problem
+  } else if (saved?.password || (required && !form.per_class)) {
+    out.password = 'Type a password or generate one.'
+  }
   if (form.per_class) {
     if (classIds.length === 0) out.noClasses = true
+    const hasShared = !!shared.trim() && !out.password
     const classes = {}
     for (const id of classIds) {
       const value = String(form.class_passwords?.[id] ?? '')
       if (value.trim()) {
         const problem = quizPasswordError(value)
         if (problem) classes[id] = problem
-      } else if (required || saved?.class_passwords?.[id]) {
-        classes[id] = 'This class needs a password.'
+      } else if (saved?.class_passwords?.[id] || (required && !hasShared)) {
+        classes[id] = 'This class needs a password, or set a shared one.'
       }
     }
     if (Object.keys(classes).length) out.classes = classes
-  } else {
-    const value = String(form.password ?? '')
-    if (value.trim()) {
-      const problem = quizPasswordError(value)
-      if (problem) out.password = problem
-    } else if (required || saved?.password) {
-      out.password = 'Type a password or generate one.'
-    }
   }
   return Object.keys(out).length ? out : null
 }
 
-/** Whether every password the mode needs is saved, so protection can be on. */
+/** Whether every class has a password to type, so protection can be on. */
 export function passwordReady(saved, classIds = []) {
   if (!saved) return false
-  if (saved.per_class) return classIds.length > 0 && classIds.every((id) => !!saved.class_passwords?.[id])
+  if (saved.per_class) return classIds.length > 0 && classIds.every((id) => !!saved.class_passwords?.[id] || !!saved.password)
   return !!saved.password
+}
+
+/** What a student in each class types, per class: its own, else the shared one. */
+export function classEntryPassword(saved, classId) {
+  return saved?.class_passwords?.[classId] || saved?.password || ''
 }
 
 /** 'active', 'expired' (entry has closed) or 'off'. */
@@ -180,4 +199,18 @@ export function passwordSummary({ status, everyAttempt, perClass }) {
   if (status === 'expired') return 'Password entry has closed. Students already let in can carry on.'
   const base = everyAttempt ? 'Students type it before every attempt.' : 'Students type it once before they start.'
   return perClass ? `${base} Each class has its own password.` : base
+}
+
+/** Shown when Start fails because the password pass did not count. */
+export const PASSWORD_AGAIN_MESSAGE = 'The quiz could not start. Enter the password again.'
+
+/**
+ * Whether a failed Start should ask for the password again: the database
+ * refused the attempt on a password quiz, so the pass it needs did not count
+ * (the teacher changed the password, or it was entered for another attempt).
+ * A refusal from the unlock itself (wrong password, too many tries, closed)
+ * carries the server's own message and is not this.
+ */
+export function startNeedsPasswordAgain(quiz, err) {
+  return quiz?.password_required === true && err?.code === 'permission-denied'
 }

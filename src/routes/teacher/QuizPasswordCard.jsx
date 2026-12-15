@@ -19,9 +19,11 @@ import { fetchUsersByIds } from '@/lib/roster'
 import { formatDay, formatTime } from '@/lib/deliverables'
 import {
   EXPIRY_CHOICES,
+  classEntryPassword,
   generateQuizPassword,
   passwordReady,
   passwordSummary,
+  quizClassIds,
   passwordStatus,
   settingsBody,
   settingsForm,
@@ -74,7 +76,7 @@ export function QuizPasswordCard({ quiz, refetch, classes = [] }) {
   const [error, setError] = useState(null)
   const [names, setNames] = useState({})
   const [display, setDisplay] = useState(false)
-  const classIds = (Array.isArray(quiz.class_ids) ? quiz.class_ids : []).filter((id) => typeof id === 'string' && id)
+  const classIds = quizClassIds(quiz)
 
   async function load() {
     setBusy(true)
@@ -139,7 +141,7 @@ export function QuizPasswordCard({ quiz, refetch, classes = [] }) {
       setOpen(true)
       setPendingOn(true)
       setError(current.per_class
-        ? 'Give every class its password, then press Save Password Settings to turn it on.'
+        ? 'Give every class its password, or set a shared one, then press Save Password Settings to turn it on.'
         : 'Type or generate a password, then press Save Password Settings to turn it on.')
       return
     }
@@ -185,7 +187,7 @@ export function QuizPasswordCard({ quiz, refetch, classes = [] }) {
     return c ? (c.subject ? `${c.section} · ${c.subject}` : c.section) : 'A class'
   }
   const displayEntries = !saved ? [] : saved.per_class
-    ? classIds.filter((id) => saved.class_passwords?.[id]).map((id) => ({ label: classLabel(id), password: saved.class_passwords[id] }))
+    ? classIds.map((id) => ({ label: classLabel(id), password: classEntryPassword(saved, id) })).filter((e) => e.password)
     : (saved.password ? [{ label: null, password: saved.password }] : [])
 
   return (
@@ -273,7 +275,7 @@ export function QuizPasswordCard({ quiz, refetch, classes = [] }) {
 }
 
 /** A password input with its show/hide eye inside the field. */
-function PasswordField({ label, value, onChange, shown, onToggle, invalid }) {
+function PasswordField({ label, value, onChange, shown, onToggle, invalid, placeholder = '4 to 64 characters' }) {
   return (
     <span style={{ position: 'relative', display: 'flex', flex: '1 1 220px', minWidth: 0 }}>
       <input
@@ -283,7 +285,7 @@ function PasswordField({ label, value, onChange, shown, onToggle, invalid }) {
         spellCheck={false}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        placeholder="4 to 64 characters"
+        placeholder={placeholder}
         aria-invalid={invalid ? 'true' : undefined}
         className="ak-input"
         style={{ height: 42, width: '100%', border: `1px solid ${invalid ? red : FIELD_LINE}`, borderRadius: 10, padding: '0 44px 0 12px', fontSize: 15, ...mono, letterSpacing: shown ? '0.08em' : '0.04em', color: ink, background: '#FFFFFF' }}
@@ -359,9 +361,8 @@ export function QuizPasswordBody({
     <div className="flex flex-col gap-5" style={{ padding: '16px 18px 0' }}>
       {error && <p role="alert" style={{ fontSize: 13, color: red, margin: 0 }}>{error}</p>}
 
-      {!form.per_class ? (
-        <div className="flex flex-col gap-2">
-          <span style={{ fontSize: 12.5, fontWeight: 700, color: ink }}>Password</span>
+      <div className="flex flex-col gap-2">
+          <span style={{ fontSize: 12.5, fontWeight: 700, color: ink }}>{form.per_class ? 'Shared Password' : 'Password'}</span>
           <div className="flex flex-wrap items-center gap-2">
             <PasswordField
               label="Quiz password"
@@ -385,10 +386,13 @@ export function QuizPasswordBody({
             {problems?.password
               ?? (unsavedShared && form.password.trim()
                 ? 'Not saved yet. Students still need the saved password until you press Save Password Settings.'
-                : 'Generate New makes one that is easy to read aloud, with no 0, O, 1, l or I.')}
+                : form.per_class
+                  ? 'Used by any class below that has no password of its own, such as a class you assign later.'
+                  : 'Generate New makes one that is easy to read aloud, with no 0, O, 1, l or I.')}
           </p>
         </div>
-      ) : (
+
+      {form.per_class && (
         <div className="flex flex-col gap-2">
           <span style={{ fontSize: 12.5, fontWeight: 700, color: ink }}>Class Passwords</span>
           {classIds.length === 0 && <p style={{ ...hintText, color: red }}>Assign the quiz to a class first.</p>}
@@ -407,6 +411,7 @@ export function QuizPasswordBody({
                     shown={!!shown[id]}
                     onToggle={() => toggleShown(id)}
                     invalid={!!problem}
+                    placeholder={form.password.trim() || savedPassword ? 'Uses the shared password' : '4 to 64 characters'}
                   />
                   <button type="button" disabled={!savedValue} onClick={() => copy(savedValue)} aria-label={`Copy the password for ${classLabel(id)}`} title="Copies the saved password" className="disabled:cursor-not-allowed disabled:opacity-50" style={{ ...button, width: 38, padding: 0 }}>
                     <Copy className="h-4 w-4" />
@@ -419,10 +424,7 @@ export function QuizPasswordBody({
               </div>
             )
           })}
-          <div className="flex flex-wrap items-center gap-3">
-            <button type="button" disabled={!canDisplay} onClick={onDisplay} className="disabled:cursor-not-allowed disabled:opacity-50" style={button}>Display Fullscreen</button>
-            <p style={hintText}>Each class enters only its own password. A password from one class does not open the quiz in another.</p>
-          </div>
+          <p style={hintText}>Each class enters only its own password. A password from one class does not open the quiz in another.</p>
         </div>
       )}
 

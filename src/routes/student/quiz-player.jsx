@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { collection, doc, getDoc, getDocs, onSnapshot, query, where } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
 import { api } from '@/lib/api'
+import { PASSWORD_AGAIN_MESSAGE, startNeedsPasswordAgain } from '@/lib/quizPassword'
 import { useAuth } from '@/context/useAuth'
 import { questionsForAttempt, questionsForStudent } from '@/lib/quizPool'
 import { isDroppedFromClass } from '@/lib/roster'
@@ -282,6 +283,7 @@ export async function unlockThenStart({ quiz, classId, password, start, needsPas
 
 export const PASSWORD_CLOSED_MESSAGE = 'Password entry for this quiz has closed. Ask your teacher.'
 
+
 export function StartCard({ quiz, attempts, classId, onStarted, remediationContext = null }) {
   const { profile } = useAuth()
   const [starting, setStarting] = useState(false)
@@ -300,7 +302,10 @@ export function StartCard({ quiz, attempts, classId, onStarted, remediationConte
     staleTime: 0,
     retry: false,
   })
-  const needsPassword = quiz.password_required === true && passCheck.data?.needs_password !== false
+  // Set when Start failed because the pass did not count: ask again, whatever
+  // the check said.
+  const [askAgain, setAskAgain] = useState(false)
+  const needsPassword = quiz.password_required === true && (askAgain || passCheck.data?.needs_password !== false)
   const entryClosed = needsPassword && passCheck.data?.closed === true
 
   const attemptNumber = nextAttemptNumber(attempts)
@@ -328,10 +333,12 @@ export function StartCard({ quiz, attempts, classId, onStarted, remediationConte
       })
       onStarted()
     } catch (err) {
-      // A pass that stopped counting between the check and Start (the teacher
-      // changed the password) is refused by the database rule: ask again.
-      if (!needsPassword && err?.code === 'permission-denied') {
-        setError('The quiz password has changed. Type the new one to start.')
+      // The attempt was refused because the pass did not count (the teacher
+      // changed the password, or it belonged to another attempt): ask again.
+      if (startNeedsPasswordAgain(quiz, err)) {
+        setError(PASSWORD_AGAIN_MESSAGE)
+        setPassword('')
+        setAskAgain(true)
         passCheck.refetch?.()
       } else {
         setError(err.message)

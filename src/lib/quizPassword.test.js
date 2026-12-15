@@ -9,6 +9,8 @@ import {
   passwordReady,
   passwordStatus,
   DEFAULT_EXPIRY_MINUTES,
+  quizClassIds,
+  classEntryPassword,
 } from './quizPassword.js'
 
 const NOW = new Date('2026-12-12T10:00:00Z').getTime()
@@ -92,6 +94,16 @@ describe('the settings form (per class, every attempt, auto-expire)', () => {
     const form = { ...settingsForm(SAVED), per_class: true, class_passwords: { A: 'AlphaA1', B: 'BetaB22', Z: 'Stray99' } }
     expect(settingsBody(SAVED, form, ['A', 'B'])).toEqual({ per_class: true, class_passwords: { B: 'BetaB22' } })
   })
+  it('review of #81: class passwords hidden by switching per class off are not sent', () => {
+    // Typed, then per class switched back off: sending them would bump those
+    // classes and restart the expiry clock for rows the teacher cannot see.
+    const form = { ...settingsForm(SAVED), per_class: false, class_passwords: { A: 'AlphaA1', B: 'BetaB22' } }
+    expect(settingsBody(SAVED, form, ['A', 'B'])).toBeNull()
+  })
+  it('per class, the shared password is still sent, since a class without its own uses it', () => {
+    const perClass = { ...SAVED, per_class: true }
+    expect(settingsBody(perClass, { ...settingsForm(perClass), password: 'Kiwi77' }, ['A'])).toEqual({ password: 'Kiwi77' })
+  })
   it('turning expiry off sends null; Restart Clock is sent only with a time set', () => {
     const timed = { ...SAVED, expire_minutes: 30 }
     expect(settingsBody(timed, { ...settingsForm(timed), expire: false }, [])).toEqual({ expire_minutes: null })
@@ -103,19 +115,38 @@ describe('the settings form (per class, every attempt, auto-expire)', () => {
     expect(settingsBody(SAVED, form, [])).toBeNull()
     expect(settingsProblems(form, { saved: SAVED })).toEqual({ password: 'Type a password or generate one.' })
   })
-  it('per class: every class needs its own password when it is on', () => {
-    const form = { ...settingsForm(SAVED), per_class: true, class_passwords: { A: 'AlphaA1', B: 'ab' } }
-    expect(settingsProblems(form, { saved: SAVED, required: true, classIds: ['A', 'B', 'C'] })).toEqual({
-      classes: { B: 'A quiz password needs 4 to 64 characters.', C: 'This class needs a password.' },
+  it('per class: a class with no password of its own uses the shared one', () => {
+    const noShared = { ...SAVED, password: null }
+    const form = { ...settingsForm(noShared), per_class: true, class_passwords: { A: 'AlphaA1', B: 'ab' } }
+    // No shared password: a class without its own is a problem while it is on.
+    expect(settingsProblems(form, { saved: noShared, required: true, classIds: ['A', 'B', 'C'] })).toEqual({
+      classes: { B: 'A quiz password needs 4 to 64 characters.', C: 'This class needs a password, or set a shared one.' },
+    })
+    // With a shared password typed, class C uses it.
+    expect(settingsProblems({ ...form, password: 'Shared99' }, { saved: noShared, required: true, classIds: ['A', 'B', 'C'] })).toEqual({
+      classes: { B: 'A quiz password needs 4 to 64 characters.' },
     })
     expect(settingsProblems({ ...form, class_passwords: { A: 'AlphaA1' } }, { classIds: ['A', 'C'] })).toBeNull()
     expect(settingsProblems(form, { classIds: [] })).toMatchObject({ noClasses: true })
   })
-  it('ready to turn on: the password the mode uses is saved', () => {
+  it('ready to turn on: every class has a password to type', () => {
     expect(passwordReady(SAVED, ['A'])).toBe(true)
     expect(passwordReady({ ...SAVED, per_class: true }, ['A'])).toBe(true)
-    expect(passwordReady({ ...SAVED, per_class: true }, ['A', 'B'])).toBe(false)
+    // B has none of its own, but the shared one covers it.
+    expect(passwordReady({ ...SAVED, per_class: true }, ['A', 'B'])).toBe(true)
+    expect(passwordReady({ ...SAVED, per_class: true, password: null }, ['A', 'B'])).toBe(false)
     expect(passwordReady({ ...SAVED, password: null }, ['A'])).toBe(false)
+  })
+  it('a quiz saved with only class_id still has its class', () => {
+    expect(quizClassIds({ class_id: 'c1' })).toEqual(['c1'])
+    expect(quizClassIds({ class_ids: ['c1', '', null, 'c2'] })).toEqual(['c1', 'c2'])
+    expect(quizClassIds({ class_ids: [], class_id: 'c1' })).toEqual([])
+    expect(quizClassIds({})).toEqual([])
+  })
+  it('what each class types: its own password, else the shared one', () => {
+    expect(classEntryPassword(SAVED, 'A')).toBe('AlphaA1')
+    expect(classEntryPassword(SAVED, 'B')).toBe('Mango42')
+    expect(classEntryPassword({ ...SAVED, password: null }, 'B')).toBe('')
   })
   it('status: Active, Expired once entry has closed, Off', () => {
     expect(passwordStatus(SAVED, NOW)).toBe('active')

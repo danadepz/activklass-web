@@ -138,13 +138,20 @@ describe('Quiz Password card, built to the mockup (2026-12-12)', () => {
     expect(html).toMatch(/<select[^>]*aria-label="Close password entry after"[^>]*disabled=""/)
     expect(html).toMatch(/<option value="never" selected="">Never<\/option>/)
   })
-  it('per class: one password row per assigned class, and a missing one is named', () => {
+  it('per class: one password row per assigned class; one without its own uses the shared password', () => {
+    // Review of #54/#81: a class assigned later has no password of its own and
+    // enters with the shared one, so the card says so instead of blocking Save.
     const html = body({ ...SAVED, per_class: true, class_passwords: { c1: 'AlphaA1' } })
     expect(html).toContain('Class Passwords')
     expect(html).toContain('aria-label="Password for 7-A · Science"')
-    expect(html).toContain('aria-label="Password for 7-B · Science"')
-    expect(html).toContain('This class needs a password.')
-    expect(html).not.toContain('aria-label="Quiz password"')
+    expect(html).toMatch(/aria-label="Password for 7-B · Science"[^>]*placeholder="Uses the shared password"/)
+    expect(html).toContain('Shared Password')
+    expect(html).toContain('aria-label="Quiz password"')
+    expect(html).not.toContain('This class needs a password')
+  })
+  it('per class with no shared password: a class without its own is named', () => {
+    const html = body({ ...SAVED, password: null, per_class: true, class_passwords: { c1: 'AlphaA1' } })
+    expect(html).toContain('This class needs a password, or set a shared one.')
   })
   it('a running clock says when entry closes; a passed one says it closed', () => {
     const open = body({ ...SAVED, expire_minutes: 30, expires_at: new Date(NOW + 20 * 60000).toISOString() })

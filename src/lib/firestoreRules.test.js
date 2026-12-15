@@ -277,6 +277,11 @@ describe('quiz password settings: per class and every attempt (2026-12-12)', () 
     await seed(perClass, { per_class: true, class_id: 'class-1', version: 2 })
     await assertFails(start())
   })
+  it('per class: a class assigned later, entering with the shared password, starts at version 0', async () => {
+    // class-2 has no entry in password_class_versions (no password of its own yet).
+    await seed({ password_per_class: true, password_class_versions: { 'class-1': 3 } }, { per_class: true, class_id: 'class-2', version: 0 })
+    await assertSucceeds(start('a-pw', 'class-2'))
+  })
   it('a pass from the other mode never counts, either way round', async () => {
     await seed(perClass, { version: 3, class_id: 'class-1' })
     await assertFails(start())
