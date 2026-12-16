@@ -4,8 +4,9 @@
  * (app/api/quiz_password.py); these helpers shape what the card shows.
  */
 
-/** The same bounds the endpoint enforces. */
-export const QUIZ_PASSWORD_LENGTH = { min: 4, max: 64 }
+// The bounds and the check live with every other form rule (lib/validation.js).
+import { QUIZ_PASSWORD_LENGTH, quizPasswordError } from './validation.js'
+export { QUIZ_PASSWORD_LENGTH, quizPasswordError }
 
 /** The endpoint's own alphabet: no 0/O or 1/l/I, since it is read aloud or written on a board. */
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'
@@ -25,15 +26,6 @@ export function generateQuizPassword(random = defaultRandom) {
   return Array.from(random(GENERATED_LENGTH), (n) => ALPHABET[n % ALPHABET.length]).join('')
 }
 
-/** What is wrong with a typed password, or null when it would be accepted. */
-export function quizPasswordError(value) {
-  const length = String(value ?? '').trim().length
-  if (length === 0) return 'Type a password or generate one.'
-  if (length < QUIZ_PASSWORD_LENGTH.min || length > QUIZ_PASSWORD_LENGTH.max) {
-    return `A quiz password needs ${QUIZ_PASSWORD_LENGTH.min} to ${QUIZ_PASSWORD_LENGTH.max} characters.`
-  }
-  return null
-}
 
 const timeOf = (at) => {
   const ms = at ? new Date(at).getTime() : NaN
@@ -209,8 +201,12 @@ export const PASSWORD_AGAIN_MESSAGE = 'The quiz could not start. Enter the passw
  * refused the attempt on a password quiz, so the pass it needs did not count
  * (the teacher changed the password, or it was entered for another attempt).
  * A refusal from the unlock itself (wrong password, too many tries, closed)
- * carries the server's own message and is not this.
+ * carries the server's own message and is not this. The rules refuse an
+ * attempt for other reasons too (dropped from the class, an attempt already at
+ * that id), so `pass` -- GET /pass, read again after the refusal -- must still
+ * say the password is needed; anything else is a plain start error, not a
+ * field that would refuse again.
  */
-export function startNeedsPasswordAgain(quiz, err) {
-  return quiz?.password_required === true && err?.code === 'permission-denied'
+export function startNeedsPasswordAgain(quiz, err, pass) {
+  return quiz?.password_required === true && err?.code === 'permission-denied' && pass?.needs_password === true
 }

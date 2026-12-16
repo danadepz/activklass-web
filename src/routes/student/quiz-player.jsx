@@ -335,11 +335,13 @@ export function StartCard({ quiz, attempts, classId, onStarted, remediationConte
     } catch (err) {
       // The attempt was refused because the pass did not count (the teacher
       // changed the password, or it belonged to another attempt): ask again.
-      if (startNeedsPasswordAgain(quiz, err)) {
+      const fresh = quiz.password_required === true && err?.code === 'permission-denied'
+        ? await passCheck.refetch?.()
+        : null
+      if (startNeedsPasswordAgain(quiz, err, fresh?.data)) {
         setError(PASSWORD_AGAIN_MESSAGE)
         setPassword('')
         setAskAgain(true)
-        passCheck.refetch?.()
       } else {
         setError(err.message)
       }

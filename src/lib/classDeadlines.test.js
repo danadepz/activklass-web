@@ -168,9 +168,15 @@ describe('one deadline, or one per class -- never both', () => {
       .toEqual({ closes_at: null, class_deadlines: {} })
   })
 
-  it('per class writes each class and no shared date behind them', () => {
+  it('per class writes each class, and the last of them as closes_at for clients that read only that', () => {
     expect(deadlineFields({ perClass: true, closesAt: '2026-12-11T17:00', map: { A: '2026-12-09T17:00', B: '2026-12-17T17:00', Z: 'z' }, classIds: ids }))
-      .toEqual({ closes_at: null, class_deadlines: { A: '2026-12-09T17:00', B: '2026-12-17T17:00' } })
+      .toEqual({ closes_at: '2026-12-17T17:00', class_deadlines: { A: '2026-12-09T17:00', B: '2026-12-17T17:00' } })
+  })
+
+  it('a client reading only closes_at is refused after the last class closes', () => {
+    const quiz = { status: 'published', class_ids: ids, ...deadlineFields({ perClass: true, closesAt: '', map: { A: '2026-12-09T17:00', B: '2026-12-17T17:00' }, classIds: ids }) }
+    const { class_deadlines: _ignored, ...oldClientView } = quiz
+    expect(canStart({ quiz: oldClientView, attempts: [], studentId: 's1', now: new Date('2026-12-20T00:00').getTime() }).ok).toBe(false)
   })
 
   it('a blank class row under per class means no deadline for that class', () => {

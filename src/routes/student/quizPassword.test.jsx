@@ -112,8 +112,13 @@ describe('the start card asks only when it must', () => {
 describe('review of #81: a failed Start asks for the password again', () => {
   it('the database refused the attempt on a password quiz: ask again', () => {
     const refused = Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' })
-    expect(startNeedsPasswordAgain(quiz({ password_required: true }), refused)).toBe(true)
+    expect(startNeedsPasswordAgain(quiz({ password_required: true }), refused, { needs_password: true })).toBe(true)
     expect(PASSWORD_AGAIN_MESSAGE).toBe('The quiz could not start. Enter the password again.')
+  })
+  it('refused for another reason (the pass check no longer asks, or refuses the student): no loop', () => {
+    const refused = Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' })
+    expect(startNeedsPasswordAgain(quiz({ password_required: true }), refused, { needs_password: false })).toBe(false)
+    expect(startNeedsPasswordAgain(quiz({ password_required: true }), refused, undefined)).toBe(false)
   })
   it('not on a quiz without a password, and not for the unlock\'s own refusals', () => {
     const refused = Object.assign(new Error('x'), { code: 'permission-denied' })

@@ -8,6 +8,7 @@
  * date" has one spelling, and setting one class returns a new map with only
  * that key changed -- the other classes' dates are carried over untouched.
  */
+import { latestDeadline } from './quizAttempts.js'
 
 /** The map as the form holds it: 'YYYY-MM-DDTHH:mm' strings, blanks dropped. */
 export function classDeadlinesForForm(quiz) {
@@ -52,18 +53,8 @@ export function withoutPassedDeadlines(map, now = Date.now()) {
   return out
 }
 
-/** Why the per-class dates cannot be saved as written, or null. */
-export function classDeadlinesProblem({ opensAt, map, classIds }) {
-  if (!opensAt) return null
-  const opens = new Date(opensAt).getTime()
-  for (const id of classIds ?? []) {
-    const due = map?.[id]
-    if (due && new Date(due).getTime() <= opens) {
-      return 'Each class deadline has to be after the quiz opens.'
-    }
-  }
-  return null
-}
+// Lives with every other form rule (lib/validation.js); re-exported for the editor.
+export { classDeadlinesProblem } from './validation.js'
 
 /**
  * Whether the editor opens in "different deadline per class" mode: the quiz
@@ -88,13 +79,16 @@ export function startPerClass(map, classIds, closesAt) {
 
 /**
  * The two fields to write. One deadline: `closes_at`, and no per-class map.
- * Per class: each class's own date, and no quiz-wide one -- a class left blank
- * then has no deadline, which is what the blank row says. There is never a
- * hidden shared date sitting behind the per-class rows.
+ * Per class: each class's own date, and `closes_at` set to the LAST of them, so
+ * a client that only knows `closes_at` (an older mobile build, a stale tab)
+ * still stops at that date -- nothing on the server enforces the deadline. A
+ * class left blank has no deadline, so then `closes_at` is null as well
+ * (latestDeadline), and every class still reads its own row (classDeadline).
  */
 export function deadlineFields({ perClass, closesAt, map, classIds }) {
   if (!perClass || (classIds ?? []).length < 2) {
     return { closes_at: closesAt || null, class_deadlines: {} }
   }
-  return { closes_at: null, class_deadlines: classDeadlinesPayload(map, classIds) }
+  const class_deadlines = classDeadlinesPayload(map, classIds)
+  return { closes_at: latestDeadline({ class_ids: classIds, class_deadlines }), class_deadlines }
 }

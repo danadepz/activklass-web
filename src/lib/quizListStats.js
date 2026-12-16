@@ -23,6 +23,7 @@
 import { assignedToStudent } from '@/lib/deliverables'
 import { classDeadline, finishedAttempts, lifecycleOf } from '@/lib/quizAttempts'
 import { rosterIds } from '@/lib/quizAssignment'
+import { quizClassIds } from '@/lib/quizPassword'
 import { attemptForScoring } from '@/lib/quizToRecord'
 
 /** Closing within this many hours puts a quiz in "Closing in 48 Hours". */
@@ -32,7 +33,7 @@ const waitingOnMarking = (a) => a?.status === 'submitted' || !!a?.has_essays_pen
 
 /** The students a quiz is for, as ids. */
 export function expectedStudents(quiz, classes = []) {
-  const assigned = classes.filter((c) => (quiz?.class_ids ?? []).includes(c.id))
+  const assigned = classes.filter((c) => quizClassIds(quiz).includes(c.id))
   return [...rosterIds(assigned)].filter((id) => assignedToStudent(quiz, id))
 }
 
@@ -72,7 +73,8 @@ export function quizProgress({ quiz, classes = [], attempts = [] }) {
 
 /** The earliest deadline still ahead among the quiz's classes, in ms, or null. */
 export function nextDeadlineMs(quiz, now = Date.now()) {
-  const ids = quiz?.class_ids?.length ? quiz.class_ids : [null]
+  const own = quizClassIds(quiz)
+  const ids = own.length ? own : [null]
   let next = null
   for (const id of ids) {
     const due = classDeadline(quiz, id)
@@ -124,7 +126,7 @@ export function quizListNotes({ quizzes = [], progressById = null, now = Date.no
   let toMarkQuizzes = progressById ? 0 : null
   for (const quiz of quizzes) {
     const phase = lifecycleOf(quiz, now)
-    if (phase === 'ongoing') for (const id of quiz.class_ids ?? []) classes.add(id)
+    if (phase === 'ongoing') for (const id of quizClassIds(quiz)) classes.add(id)
     if (closingSoon(quiz, now)) {
       const next = nextDeadlineMs(quiz, now)
       if (nextClosingMs === null || next < nextClosingMs) nextClosingMs = next

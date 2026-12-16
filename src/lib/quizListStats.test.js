@@ -23,6 +23,10 @@ describe('expectedStudents', () => {
   it('is empty for a quiz with no class', () => {
     expect(expectedStudents(quiz({ class_ids: [] }), classes)).toEqual([])
   })
+  it('reads a quiz saved with only the legacy class_id', () => {
+    const legacy = { id: 'q1', status: 'published', class_id: 'B' }
+    expect(expectedStudents(legacy, classes).sort()).toEqual(['s4', 's5'])
+  })
 })
 
 describe('quizProgress', () => {

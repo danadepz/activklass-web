@@ -173,6 +173,16 @@ export function QuizPasswordCard({ quiz, refetch, classes = [] }) {
     setError(null)
   }
 
+  // Re-read the clock when entry closes, so the pill turns Expired on its own
+  // instead of saying Active until the card is reloaded.
+  useEffect(() => {
+    const closes = saved?.required && saved?.expires_at ? new Date(saved.expires_at).getTime() : NaN
+    const wait = closes - clockNow()
+    if (!Number.isFinite(wait) || wait <= 0) return undefined
+    const timer = setTimeout(() => setLoadedAt(clockNow()), wait + 1000)
+    return () => clearTimeout(timer)
+  }, [saved?.required, saved?.expires_at])
+
   const status = saved ? passwordStatus(saved, loadedAt) : (required ? 'active' : 'off')
   const pill = STATUS_PILL[status]
   const summary = pendingOn
