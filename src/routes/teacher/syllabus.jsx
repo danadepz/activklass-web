@@ -12,6 +12,7 @@ import { classEducationLevel } from '@/lib/classForm'
 import { CURRICULA, allowedCurricula } from '@/lib/schoolCurriculum'
 import { useSyllabi } from '@/hooks/useSyllabi'
 import { normalizeScope, resolveSyllabusScope } from '@/lib/syllabusScope'
+import { applyClassIdsForDraft, classesForSubject, subjectKey, subjectLabel } from '@/lib/subjectMatch'
 import GenerateModuleModal from './GenerateModuleModal'
 import SyllabusScopeFields from './SyllabusScopeFields'
 import SyllabusValidationPanel from './SyllabusValidationPanel'
@@ -667,10 +668,10 @@ export function GenerateModal({ classes = [], schoolCurricula = null, onClose, o
         country,
         jurisdiction,
       })
-      // The picked class rides along so the editor opens with it already
-      // ticked under Apply to Classes -- before this the teacher picked
-      // Newton to fill the form, generated, and had to tick Newton again.
-      onDraft(draft, classId ? [classId] : [], {
+      // The picked class and every class of the same subject and grade open
+      // ticked under Apply to Classes (owner, 2026-12-16): an English 6 draft
+      // is applied to the teacher's English 6 sections, never to Math or Grade 7.
+      onDraft(draft, applyClassIdsForDraft(classes, subjectCode, classId, gradeLevel), {
         curriculum: effectiveCurriculum || undefined,
         curriculum_version: curriculumVersion.trim() || undefined,
         curriculum_family: curriculumFamily.trim() || undefined,
@@ -734,7 +735,7 @@ export function GenerateModal({ classes = [], schoolCurricula = null, onClose, o
         {classes.length > 0 && (
           <div>
             <label className="block text-sm font-medium text-slate-700">
-              For class <span className="font-normal text-slate-400">(optional — fills in the details and applies the draft to this class)</span>
+              For class <span className="font-normal text-slate-400">(optional — fills in the details and applies the draft to this class and your other classes of the same subject and grade)</span>
             </label>
             <select value={classId} onChange={(e) => pickClass(e.target.value)} className={inputCls}>
               <option value="">— none —</option>
@@ -1111,6 +1112,9 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
 
   const review = useMemo(() => (isUploadedDraft ? importReview(extraction) : null), [isUploadedDraft, extraction])
   const liveImportStatus = review ? effectiveImportStatus(extraction, tree) : null
+
+  // Apply to Classes offers only the syllabus's own subject (lib/subjectMatch).
+  const applyClasses = classesForSubject(classes ?? [], scope.subject_code, assignedClassIds)
 
   const resolvedScope = useMemo(
     () => resolveSyllabusScope(scope, classes ?? [], assignedClassIds),
@@ -1537,17 +1541,23 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
       <div className="space-y-4">
         <div className="bg-white rounded-xl border border-slate-200 p-5">
           <h3 className="text-lg font-bold text-slate-800 mb-1">Apply to Classes</h3>
-          <p className="text-xs text-slate-500 mb-4">Select which class sections will share this syllabus.</p>
+          <p className="text-xs text-slate-500 mb-4">
+            {subjectKey(scope.subject_code)
+              ? <>Showing {subjectLabel(scope.subject_code)} classes only. Tick the sections that will share this syllabus.</>
+              : 'Select which class sections will share this syllabus.'}
+          </p>
           {draftMode && (
             <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-4">
               A draft is not shown to any class. The classes ticked here are applied when you save the syllabus.
             </p>
           )}
-          {classes.length === 0 ? (
-            <p className="text-sm text-slate-400">No classes found.</p>
+          {applyClasses.length === 0 ? (
+            <p className="text-sm text-slate-400">
+              {subjectKey(scope.subject_code) ? `No ${subjectLabel(scope.subject_code)} classes found.` : 'No classes found.'}
+            </p>
           ) : (
             <div className="space-y-2">
-              {classes.map((clazz) => {
+              {applyClasses.map((clazz) => {
                 const checked = assignedClassIds.includes(clazz.id)
                 return (
                   <label

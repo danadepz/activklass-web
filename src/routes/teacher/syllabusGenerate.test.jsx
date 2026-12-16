@@ -169,6 +169,6 @@ describe('Generate Syllabus with AI — the picked class carries into the editor
     const html = renderToStaticMarkup(
       <GenerateModal classes={[{ id: 'c1', subject_code: 'SCI9', subject: 'Science 9', section: 'Newton' }]} onClose={() => {}} onDraft={() => {}} />,
     )
-    expect(html).toContain('applies the draft to this class')
+    expect(html).toContain('applies the draft to this class and your other classes of the same subject and grade')
   })
 })
