@@ -29,7 +29,7 @@ function Item({ label, children, prominent = false }) {
  * Subscription and payment status from the server's own view of the
  * obligation. An overdue balance is a warning only — access is unchanged.
  */
-export default function SubscriptionStatusPanel({ view, onPayBalance, busy = false }) {
+export default function SubscriptionStatusPanel({ view, onPayBalance, busy = false, payButtonStyle, payButtonIcon = null }) {
   if (!view) return null
   const { costing, subscription, payment } = view
   const badge = PAYMENT_STATUS[payment.status] ?? PAYMENT_STATUS.pending
@@ -65,7 +65,8 @@ export default function SubscriptionStatusPanel({ view, onPayBalance, busy = fal
             </Item>
           </dl>
           {payment.balance_checkout_available && onPayBalance ? (
-            <Button size="sm" onClick={onPayBalance} disabled={busy}>
+            <Button size="sm" onClick={onPayBalance} disabled={busy} style={payButtonStyle}>
+              {!busy && payButtonIcon}
               {busy ? 'Confirming payment…' : `Pay Remaining ${formatCentavos(payment.remaining_centavos)}`}
             </Button>
           ) : null}

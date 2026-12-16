@@ -81,7 +81,7 @@ describe('Add student: one Student Number/LRN field', () => {
     expect(html).toContain('placeholder="12-digit LRN"')
     expect(html).toContain('inputMode="numeric"')
     expect(html).toContain('maxLength="12"')
-    expect(html).toContain('DepEd LRN, 12 digits.')
+    expect(html).toContain('12-digit DepEd LRN.')
   })
 
   it('College: the same field asks for the student number, uncapped', () => {
@@ -89,8 +89,8 @@ describe('Add student: one Student Number/LRN field', () => {
     expect(html.match(/Student Number\/LRN/g)).toHaveLength(1)
     expect(html).toContain('placeholder="e.g. 2024-00123"')
     expect(html).not.toContain('maxLength="12"')
-    expect(html).toContain('Student number, at least 6 digits')
-    expect(html).not.toContain('DepEd LRN, 12 digits.')
+    expect(html).toContain('At least 6 digits. The last 6 become their login.')
+    expect(html).not.toContain('12-digit DepEd LRN.')
   })
 
   it('teacher form is unchanged (Employee Number, no Student Number/LRN)', () => {
@@ -132,7 +132,7 @@ describe('Personal Email stays optional and says what it is for (owner, 2026-12-
     for (const role of ['student', 'teacher']) {
       const html = render(role)
       expect(html).toMatch(/Personal Email <span[^>]*>\(Optional\)<\/span>/)
-      expect(html).toContain('Where their Forgot password link is sent. Leave blank if they have none.')
+      expect(html).toContain('Gets their password reset link. Leave blank if they have none.')
     }
   })
 })

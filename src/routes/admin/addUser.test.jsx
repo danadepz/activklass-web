@@ -73,8 +73,8 @@ describe('Add User -- one row: Teacher | Student, then a Bulk toggle', () => {
   })
 
   it('Bulk is an on/off toggle that reads as off by default', () => {
-    expect(render()).toMatch(/aria-pressed="false"[^>]*>Bulk</)
-    expect(render({ mode: 'bulk' })).toMatch(/aria-pressed="true"[^>]*>Bulk</)
+    expect(render()).toMatch(/aria-pressed="false"[^>]*>(<svg[\s\S]*?<\/svg>)?Bulk</)
+    expect(render({ mode: 'bulk' })).toMatch(/aria-pressed="true"[^>]*>(<svg[\s\S]*?<\/svg>)?Bulk</)
   })
 
   it('the controls are the same row in both states', () => {

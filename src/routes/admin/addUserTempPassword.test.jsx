@@ -103,7 +103,7 @@ describe('T-173 — the placeholder is gone, the fact survives as a helper line'
   it('tells the admin a blank field uses the standard temporary password', () => {
     const html = render('teacher')
     expect(html).toMatch(/Leave blank to use the school’s standard temporary password/)
-    expect(html).toMatch(/must choose their own password/)
+    expect(html).toMatch(/set their own at first sign-in/)
   })
 
   it('never names a starting password anywhere in the form', () => {

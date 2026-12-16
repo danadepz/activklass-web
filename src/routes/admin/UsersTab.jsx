@@ -15,7 +15,7 @@ import {
   studentIdRows, userExportRows,
 } from './userExports'
 import { navy, navyDeep, ink, muted, faint, green, red, line, mono, goldDeep, blueText, sansFamily as sans } from '@/theme'
-import { School, CalendarCheck, UserPlus, Users, Key, UserX, UserCheck } from '@/components/icons'
+import { School, CalendarCheck, UserPlus, Users, Key, UserX, UserCheck, ChevronRight } from '@/components/icons'
 import { ROLES, MIN_PASSWORD, card, field, btnPrimary, btnGhost, th } from './ui'
 import {
   emailError, nameError, tempPasswordError,
@@ -148,7 +148,9 @@ export function LoginPrefixCard({ settings, pending, error: loadError, onRetry, 
       )}
       {school && (
         <div style={{ display: 'grid', gap: 14 }}>
-          <label style={{ fontSize: 13, fontWeight: 600, color: ink, display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {/* Name and abbreviation share one row on a wide card, and wrap on a narrow one. */}
+          <div style={{ display: 'flex', gap: 14, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+          <label style={{ flex: '1 1 360px', fontSize: 13, fontWeight: 600, color: ink, display: 'flex', flexDirection: 'column', gap: 6 }}>
             School Name
             <input style={{ ...field, padding: '10px 14px', width: '100%', boxSizing: 'border-box', ...(locked ? lockedField : {}) }}
                    value={shownName} readOnly={locked} disabled={locked} tabIndex={locked ? -1 : undefined}
@@ -166,6 +168,7 @@ export function LoginPrefixCard({ settings, pending, error: loadError, onRetry, 
             <span style={{ ...mono, fontSize: 12.5, color: faint, paddingBottom: 11 }}>
               → {(shownAbbr.trim().toLowerCase() || 'prefix')}-789012
             </span>
+          </div>
           </div>
           {locked ? (
             <span style={{ fontSize: 12.5, color: muted }}>
@@ -572,8 +575,8 @@ function CreateUserForm({ onCreated, settings, users, role }) {
                    placeholder={isG12 ? '12-digit LRN' : 'e.g. 2024-00123'} />
             <span style={helperStyle}>
               {isG12
-                ? 'DepEd LRN, 12 digits. College students have none — choose College above.'
-                : 'Student number, at least 6 digits — the last six become their login.'}
+                ? '12-digit DepEd LRN. College students: choose College above.'
+                : 'At least 6 digits. The last 6 become their login.'}
             </span>
           </label>
           {isG12 ? (
@@ -617,7 +620,7 @@ function CreateUserForm({ onCreated, settings, users, role }) {
               /api/auth/forgot-password (T-139) mails the reset link here, so
               say what it is for rather than leave it a bare "(Optional)". */}
           <span style={helperStyle}>
-            Where their Forgot password link is sent. Leave blank if they have none.
+            Gets their password reset link. Leave blank if they have none.
           </span>
         </label>
         {/* Spans two columns so "Temporary Password (Optional)" stays on one
@@ -629,9 +632,8 @@ function CreateUserForm({ onCreated, settings, users, role }) {
           {/* The value itself stays server-side (audit F-03: it must not be in
               the public bundle); the success message shows it. */}
           <span style={helperStyle}>
-            Leave blank to use the school’s standard temporary password, shown
-            once the account is created. They must choose their own password at
-            first sign-in.
+            Leave blank to use the school’s standard temporary password. They
+            set their own at first sign-in.
           </span>
         </label>
       </FormSection>
@@ -653,21 +655,22 @@ function CreateUserForm({ onCreated, settings, users, role }) {
       ) : (
         <p style={{ ...mono, fontSize: 12.5, color: prefix ? faint : red, margin: '12px 0 0' }}>
           {prefix
-            ? `Their login will be ${prefix}-<last 6 digits of their ${
+            ? `Login: ${prefix}-<last 6 digits of their ${
                 role === 'student' ? (isG12 ? 'LRN' : 'student number') : 'employee ID'}>`
-            : 'No login prefix is set for your school yet — set it in School & Login Prefix on the Home tab.'}
+            : 'No login prefix yet. Set it on the Home tab.'}
         </p>
       )}
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 18, flexWrap: 'wrap' }}>
         <button type="submit" style={btnPrimary} disabled={mut.isPending}>
+          {!mut.isPending && <UserPlus className="w-4 h-4" />}
           {mut.isPending ? 'Creating…' : `Create ${role === 'student' ? 'Student' : 'Teacher'}`}
         </button>
         {/* Ten seconds is normal here: making a sign-in account is several
             round trips to the identity service. Without a word about it, the
             disabled button reads as a dead one. */}
         {mut.isPending && (
-          <span style={{ fontSize: 12.5, color: faint }}>Setting up the account — this takes a few seconds.</span>
+          <span style={{ fontSize: 12.5, color: faint }}>Setting up the account…</span>
         )}
       </div>
 
@@ -695,7 +698,7 @@ function CreateUserForm({ onCreated, settings, users, role }) {
 // accounts are not created from this screen at all -- owner, 2026-10-02.
 const ADD_USER_ROLES = ['teacher', 'student']
 
-export function AddUserSection({ onCreated, settings, users }) {
+export function AddUserSection({ onCreated, settings, users, headerAction }) {
   const [bulk, setBulk] = useState(false)
   const [role, setRole] = useState('teacher')
 
@@ -705,7 +708,8 @@ export function AddUserSection({ onCreated, settings, users }) {
         icon={<UserPlus className="w-5 h-5" style={{ color: navy }} />}
         tint="rgba(14,42,92,0.07)"
         title="Add User"
-        sub="Create one account at a time, or switch on Bulk to upload a spreadsheet for many at once. Parents are not added here — they register themselves and claim their student's invitation code."
+        sub="Add one account, or turn on Bulk to upload a spreadsheet. Parents sign up on their own."
+        action={headerAction}
         style={{ marginBottom: 18 }}
       />
 
@@ -724,12 +728,17 @@ export function AddUserSection({ onCreated, settings, users }) {
           onClick={() => setBulk((on) => !on)}
           className="transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0E2A5C]/40"
           style={{
-            minWidth: 96, padding: '0 18px', fontSize: 14, fontWeight: 700, fontFamily: sans, cursor: 'pointer', borderRadius: 12,
+            minWidth: 104, padding: '0 18px', fontSize: 14, fontWeight: 700, fontFamily: sans, cursor: 'pointer', borderRadius: 12,
+            display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8,
             ...(bulk
-              ? { color: '#FAFAF6', background: navy, border: `1.5px solid ${navy}`, boxShadow: `0 2px 0 ${navyDeep}` }
-              : { color: muted, background: 'rgba(14,42,92,0.05)', border: '1.5px solid rgba(14,42,92,0.14)' }),
+              ? { color: '#FAFAF6', background: 'linear-gradient(180deg, #1F4E99 0%, #0E2A5C 100%)', border: `1px solid ${navyDeep}`, boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.18), 0 6px 14px -6px rgba(14,42,92,0.55)' }
+              : { color: muted, background: '#F2F4F8', border: '1px solid rgba(14,42,92,0.12)', boxShadow: 'inset 0 1px 2px rgba(14,42,92,0.06)' }),
           }}
         >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+               strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m17 8-5-5-5 5" /><path d="M12 3v12" />
+          </svg>
           Bulk
         </button>
       </div>
@@ -982,6 +991,14 @@ export default function UsersTab() {
   // search and it falls back to page 1 without an effect to do it.
   const filterKey = `${roleFilter}|${search}`
   const [pageState, setPageState] = useState({ key: filterKey, page: 1 })
+  // The Add User form sits below the table, folded away so the table gets the
+  // room; opening it scrolls it into view. It stays mounted while folded, so
+  // a half-filled form is still there when it is opened again.
+  const [addOpen, setAddOpen] = useState(false)
+  const addRef = useRef(null)
+  useEffect(() => {
+    if (addOpen) addRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [addOpen])
 
   const refresh = () => qc.invalidateQueries({ queryKey: adminUsersKey })
 
@@ -1035,8 +1052,6 @@ export default function UsersTab() {
 
   return (
     <div style={{ display: 'grid', gap: 22 }}>
-      <AddUserSection onCreated={refresh} settings={settings} users={users} />
-
       <section style={{ ...card, overflow: 'hidden' }}>
         <div style={{ padding: '18px 20px', borderBottom: `1px solid ${line}` }}>
           <CardHead
@@ -1104,7 +1119,7 @@ export default function UsersTab() {
             // also scrolls sideways on a narrow window.
             <>
             <div style={{ overflowX: 'auto' }}>
-              <div style={{ maxHeight: '55vh', overflowY: 'auto' }}>
+              <div style={{ maxHeight: '72vh', overflowY: 'auto' }}>
                 {/* Fixed layout with explicit widths: left to size themselves from
                     their content, the nowrap Status and action columns squeezed
                     ID / LRN until "EMP-2026-004" broke over three lines while
@@ -1168,6 +1183,47 @@ export default function UsersTab() {
           )
         )}
       </section>
+
+      <div ref={addRef} style={{ scrollMarginTop: 100 }}>
+        {!addOpen && (
+          <button
+            type="button"
+            aria-expanded="false"
+            aria-controls="add-user-form"
+            onClick={() => setAddOpen(true)}
+            className="group"
+            style={{
+              ...card, width: '100%', display: 'flex', alignItems: 'center', gap: 14, padding: '16px 22px',
+              cursor: 'pointer', textAlign: 'left', fontFamily: sans,
+            }}
+          >
+            <span style={{ width: 46, height: 46, borderRadius: 13, display: 'grid', placeItems: 'center', background: 'rgba(14,42,92,0.07)', flexShrink: 0 }}>
+              <UserPlus className="w-5 h-5" style={{ color: navy }} />
+            </span>
+            <span style={{ flex: 1, minWidth: 0 }}>
+              <span style={{ display: 'block', fontSize: 17, fontWeight: 700, color: ink }}>Add User</span>
+              <span style={{ display: 'block', fontSize: 13, color: muted, marginTop: 2 }}>
+                Add one account, or upload a spreadsheet of many.
+              </span>
+            </span>
+            <span style={{ ...btnPrimary, padding: '9px 16px', fontSize: 13.5 }}>
+              Open Form
+              <ChevronRight className="w-4 h-4" style={{ transform: 'rotate(90deg)' }} />
+            </span>
+          </button>
+        )}
+        <div id="add-user-form" hidden={!addOpen}>
+          <AddUserSection
+            onCreated={refresh} settings={settings} users={users}
+            headerAction={
+              <button type="button" aria-expanded="true" aria-controls="add-user-form" style={btnGhost} onClick={() => setAddOpen(false)}>
+                Hide Form
+                <ChevronRight className="w-4 h-4" style={{ transform: 'rotate(-90deg)' }} />
+              </button>
+            }
+          />
+        </div>
+      </div>
     </div>
   )
 }
