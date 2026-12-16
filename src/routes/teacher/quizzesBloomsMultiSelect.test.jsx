@@ -129,16 +129,16 @@ describe("Generate Quiz dialog -- Bloom's checklist (Feature 2)", () => {
   it('opens with all Balanced levels selected and no assessment profile selector', () => {
     const html = render(undefined)
     expect(html).toContain('<legend')
-    expect(html).toContain('Thinking level (Bloom&#x27;s)')
+    expect(html).toContain('Thinking Levels (Bloom&#x27;s Taxonomy)') // the prototype's heading, 2026-12-12
     for (const b of BLOOMS_LEVELS) expect(html).toContain(`${b.label}</span>`)
-    expect(html).toContain('6 levels selected: Remembering, Understanding, Applying, Analyzing, Evaluating, Creating')
+    expect(html).toContain('6 Levels Selected')
     expect(html).not.toContain('Assessment preset')
     expect(html).not.toMatch(/<select[^>]*capitalize/) // the old single select is gone
   })
 
   it('ticks exactly the selected levels and summarises them', () => {
     const html = render(['remember', 'analyze', 'create'])
-    expect(html).toContain('3 levels selected: Remembering, Analyzing, Creating')
+    expect(html).toContain('3 Levels Selected')
     // save_to_bank is false in the seed, so the only ticked boxes are Bloom's.
     expect(checkboxes(html).filter((c) => c.includes('checked'))).toHaveLength(3)
   })
@@ -146,12 +146,12 @@ describe("Generate Quiz dialog -- Bloom's checklist (Feature 2)", () => {
   it('shows allocation validation when nothing is selected', () => {
     const html = render([])
     expect(html).toContain('Select at least one Bloom level.')
-    expect(html).toContain('None selected — select at least one Bloom level to continue.')
+    expect(html).toContain('None Selected')
     expect(html).not.toContain('AI picks a mix of levels')
   })
 
   it('keeps the help line the earlier copy tests pin', () => {
-    expect(render(undefined)).toContain('Remembering recalls facts, Applying uses them, Creating makes something new.')
+    expect(render(undefined)).toContain('Lower levels check recall; higher levels ask students to reason and create.')
   })
 })
 

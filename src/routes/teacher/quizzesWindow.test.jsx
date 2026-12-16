@@ -76,8 +76,9 @@ describe('Quizzes list card window chip', () => {
     const html = render()
     expect(html).toContain('Due 09-19-26, 11:59 PM')
     // Beside the teacher's status pill, not in place of it. The pill reads the
-    // lifecycle since T-260, so an open published quiz says Ongoing.
-    expect(html).toContain('>Ongoing<')
+    // lifecycle since T-260; an open published quiz says Open (the
+    // prototype's word, 2026-12-12; the tab is still called Ongoing).
+    expect(html).toMatch(/>Open<\/span>/)
   })
 
   it('an undated quiz reads No deadline rather than nothing', () => {
@@ -91,10 +92,12 @@ describe('Quizzes list card window chip', () => {
   })
 
   // T-150 (andecobs-215): the card's link read "Open ->"; the arrow is gone.
-  it('the card\'s link reads Open, with no arrow', () => {
+  // Since 2026-12-12 a published quiz's row has Edit Settings and Results.
+  it('the card\'s links read Edit Settings and Results, with no arrow', () => {
     state.quizzes = [q({})]
     const html = render()
-    expect(html).toMatch(/>Open<\/div>/)
+    expect(html).toContain('Edit Settings')
+    expect(html).toContain('Results')
     expect(html).not.toContain('Open →')
     expect(html).not.toContain('Open ->')
   })
@@ -119,9 +122,11 @@ describe('/teacher/quizzes?topic= preselects the topic in the Generate dialog', 
     state.syllabus = syllabus
     state.search = 'topic=t-11'
     const html = render()
-    expect(html).toContain('Generate Quiz with AI')
-    // The class picker landed on BSIT-C, not the first class in the list.
-    expect(html).toMatch(/<option value="c-bsit"[^>]*selected/)
+    expect(html).toContain('Generate Questions with AI')
+    // The class picker landed on BSIT-C, not the first class in the list
+    // (since 2026-12-12 the picker's button shows the chosen class).
+    expect(html).toMatch(/aria-haspopup="listbox"[^>]*>[\s\S]*?BSIT-C · IT 101/)
+    expect(html).not.toMatch(/aria-haspopup="listbox"[^>]*>[\s\S]*?Newton · Science 9/)
     expect(html).toMatch(/<option value="t-11"[^>]*selected/)
     // A topic with objectives written raises no warning.
     expect(html).not.toContain('has no learning objectives')
@@ -139,14 +144,14 @@ describe('/teacher/quizzes?topic= preselects the topic in the Generate dialog', 
     // gated and says to choose one instead.
     state.search = 'topic=t-from-elsewhere&class=c-other'
     const html = render()
-    expect(html).toContain('Generate Quiz with AI')
+    expect(html).toContain('Generate Questions with AI')
     expect(html).toContain('not in this class')
     expect(html).toContain('Topic Description')
   })
 
   it('does not open the dialog without the parameter', () => {
     state.classes = [{ id: 'c-bsit', section: 'BSIT-C', subject: 'IT 101', syllabus_id: 'syl-1' }]
-    expect(render()).not.toContain('Generate Quiz with AI')
+    expect(render()).not.toContain('Generate Questions with AI')
   })
 })
 

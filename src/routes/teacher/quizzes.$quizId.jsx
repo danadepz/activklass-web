@@ -7,7 +7,7 @@ import { db } from '@/lib/firebase'
 import { useAuth } from '@/context/useAuth'
 import { remediationReturnPath } from '@/lib/remediationNavigation'
 import { fetchUsersByIds, STATUS_LABELS } from '@/lib/roster'
-import { ArrowRight, Sparkles, BookOpen, Lock, Eye, EyeOff, Plus, ChevronLeft } from '@/components/icons'
+import { ArrowRight, Sparkles, BookOpen, Lock, Plus } from '@/components/icons'
 import { navy, navyDeep, ink, gold, goldDeep, muted, faint, green, blueText, red, line, serif, mono, sansFamily as sans } from '@/theme'
 import { useTeacherClasses } from '@/hooks/useTeacherClasses'
 import { useSyllabi } from '@/hooks/useSyllabi'
@@ -15,7 +15,7 @@ import { publishedSyllabi } from '@/lib/syllabusStatus'
 import { bankQuestions, filterBankedQuestions, useBankedQuestions } from '@/hooks/useBankedQuestions'
 import { describeBankResult } from '@/lib/questionBank'
 import { SCORING_POLICIES, describePostScoresLine, describeSyncResult, quizzesToAutoPost } from '@/lib/quizToRecord'
-import { describeWindow, fromQuiz } from '@/lib/deliverables'
+import { describeWindow, formatDay, formatTime, fromQuiz, parseWindowDate } from '@/lib/deliverables'
 import { topicOptions, topicPatch } from '@/lib/quizTopics'
 import { curriculumForAny, curriculumLabel } from '@/lib/topicCurriculum'
 import { LAB, componentTrack, hasLab } from '@/lib/grading'
@@ -44,14 +44,42 @@ import {
   openForMs,
   studentAccessStatus,
   hasIndividualAccessOverride,
+  latestDeadline,
 } from '@/lib/quizAttempts'
+import {
+  classDeadlinesForForm,
+  classDeadlinesProblem,
+  deadlineFields,
+  startPerClass,
+  usesPerClassDeadlines,
+  setClassDeadline,
+  withoutPassedDeadlines,
+} from '@/lib/classDeadlines'
+import {
+  ASSIGN_ALL,
+  ASSIGN_STUDENTS,
+  assignedStudentIds,
+  assignmentMode,
+  assignmentPayload,
+  assignmentProblem,
+  describeAssignedTo,
+  rosterIds,
+  toggleStudent,
+} from '@/lib/quizAssignment'
 import { discardAttempt, grantExtraAttempt, setStudentQuizAccess, unlockAttempt } from '@/hooks/useAttemptSession'
 import { removeQuizFromAllRecords, syncQuizToAllRecords, syncQuizToClassRecord, useAutoPostScores } from '@/hooks/useQuizRecordSync'
 import { applyScoringEdits, applyWordingEdits, backToDraftRefusal, describeRegrade, wordingEditError } from './quizWording'
 import { deferredBank, isUnconfirmedNewQuiz, leaveGuardMode, leaveTarget, withoutNewQuiz } from './quizLeaveGuard'
 import SaveOrDiscardQuizDialog from './SaveOrDiscardQuizDialog'
+import {
+  AtAGlance, BloomMix, ClassCard, EditorHeader, EditorNav, EditorSection, HeaderStats, OptionTile,
+  PublishChecklist, QuestionRow, Segmented, Stepper, StudentView, SwitchRow,
+} from './QuizEditorParts'
+import { bloomSummary, matchesBloomFilter, publishChecklist } from '@/lib/quizEditorChecks'
+import { BLOOMS_LEVELS } from '@/components/BloomsBreakdown'
 import { api } from '@/lib/api'
 import { confirmDialog, promptDialog } from '@/components/ui/dialogs'
+import { QuizPasswordCard } from './QuizPasswordCard'
 import { fetchClassExcusals, fetchExcusalEvents, setQuizExcusal } from '@/lib/quizExcusals'
 import { toast } from '@/components/ui/toast'
 import { useAsyncAction } from '@/components/ui/useAsyncAction'
@@ -80,10 +108,6 @@ const btnPrimary = {
   fontWeight: 700, fontFamily: sans, color: '#FAFAF6', background: navy, border: 'none',
   borderRadius: 11, cursor: 'pointer', boxShadow: `0 3px 0 ${navyDeep}`,
 }
-const btnGold = {
-  padding: '10px 16px', fontSize: 13, fontWeight: 700, fontFamily: sans, color: goldDeep, whiteSpace: 'nowrap',
-  background: 'rgba(245,197,24,0.18)', border: '1.5px solid rgba(245,197,24,0.55)', borderRadius: 10, cursor: 'pointer',
-}
 const linkBtn = { display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 700, fontFamily: sans, color: navy, background: 'none', border: 'none', cursor: 'pointer', padding: 0 }
 /* Compact outlined button for actions that sit in a card header or beside a row. A bare
    bold word (linkBtn) reads as a label; the border and white fill say "click me". */
@@ -92,6 +116,32 @@ const btnOutlineSm = {
   fontWeight: 700, fontFamily: sans, color: navy, background: '#FFFFFF', whiteSpace: 'nowrap',
   border: '1.5px solid rgba(14,42,92,0.14)', borderRadius: 9, cursor: 'pointer',
 }
+/* The prototype's field look (2026-12-12 redesign): labels sit above their
+   control, 44px tall controls with a light border. */
+const pLabel = { display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5, fontWeight: 700, color: ink }
+const pLabelText = { fontSize: 12.5, fontWeight: 700, color: ink }
+const pField = { height: 44, width: '100%', boxSizing: 'border-box', border: '1px solid #D5DAE5', borderRadius: 10, padding: '0 12px', fontSize: 14, fontWeight: 400, fontFamily: sans, color: ink, background: '#FFFFFF' }
+const pHint = { fontSize: 12, fontWeight: 500, color: muted, margin: 0, lineHeight: 1.5 }
+const headerButtonStyle = { minHeight: 44, padding: '0 18px', borderRadius: 10, border: '1px solid rgba(255,255,255,0.35)', background: 'transparent', color: '#FFFFFF', fontWeight: 700, fontSize: 14, fontFamily: sans, cursor: 'pointer', whiteSpace: 'nowrap' }
+const headerGoldStyle = { ...headerButtonStyle, padding: '0 22px', border: 0, background: gold, color: ink, fontWeight: 800 }
+const sectionButtonStyle = { minHeight: 40, padding: '0 14px', borderRadius: 10, border: '1px solid #D5DAE5', background: '#FFFFFF', fontWeight: 700, fontSize: 13, fontFamily: sans, color: navy, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }
+/* How many questions the folded list shows before "Show All". */
+const QUESTION_PREVIEW = 4
+/* The editor's wording for the stored choices. The lib labels stay as they
+   are: lib/quizFeedback.js is shared with the mobile app (portParity). */
+const RELEASE_TEXT = {
+  immediate: { label: 'As Soon as They Submit', hint: 'Score right away.' },
+  after_close: { label: 'When the Quiz Closes', hint: 'Each class on its own deadline.' },
+  after_attempts: { label: 'After Their Last Attempt', hint: 'Stops answer-sharing on retakes.' },
+  never: { label: 'Never', hint: 'You go through it in class.' },
+}
+const DETAIL_TEXT = {
+  score: 'Score Only',
+  wrong_items: 'Score and Wrong Items',
+  answers: 'Score, Wrong Items and Correct Answers',
+  rationale: 'Score, Answers and Explanations',
+}
+const SCORING_TEXT = { best: 'Best Attempt', last: 'Last Attempt', first: 'First Attempt', average: 'Average of Attempts' }
 const iconBtn = { color: faint, background: 'none', border: 'none', cursor: 'pointer', padding: '2px 6px', fontSize: 14, lineHeight: 1 }
 
 const btnModalGhost = {
@@ -417,6 +467,154 @@ export function QuestionCard({ q, index, update, remove, moveUp, moveDown, saveT
 }
 
 /**
+ * Who the quiz is for: everyone in its classes, or students the teacher picks
+ * from those classes' rosters (stored as `assigned_to`, lib/quizAssignment.js).
+ * Names are read only once "Specific students" is chosen.
+ */
+function AssignToField({ classes, mode, selected, onModeChange, onToggle }) {
+  const ids = [...rosterIds(classes)].sort()
+  const [search, setSearch] = useState('')
+  const { data: users, isLoading, isError } = useQuery({
+    queryKey: ['fs-quiz-assign-roster', ids.join(',')],
+    queryFn: () => fetchUsersByIds(ids),
+    enabled: mode === ASSIGN_STUDENTS && ids.length > 0,
+    staleTime: 60 * 1000,
+  })
+  const byId = Object.fromEntries((users ?? []).map((u) => [u.id, u]))
+  const needle = search.trim().toLowerCase()
+  const nameOf = (u) => [u?.last_name, u?.first_name].filter(Boolean).join(', ') || 'Unnamed student'
+  const matches = (u) => !needle
+    || nameOf(u).toLowerCase().includes(needle)
+    || String(u?.student_number ?? '').toLowerCase().includes(needle)
+  const chosen = new Set(selected ?? [])
+  const total = ids.length
+
+  return (
+    <div>
+      <div style={pLabelText}>Assign To</div>
+      <div style={{ marginTop: 8 }}>
+        <Segmented
+          label="Assign To"
+          value={mode}
+          onChange={onModeChange}
+          options={[
+            { value: ASSIGN_ALL, label: 'Everyone in These Classes' },
+            { value: ASSIGN_STUDENTS, label: 'Specific Students Only' },
+          ]}
+        />
+      </div>
+      {mode === ASSIGN_STUDENTS && (
+        <div style={{ marginTop: 14, border: '1px solid #E3E6EE', borderRadius: 12, padding: 14, background: '#FAFAF6' }}>
+          {classes.length === 0 ? (
+            <p style={{ fontSize: 12.5, color: muted, margin: 0 }}>Pick a class above first — students are picked from its roster.</p>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <input
+                  className="ak-input"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search by Name or Student Number"
+                  aria-label="Search students"
+                  style={{ height: 40, flex: '1 1 260px', border: '1px solid #D5DAE5', borderRadius: 10, padding: '0 12px', fontSize: 13.5, fontFamily: sans, background: '#FFFFFF' }}
+                />
+                <span style={{ fontSize: 13, fontWeight: 800, color: navy }}>{chosen.size} of {total} Chosen</span>
+              </div>
+              {isLoading && <p style={{ fontSize: 12.5, color: muted, margin: '10px 0 0' }}>Loading students…</p>}
+              {isError && <p style={{ fontSize: 12.5, color: red, margin: '10px 0 0' }}>Could not load the students. Check your connection and try again.</p>}
+              {users && (
+                <div className="flex flex-wrap gap-2 overflow-y-auto" style={{ marginTop: 12, maxHeight: 260 }}>
+                  {classes.flatMap((c) => {
+                    const dropped = new Set(c.dropped_student_ids ?? [])
+                    return (c.student_ids ?? [])
+                      .filter((id) => !dropped.has(id) && byId[id] && matches(byId[id]))
+                      .sort((x, y) => nameOf(byId[x]).localeCompare(nameOf(byId[y])))
+                      .map((id) => {
+                        const on = chosen.has(id)
+                        return (
+                          <button
+                            key={`${c.id}-${id}`}
+                            type="button"
+                            aria-pressed={on}
+                            onClick={() => onToggle(id)}
+                            title={byId[id]?.student_number || undefined}
+                            style={{ minHeight: 36, padding: '0 12px', borderRadius: 999, fontSize: 13, fontWeight: 600, fontFamily: sans, cursor: 'pointer', border: `1px solid ${on ? navy : '#D5DAE5'}`, background: on ? navy : '#FFFFFF', color: on ? '#FFFFFF' : ink }}
+                          >
+                            {nameOf(byId[id])} <span style={{ opacity: 0.7, fontWeight: 500 }}>· {c.section || c.subject}</span>
+                          </button>
+                        )
+                      })
+                  })}
+                </div>
+              )}
+              <p style={{ margin: '10px 0 0', fontSize: 12.5, color: '#4E5D78' }}>Only these students see the quiz. The rest of the class doesn&apos;t.</p>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * "Different deadline per class": the one switch between a single Closes date
+ * and a date per class, offered only when the quiz is shared by two or more
+ * classes. Never both at once -- a shared date behind per-class rows was one
+ * date too many to reason about.
+ */
+function PerClassToggle({ checked, onChange, variant = 'inline' }) {
+  if (variant === 'row') {
+    return (
+      <SwitchRow boxed label="Different Deadline per Class" hint="Changing one class never moves the others." on={checked} onChange={onChange} />
+    )
+  }
+  return (
+    <label className="flex items-center gap-2" style={{ fontSize: 12, color: '#3A4A6B', cursor: 'pointer', marginTop: 6 }}>
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} style={{ accentColor: navy, width: 15, height: 15 }} />
+      Different Deadline per Class
+    </label>
+  )
+}
+
+/**
+ * One deadline per class (`class_deadlines`, lib/classDeadlines.js). Each row
+ * edits only its own class; a blank row means that class has no deadline.
+ */
+function ClassDeadlines({ classes, value, onChange }) {
+  const cols = 'sm:grid-cols-[170px_minmax(0,260px)]'
+  return (
+    <div className="flex flex-col gap-2.5">
+      <div className={`hidden gap-3.5 sm:grid ${cols}`} style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: '#4E5D78' }}>
+        <span>Class</span><span>Closes</span>
+      </div>
+      {classes.map((c) => {
+        const own = value?.[c.id] ?? ''
+        const name = c.subject ? `${c.section} · ${c.subject}` : c.section || c.id
+        return (
+          <div key={c.id} className={`grid items-center gap-3.5 ${cols}`} data-testid={`class-deadline-${c.id}`}>
+            <span style={{ minWidth: 0 }}>
+              <strong style={{ display: 'block', fontSize: 14, color: ink }}>{c.section || c.id}</strong>
+              {c.subject && <span style={{ display: 'block', fontSize: 12, color: muted }}>{c.subject}</span>}
+            </span>
+            <span>
+              <input
+                className="ak-input"
+                type="datetime-local"
+                aria-label={`Deadline for ${name}`}
+                value={own}
+                onChange={(e) => onChange(c.id, e.target.value)}
+                style={{ height: 42, width: '100%', border: '1px solid #D5DAE5', borderRadius: 10, padding: '0 10px', fontSize: 13.5, fontFamily: sans, color: ink, background: '#FFFFFF' }}
+              />
+              {!own && <span style={{ display: 'block', fontSize: 12, color: faint, marginTop: 4 }}>No deadline</span>}
+            </span>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/**
  * The settings a teacher can still change once students are sitting the quiz.
  *
  * The whole builder is hidden after publishing, which is right for questions
@@ -426,20 +624,44 @@ export function QuestionCard({ q, index, update, remove, moveUp, moveDown, saveT
  * during an exam, and unpublishing the quiz to reach them would throw every
  * student out of it.
  */
-function LiveSettings({ quiz, refetch }) {
+function LiveSettings({ quiz, classes = [], refetch }) {
   const wasUnlimited = unlimitedAttempts(quiz)
   const [unlimited, setUnlimited] = useState(wasUnlimited)
   const [attemptsAllowed, setAttemptsAllowed] = useState(
     String(wasUnlimited ? 1 : quiz.attempts_allowed ?? 1),
   )
-  const [closesAt, setClosesAt] = useState(quiz.closes_at?.slice(0, 16) ?? '')
+  const classIds = quiz.class_ids ?? []
+  const [sharedClosesAt, setSharedClosesAt] = useState(quiz.closes_at?.slice(0, 16) ?? '')
+  const [perClass, setPerClass] = useState(() => usesPerClassDeadlines(quiz))
+  const [classDeadlines, setClassDeadlines] = useState(() =>
+    usesPerClassDeadlines(quiz)
+      ? startPerClass(classDeadlinesForForm(quiz), classIds, quiz.closes_at?.slice(0, 16))
+      : classDeadlinesForForm(quiz),
+  )
+  const perClassActive = perClass && classIds.length > 1
+  const nextDeadlines = deadlineFields({ perClass, closesAt: sharedClosesAt, map: classDeadlines, classIds })
+  // The date that ends the quiz for every class: the shared one, or with a
+  // date per class, the last of them (none if any class has no deadline).
+  const closesAt = perClassActive ? latestDeadline({ class_ids: classIds, ...nextDeadlines }) : sharedClosesAt
+  const [assignMode, setAssignMode] = useState(() => assignmentMode(quiz.assigned_to))
+  const [assignedStudents, setAssignedStudents] = useState(() => assignedStudentIds(quiz.assigned_to))
+  const liveClasses = classes.filter((c) => classIds.includes(c.id))
+  const liveRoster = rosterIds(liveClasses)
+  const nextAssignedTo = assignmentPayload(assignMode, assignedStudents, liveRoster)
   const [error, setError] = useState(null)
   const [saved, setSaved] = useState(false)
 
   const dirty =
     wasUnlimited !== unlimited ||
     (!unlimited && String(quiz.attempts_allowed ?? 1) !== attemptsAllowed) ||
-    (quiz.closes_at?.slice(0, 16) ?? '') !== closesAt
+    JSON.stringify(nextDeadlines) !== JSON.stringify(deadlineFields({
+      perClass: usesPerClassDeadlines(quiz),
+      closesAt: quiz.closes_at?.slice(0, 16) ?? '',
+      map: classDeadlinesForForm(quiz),
+      classIds,
+    })) ||
+    JSON.stringify(assignmentPayload(assignmentMode(quiz.assigned_to), assignedStudentIds(quiz.assigned_to))) !==
+      JSON.stringify(assignmentPayload(assignMode, assignedStudents))
 
   const [save, saving] = useAsyncAction(async () => {
     const parsed = Number(attemptsAllowed)
@@ -453,14 +675,33 @@ function LiveSettings({ quiz, refetch }) {
       setError('Unlimited attempts needs a closing date — that date is the only thing that ends the quiz.')
       return
     }
+    const assignError = assignmentProblem(assignMode, assignedStudents, liveRoster)
+    if (assignError) {
+      setError(assignError)
+      return
+    }
+    const deadlinesError = perClassActive
+      ? classDeadlinesProblem({ opensAt: quiz.opens_at, map: classDeadlines, classIds })
+      : null
+    if (deadlinesError) {
+      setError(deadlinesError)
+      return
+    }
     setError(null)
     try {
       const quizCollection = await quizCollectionForId(quiz.id)
       await updateDoc(doc(db, quizCollection, quiz.id), {
         attempts_allowed: unlimited ? null : parsed,
-        closes_at: closesAt || null,
+        ...nextDeadlines,
+        assigned_to: nextAssignedTo,
         updated_at: serverTimestamp(),
       })
+      // Students newly added to a published quiz are told, the way everyone
+      // was at publish. The server skips anyone already notified for it, so
+      // this only reaches the new names; best-effort, it never throws.
+      if (JSON.stringify(nextAssignedTo) !== JSON.stringify(quiz.assigned_to ?? ASSIGN_ALL)) {
+        await notifyQuizPublished(quiz.id)
+      }
       setSaved(true)
       setTimeout(() => setSaved(false), 2500)
       refetch()
@@ -506,13 +747,26 @@ function LiveSettings({ quiz, refetch }) {
         </label>
         <div style={{ minWidth: 230, flex: '0 1 260px' }}>
           <label style={labelStyle}>Closing Date and Time</label>
-          <input
-            className="ak-input"
-            type="datetime-local"
-            value={closesAt}
-            onChange={(e) => setClosesAt(e.target.value)}
-            style={fieldStyle}
-          />
+          {perClassActive ? (
+            <p style={{ fontSize: 13, color: muted, margin: '10px 0' }}>Set per class below.</p>
+          ) : (
+            <input
+              className="ak-input"
+              type="datetime-local"
+              value={sharedClosesAt}
+              onChange={(e) => setSharedClosesAt(e.target.value)}
+              style={fieldStyle}
+            />
+          )}
+          {classIds.length > 1 && (
+            <PerClassToggle
+              checked={perClass}
+              onChange={(on) => {
+                setPerClass(on)
+                if (on) setClassDeadlines((m) => startPerClass(m, classIds, sharedClosesAt))
+              }}
+            />
+          )}
         </div>
         <button
           onClick={save}
@@ -524,6 +778,26 @@ function LiveSettings({ quiz, refetch }) {
         </button>
         {saved && <span style={{ fontSize: 13, fontWeight: 700, color: green, marginBottom: 12 }}>Saved.</span>}
       </div>
+
+      <div className="mt-4">
+        <AssignToField
+          classes={liveClasses}
+          mode={assignMode}
+          selected={assignedStudents}
+          onModeChange={setAssignMode}
+          onToggle={(id) => setAssignedStudents((ids) => toggleStudent(ids, id))}
+        />
+      </div>
+
+      {perClassActive && (
+        <div className="mt-4">
+          <ClassDeadlines
+            classes={liveClasses}
+            value={classDeadlines}
+            onChange={(classId, due) => setClassDeadlines((m) => setClassDeadline(m, classId, due))}
+          />
+        </div>
+      )}
 
       <p style={{ fontSize: 12.5, color: muted, margin: '12px 0 0', lineHeight: 1.5 }}>
         Raising the class-wide allowance never removes an individual grant — the two add up. To give
@@ -998,7 +1272,7 @@ export function ResultsView({ classId, quizId, quiz, totalPoints, assignedTo, re
             const notes = attemptNotes({ lockedAttempt, notable })
             const allowed = attemptsAllowedFor(quiz, s.student_id)
             const granted = Number(quiz?.extra_attempts?.[s.student_id]) || 0
-            const access = studentAccessStatus({ quiz, studentId: s.student_id, attempts: studentAttempts })
+            const access = studentAccessStatus({ quiz, studentId: s.student_id, attempts: studentAttempts, classId })
             const hasOverride = hasIndividualAccessOverride(quiz, s.student_id)
             return (
               <tr key={s.student_id} style={{ borderBottom: '1px solid rgba(14,42,92,0.05)' }}>
@@ -1401,7 +1675,7 @@ export function StudentDetailsModal({ detailsFor, classId, quiz, totalPoints, on
   // this closes) -- detailsFor is a snapshot taken at the moment "View
   // details" was clicked and does not update on its own.
   const [attempts, setAttempts] = useState(detailsFor.attempts ?? [])
-  const modalAccess = studentAccessStatus({ quiz, studentId: s.student_id, attempts })
+  const modalAccess = studentAccessStatus({ quiz, studentId: s.student_id, attempts, classId })
   const modalHasOverride = hasIndividualAccessOverride(quiz, s.student_id)
   const [openAttemptId, setOpenAttemptId] = useState(() => {
     if (initialAttemptId) return initialAttemptId
@@ -1794,6 +2068,15 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
     prevent_backtracking: quiz.prevent_backtracking ?? false,
     opens_at: quiz.opens_at?.slice(0, 16) ?? '',
     closes_at: quiz.closes_at?.slice(0, 16) ?? '',
+    // "Different deadline per class", and the dates when it is on
+    // (lib/classDeadlines.js). Folded into closes_at / class_deadlines on save.
+    per_class_deadlines: usesPerClassDeadlines(quiz),
+    class_deadlines: usesPerClassDeadlines(quiz)
+      ? startPerClass(classDeadlinesForForm(quiz), quiz.class_ids, quiz.closes_at?.slice(0, 16))
+      : classDeadlinesForForm(quiz),
+    // Who it is for (lib/quizAssignment.js); folded into assigned_to on save.
+    assign_mode: assignmentMode(quiz.assigned_to),
+    assigned_students: assignedStudentIds(quiz.assigned_to),
     // Defaults match what the product did before these settings existed, so
     // opening and re-saving an old quiz cannot change what it reveals or how
     // it is marked.
@@ -1984,8 +2267,25 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
      not match is fixed by editing the questions right below this panel, and
      finding that out only when the Publish button refuses is a worse loop. */
   const poolWarning = poolProblem({ ...settings, questions: questions.map(toPayload) })
-  const feedbackWarning = feedbackProblem(settings)
-  const attemptsWarning = attemptsProblem(settings)
+  // What will be written for the deadline: one Closes date, or one per class.
+  const perClassActive = settings.per_class_deadlines && assignedClassIds.length > 1
+  const deadlineWrite = deadlineFields({
+    perClass: settings.per_class_deadlines,
+    closesAt: settings.closes_at,
+    map: settings.class_deadlines,
+    classIds: assignedClassIds,
+  })
+  const windowSettings = { ...settings, class_ids: assignedClassIds, ...deadlineWrite }
+  const feedbackWarning = feedbackProblem(windowSettings)
+  // Unlimited needs a date that ends it for every class.
+  const attemptsWarning = attemptsProblem({ ...windowSettings, closes_at: latestDeadline(windowSettings) })
+  const assignedRoster = rosterIds(classes.filter((c) => assignedClassIds.includes(c.id)))
+  const assignWarning = assignmentProblem(settings.assign_mode, settings.assigned_students, assignedRoster)
+  const deadlinesWarning = perClassActive && classDeadlinesProblem({
+    opensAt: settings.opens_at,
+    map: settings.class_deadlines,
+    classIds: assignedClassIds,
+  })
 
   const toggleClass = (id) => {
     setAssignedClassIds(prev =>
@@ -2003,7 +2303,8 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
       shuffle_options: !!settings.shuffle_options,
       prevent_backtracking: !!settings.prevent_backtracking,
       opens_at: settings.opens_at || null,
-      closes_at: settings.closes_at || null,
+      ...deadlineWrite,
+      assigned_to: assignmentPayload(settings.assign_mode, settings.assigned_students, assignedRoster),
       feedback_release: settings.feedback_release,
       feedback_detail: settings.feedback_detail,
       scoring_attempt: settings.scoring_attempt,
@@ -2148,6 +2449,14 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
       refusePublish(attemptsWarning)
       return
     }
+    if (deadlinesWarning) {
+      refusePublish(deadlinesWarning)
+      return
+    }
+    if (assignWarning) {
+      refusePublish(assignWarning)
+      return
+    }
     // Open publish mapping modal
     setIsPublishModalOpen(true)
   }
@@ -2225,6 +2534,106 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
 
   const assignedClassesList = classes.filter(c => assignedClassIds.includes(c.id))
 
+  /* The redesign (2026-12-12, owner-approved prototype): read-only views of
+     the state above for the header, the side panel and the question list.
+     Nothing here is saved. */
+  const [activeSection, setActiveSection] = useState('qe-details')
+  const [bloomFilter, setBloomFilter] = useState(null)
+  const [openQuestions, setOpenQuestions] = useState(() => new Set())
+  const [showAllQuestions, setShowAllQuestions] = useState(false)
+  const toggleQuestion = (key) => setOpenQuestions((prev) => {
+    const next = new Set(prev)
+    if (next.has(key)) next.delete(key)
+    else next.add(key)
+    return next
+  })
+  // A new question opens straight into its editor, with the list unfolded so
+  // it is never added out of sight.
+  const addQuestion = () => {
+    const topic = topicChoices.find((item) => item.id === settings.topic_id)
+    const fresh = blankQuestion({
+      topic_id: settings.topic_id || null,
+      topic_label: topic?.label ?? settings.topic_label ?? quiz.topic_label ?? null,
+    })
+    setQuestions([...questions, fresh])
+    setOpenQuestions((prev) => new Set(prev).add(fresh._key))
+    setShowAllQuestions(true)
+    setBloomFilter(null)
+  }
+  const filteredQuestions = questions.map((q, i) => ({ q, i })).filter(({ q }) => matchesBloomFilter(q, bloomFilter))
+  const shownQuestions = bloomFilter || showAllQuestions ? filteredQuestions : filteredQuestions.slice(0, QUESTION_PREVIEW)
+  const filterLabel = BLOOMS_LEVELS.find((b) => b.key === bloomFilter)?.label ?? ''
+
+  const missingConfig = gradebooksMap
+    ? assignedClassesList
+      .filter((c) => !hasGradeConfig(gradebooksMap[c.id]))
+      .map((c) => ({ id: c.id, name: c.section || c.subject || 'A class' }))
+    : null
+  const checklist = publishChecklist({
+    title: settings.title,
+    questions,
+    classIds: assignedClassIds,
+    missingConfig,
+    warnings: [poolWarning, feedbackWarning, attemptsWarning, assignWarning, deadlinesWarning],
+  })
+  const editorSections = [
+    { id: 'qe-details', step: 1, label: 'Details', warn: !String(settings.title ?? '').trim() },
+    { id: 'qe-who', step: 2, label: 'Who Takes It', warn: assignedClassIds.length === 0 || !!assignWarning },
+    { id: 'qe-window', step: 3, label: "When It's Open", warn: !!deadlinesWarning },
+    { id: 'qe-rules', step: 4, label: 'Attempts & Rules', warn: !!(attemptsWarning || poolWarning) },
+    { id: 'qe-results', step: 5, label: 'Results', warn: !!feedbackWarning },
+    { id: 'qe-questions', step: 6, label: 'Questions', warn: questions.length === 0 || questions.some((q) => !(Number(q.points) > 0)) },
+  ]
+
+  const attemptsCount = Math.min(10, Math.max(1, Number(settings.attempts_allowed) || 1))
+  const attemptsLabel = settings.attempts_unlimited ? 'Unlimited' : `${attemptsCount} ${attemptsCount === 1 ? 'Attempt' : 'Attempts'}`
+  const stepAttempts = (delta) => setSettings((s) => ({
+    ...s,
+    attempts_allowed: Math.min(10, Math.max(1, (Number(s.attempts_allowed) || 1) + delta)),
+  }))
+  const setFlag = (key) => (on) => setSettings((s) => ({ ...s, [key]: on }))
+
+  const firstClass = assignedClassesList[0] ?? null
+  const topicLabel = topicChoices.find((t) => t.id === settings.topic_id)?.label ?? ''
+  const headerContext = [firstClass?.subject, topicLabel].filter(Boolean).join(' · ')
+  // What a class's students read for the window: the same sentence their own
+  // screens print (lib/deliverables.js), off the unsaved fields.
+  const windowFor = (classId) => describeWindow(fromQuiz({ ...quiz, opens_at: settings.opens_at || null, ...deadlineWrite }, { classId }))
+  const otherClasses = assignedClassesList.slice(1)
+  const studentNote = !firstClass
+    ? 'Assign a class to see what its students read.'
+    : [
+        perClassActive
+          ? `Shown for ${firstClass.section}. ${otherClasses.map((c) => `${c.section} reads "${windowFor(c.id)}".`).join(' ')}`
+          : otherClasses.length > 0 ? 'Every class reads the same deadline.' : '',
+        settings.assign_mode === ASSIGN_STUDENTS ? 'Only the chosen students see it.' : '',
+      ].filter(Boolean).join(' ')
+  const dayTime = (value) => {
+    const d = parseWindowDate(value)
+    return d ? `${formatDay(d)}, ${formatTime(d)}` : ''
+  }
+  const perClassDates = assignedClassIds.map((id) => parseWindowDate(settings.class_deadlines?.[id])).filter(Boolean).sort((a, b) => a - b)
+  const glance = [
+    {
+      label: 'For',
+      value: settings.assign_mode === ASSIGN_STUDENTS
+        ? `${settings.assigned_students.length} Chosen ${settings.assigned_students.length === 1 ? 'Student' : 'Students'}`
+        : assignedClassIds.length > 0 ? `Everyone in ${assignedClassIds.length} ${assignedClassIds.length === 1 ? 'Class' : 'Classes'}` : 'No class yet',
+    },
+    { label: 'Opens', value: dayTime(settings.opens_at) || 'When you publish' },
+    {
+      label: 'Closes',
+      value: perClassActive
+        ? perClassDates.length
+          ? `Per Class · ${formatDay(perClassDates[0])} – ${formatDay(perClassDates[perClassDates.length - 1])}`
+          : 'Per Class · none set yet'
+        : dayTime(settings.closes_at) || 'No deadline',
+    },
+    { label: 'Attempts', value: attemptsLabel },
+    { label: 'Results', value: RELEASE_TEXT[settings.feedback_release]?.label ?? '—' },
+    { label: "Bloom's", value: bloomSummary(questions) },
+  ]
+
   return (
     <div>
       <SaveOrDiscardQuizDialog
@@ -2234,8 +2643,42 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
         onDiscard={discardAndLeave}
         onStay={() => setLeaveTo(null)}
       />
+      <EditorHeader
+        title={settings.title.trim() || 'Untitled Quiz'}
+        status="Draft"
+        note={saving ? 'Saving…' : dirty ? 'Unsaved Changes' : 'All Changes Saved'}
+        noteTone={dirty && !saving ? 'warn' : 'calm'}
+        meta={(
+          <HeaderStats
+            stats={[
+              { value: questions.length, label: questions.length === 1 ? 'Question' : 'Questions' },
+              { value: totalPoints, label: totalPoints === 1 ? 'Point' : 'Points' },
+              { value: assignedClassIds.length, label: assignedClassIds.length === 1 ? 'Class' : 'Classes' },
+            ]}
+            context={headerContext}
+          />
+        )}
+        actions={(
+          <>
+            <button type="button" onClick={() => setPreviewOpen(true)} className="transition hover:bg-white/10" style={headerButtonStyle}>Preview</button>
+            <button type="button" onClick={save} disabled={saving} className="transition hover:bg-white/10 disabled:opacity-50 disabled:cursor-not-allowed" style={headerButtonStyle}>
+              {saving ? 'Saving…' : 'Save Draft'}
+            </button>
+            <button type="button" onClick={publish} disabled={saving || publishing || !!publishBlocker} className="transition hover:brightness-105 disabled:opacity-50 disabled:cursor-not-allowed" style={headerGoldStyle}>
+              {publishing ? 'Publishing…' : 'Publish Quiz'}
+            </button>
+          </>
+        )}
+        footer={publishBlocker ? (
+          /* Says why Publish is off, so a disabled button is never silent
+             (T-260: title, questions, points above 0, a class). */
+          <p role="status" style={{ margin: '12px 0 0', fontSize: 12.5, fontWeight: 600, color: gold, textAlign: 'right' }}>{publishBlocker}</p>
+        ) : null}
+      />
+      <EditorNav sections={editorSections} active={activeSection} onPick={setActiveSection} />
+
       {returnNotice && remediationPath && (
-        <div role="status" className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3" data-testid="remediation-return-notice">
+        <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3" data-testid="remediation-return-notice">
           <span style={{ fontSize: 13, color: ink }}>Quiz published. Returning to the remediation plan in 3 seconds.</span>
           <button
             type="button"
@@ -2251,307 +2694,342 @@ function BuilderForm({ quiz, classes, gradebooksMap, refetch, syllabi }) {
         </div>
       )}
       {error && (
-        <p className="mt-4" style={{ fontSize: 13, color: red, background: 'rgba(192,57,43,0.07)', border: '1px solid rgba(192,57,43,0.3)', borderRadius: 10, padding: '10px 12px' }}>{error}</p>
+        <p className="mb-4" style={{ fontSize: 13, color: red, background: 'rgba(192,57,43,0.07)', border: '1px solid rgba(192,57,43,0.3)', borderRadius: 10, padding: '10px 12px' }}>{error}</p>
       )}
       {saved && (
-        <p className="mt-4" style={{ fontSize: 13, color: green, background: 'rgba(31,138,91,0.08)', border: '1px solid rgba(31,138,91,0.35)', borderRadius: 10, padding: '10px 12px' }}>Quiz saved.</p>
+        <p className="mb-4" style={{ fontSize: 13, color: green, background: 'rgba(31,138,91,0.08)', border: '1px solid rgba(31,138,91,0.35)', borderRadius: 10, padding: '10px 12px' }}>Quiz saved.</p>
+      )}
+      {quiz.generated_by === 'ai_generated' && (
+        <div className="mb-4 flex items-center gap-2.5" style={{ background: 'rgba(63,169,245,0.06)', border: '1px solid rgba(63,169,245,0.3)', borderRadius: 11, padding: '12px 14px', fontSize: 13, color: ink }}>
+          <span style={{ display: 'inline-grid', placeItems: 'center', width: 22, height: 22, borderRadius: 7, background: 'rgba(63,169,245,0.2)', color: blueText, flexShrink: 0 }}>
+            <Sparkles className="h-3 w-3" />
+          </span>
+          AI-generated draft — review every question and answer key before publishing.
+        </div>
       )}
 
-      <div className="mt-4 flex flex-col gap-3" style={{ background: '#FFFFFF', border: `1px solid ${line}`, borderRadius: 16, padding: 22 }}>
-        <div className="grid grid-cols-3 gap-3">
-          <div className="col-span-2">
-            <label style={labelStyle}>Title</label>
-            <input className="ak-input" value={settings.title} onChange={set('title')} style={fieldStyle} />
-          </div>
-          <div>
-            <label style={labelStyle}>Time Limit</label>
-            <select className="ak-input" value={settings.time_limit_minutes} onChange={set('time_limit_minutes')} style={{ ...fieldStyle, cursor: 'pointer' }}>
-              <option value="">No Time Limit</option>
-              {timeLimitOptions(settings.time_limit_minutes).map((minutes) => (
-                <option key={minutes} value={minutes}>{minutes} minutes</option>
-              ))}
-            </select>
-          </div>
-        </div>
-        <div>
-          <label style={labelStyle}>Syllabus Topic</label>
-          <select
-            className="ak-input"
-            value={settings.topic_id}
-            onChange={set('topic_id')}
-            disabled={assignedClassIds.length === 0}
-            style={{ ...fieldStyle, cursor: assignedClassIds.length ? 'pointer' : 'not-allowed', opacity: assignedClassIds.length ? 1 : 0.55 }}
-          >
-            <option value="">— Not filed under a sub-module —</option>
-            {topicOrphaned && (
-              <option value={settings.topic_id}>Current topic (its class is not assigned below)</option>
+      <div className="flex flex-wrap items-start gap-6 pb-14">
+        <div className="flex flex-col" style={{ flex: '999 1 640px', minWidth: 0, gap: 18 }}>
+
+          <EditorSection id="qe-details" step={1} title="Details" hint="What students see at the top of the quiz.">
+            <div className="grid gap-3.5 sm:grid-cols-2">
+              <label className="sm:col-span-2" style={pLabel}>
+                Title
+                <input className="ak-input" value={settings.title} onChange={set('title')} style={pField} />
+              </label>
+              <div>
+                <label style={pLabel}>
+                  Syllabus Topic
+                  <select
+                    className="ak-input"
+                    value={settings.topic_id}
+                    onChange={set('topic_id')}
+                    disabled={assignedClassIds.length === 0}
+                    style={{ ...pField, padding: '0 10px', cursor: assignedClassIds.length ? 'pointer' : 'not-allowed', opacity: assignedClassIds.length ? 1 : 0.55 }}
+                  >
+                    <option value="">— Not filed under a sub-module —</option>
+                    {topicOrphaned && (
+                      <option value={settings.topic_id}>Current topic (its class is not assigned below)</option>
+                    )}
+                    {topicChoices.map((t) => (
+                      <option key={t.id} value={t.id}>{t.label}</option>
+                    ))}
+                  </select>
+                </label>
+                <p style={{ ...pHint, marginTop: 6 }}>
+                  {assignedClassIds.length === 0
+                    ? 'Pick a class under Who Takes It first — the sub-modules come from its syllabus.'
+                    : topicChoices.length === 0
+                      ? 'The assigned class has no syllabus yet, so there is nothing to file this under.'
+                      : 'Files the quiz under this sub-module on the Modules tab, Scaffold Topics and the student’s review guide.'}
+                </p>
+                {topicCurriculum.length > 0 && (
+                  <p style={{ ...pHint, marginTop: 4 }}>
+                    Curriculum (teacher-confirmed on the syllabus): {curriculumLabel(topicCurriculum)}
+                  </p>
+                )}
+              </div>
+              <label style={pLabel}>
+                Time Limit
+                <select className="ak-input" value={settings.time_limit_minutes} onChange={set('time_limit_minutes')} style={{ ...pField, padding: '0 10px', cursor: 'pointer' }}>
+                  <option value="">No Time Limit</option>
+                  {timeLimitOptions(settings.time_limit_minutes).map((minutes) => (
+                    <option key={minutes} value={minutes}>{minutes} minutes</option>
+                  ))}
+                </select>
+              </label>
+              <label className="sm:col-span-2" style={pLabel}>
+                Instructions (Optional)
+                <textarea className="ak-input" rows={2} value={settings.instructions} onChange={set('instructions')} style={{ ...pField, height: 'auto', padding: '10px 12px', resize: 'vertical' }} />
+              </label>
+            </div>
+          </EditorSection>
+
+          <EditorSection id="qe-who" step={2} title="Who Takes It" hint="Pick the classes, then everyone in them or only some students.">
+            <div style={pLabelText}>Assign to Classes</div>
+            {classes.length === 0 ? (
+              <p style={{ ...pHint, marginTop: 8 }}>You have no classes yet. Create one on My Classes first.</p>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" style={{ marginTop: 8 }}>
+                {classes.map((clazz) => {
+                  /* Said here rather than only at Publish: a class with no
+                     Grade Config refuses the quiz at the last step. No note
+                     while the gradebooks load, or every class is accused. */
+                  const needsConfig = gradebooksMap && !hasGradeConfig(gradebooksMap[clazz.id])
+                  return (
+                    <ClassCard
+                      key={clazz.id}
+                      section={clazz.section || clazz.id}
+                      subject={clazz.subject}
+                      count={rosterIds([clazz]).size}
+                      note={gradebooksMap ? (needsConfig ? 'No Grade Config Yet' : 'Grade Config Ready') : null}
+                      noteOk={!needsConfig}
+                      on={assignedClassIds.includes(clazz.id)}
+                      onToggle={() => toggleClass(clazz.id)}
+                    />
+                  )
+                })}
+              </div>
             )}
-            {topicChoices.map((t) => (
-              <option key={t.id} value={t.id}>{t.label}</option>
-            ))}
-          </select>
-          <p style={{ fontSize: 12, color: muted, margin: '6px 0 0', lineHeight: 1.5 }}>
-            {assignedClassIds.length === 0
-              ? 'Assign a class below first — the sub-modules come from its syllabus.'
-              : topicChoices.length === 0
-                ? 'The assigned class has no syllabus yet, so there is nothing to file this under.'
-                : 'Files the quiz under this sub-module on the Modules tab and Scaffold Topics, and in the student’s review guide. Any quiz — generated or written by hand — can be moved here.'}
-          </p>
-          {topicCurriculum.length > 0 && (
-            <p style={{ fontSize: 12, color: muted, margin: '4px 0 0', lineHeight: 1.5 }}>
-              Curriculum (teacher-confirmed on the syllabus): {curriculumLabel(topicCurriculum)}
-            </p>
-          )}
-        </div>
-        <div>
-          <label style={labelStyle}>Instructions (Optional)</label>
-          <input className="ak-input" value={settings.instructions} onChange={set('instructions')} style={fieldStyle} />
-        </div>
-        <div className="grid grid-cols-2 items-start gap-3 sm:grid-cols-4">
-          <div>
-            <label style={labelStyle}>Attempts</label>
-            <input
-              className="ak-input"
-              type="number"
-              min="1"
-              max="10"
-              value={settings.attempts_unlimited ? '' : settings.attempts_allowed}
-              placeholder={settings.attempts_unlimited ? '∞' : undefined}
-              disabled={settings.attempts_unlimited}
-              onChange={set('attempts_allowed')}
-              style={{ ...fieldStyle, ...(settings.attempts_unlimited ? { opacity: 0.45 } : null) }}
-            />
-            <label className="flex items-center gap-2" style={{ fontSize: 12, color: '#3A4A6B', cursor: 'pointer', marginTop: 6 }}>
-              <input type="checkbox" checked={settings.attempts_unlimited} onChange={set('attempts_unlimited')} style={{ accentColor: navy, width: 15, height: 15 }} />
-              Unlimited Until It Closes
-            </label>
-          </div>
-          <div>
-            <label style={labelStyle}>Opens</label>
-            <input className="ak-input" type="datetime-local" value={settings.opens_at} onChange={set('opens_at')} style={fieldStyle} />
-          </div>
-          <div>
-            <label style={labelStyle}>Closes</label>
-            <input className="ak-input" type="datetime-local" value={settings.closes_at} onChange={set('closes_at')} style={fieldStyle} />
-          </div>
-          {/* The sentence the Quizzes page's cards and the student's screens
-              print for this window (lib/deliverables.js), read off the
-              unsaved fields so the teacher sees what a date will say before
-              saving it. The quiz's status still counts: one closed by hand
-              reads Closed whatever the dates are. */}
-          <p className="col-span-2 sm:col-span-4" style={{ fontSize: 12, color: muted, margin: '-4px 0 0', lineHeight: 1.5 }}>
-            Students will read this as{' '}
-            <strong style={{ color: ink }}>
-              {describeWindow(fromQuiz({ ...quiz, opens_at: settings.opens_at || null, closes_at: settings.closes_at || null }, { classId: assignedClassIds[0] ?? '' }))}
-            </strong>
-            {' '}— the same line the Quizzes page shows.
-          </p>
-          <div className="flex flex-col gap-2 pb-2">
-            <label className="flex items-center gap-2" style={{ fontSize: 13, color: '#3A4A6B', cursor: 'pointer' }}>
-              <input type="checkbox" checked={settings.shuffle_questions} onChange={set('shuffle_questions')} style={{ accentColor: navy, width: 16, height: 16 }} />
-              Shuffle Questions
-            </label>
-            <label className="flex items-center gap-2" style={{ fontSize: 13, color: '#3A4A6B', cursor: 'pointer' }} title="Reorders the choices within each multiple-choice question">
-              <input type="checkbox" checked={settings.shuffle_options} onChange={set('shuffle_options')} style={{ accentColor: navy, width: 16, height: 16 }} />
-              Shuffle Options
-            </label>
-            <label className="flex items-center gap-2" style={{ fontSize: 13, color: '#3A4A6B', cursor: 'pointer' }}>
-              <input type="checkbox" checked={settings.prevent_backtracking} onChange={set('prevent_backtracking')} style={{ accentColor: navy, width: 16, height: 16 }} />
-              Prevent Backtracking
-            </label>
-          </div>
-        </div>
-
-        {/* Delivery, marking and feedback.
-            Kept as one block rather than folded into the grid above because
-            these four decide what the quiz *is* — how it is drawn, how it is
-            marked, and what comes back — while the fields above are only when
-            and how long. */}
-        <div style={{ borderTop: `1px solid ${line}`, paddingTop: 14 }} className="flex flex-col gap-3.5">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label style={labelStyle}>Marks Count From</label>
-              <select className="ak-input" value={settings.scoring_attempt} onChange={set('scoring_attempt')} style={{ ...fieldStyle, cursor: 'pointer' }}>
-                {SCORING_POLICIES.map((sp) => (
-                  <option key={sp.id} value={sp.id}>{sp.label}</option>
-                ))}
-              </select>
-              <p style={{ fontSize: 11.5, color: faint, margin: '6px 0 0' }}>
-                {SCORING_POLICIES.find((sp) => sp.id === settings.scoring_attempt)?.hint}
-              </p>
+            <div style={{ marginTop: 20 }}>
+              <AssignToField
+                classes={assignedClassesList}
+                mode={settings.assign_mode}
+                selected={settings.assigned_students}
+                onModeChange={(mode) => setSettings((s) => ({ ...s, assign_mode: mode }))}
+                onToggle={(id) => setSettings((s) => ({ ...s, assigned_students: toggleStudent(s.assigned_students, id) }))}
+              />
+              {assignWarning && <div className="mt-2"><AlertBox tone="warn">{assignWarning}</AlertBox></div>}
             </div>
-            <div>
-              <label style={labelStyle}>Release Results</label>
-              <select className="ak-input" value={settings.feedback_release} onChange={set('feedback_release')} style={{ ...fieldStyle, cursor: 'pointer' }}>
-                {RELEASE_OPTIONS.map((r) => (
-                  <option key={r.id} value={r.id}>{r.label}</option>
-                ))}
-              </select>
-              <p style={{ fontSize: 11.5, color: faint, margin: '6px 0 0' }}>
-                {RELEASE_OPTIONS.find((r) => r.id === settings.feedback_release)?.hint}
-              </p>
+          </EditorSection>
+
+          <EditorSection id="qe-window" step={3} title="When It's Open" hint="One deadline for everyone, or a deadline for each class.">
+            <div className="grid items-start gap-3.5 sm:grid-cols-2">
+              <label style={pLabel}>
+                Opens
+                <input className="ak-input" type="datetime-local" value={settings.opens_at} onChange={set('opens_at')} style={pField} />
+              </label>
+              {perClassActive ? (
+                <div style={pLabel}>
+                  Closes
+                  <p style={{ ...pField, display: 'flex', alignItems: 'center', margin: 0, border: '1px dashed #C9D0DE', fontSize: 13.5, fontWeight: 500, color: '#4E5D78' }}>Set for Each Class Below</p>
+                </div>
+              ) : (
+                <label style={pLabel}>
+                  Closes
+                  <input className="ak-input" type="datetime-local" value={settings.closes_at} onChange={set('closes_at')} style={pField} />
+                </label>
+              )}
             </div>
-          </div>
-
-          <div>
-            <label style={labelStyle}>Result Visibility</label>
-            <select className="ak-input" value={settings.feedback_detail} onChange={set('feedback_detail')} disabled={settings.feedback_release === 'never'} style={{ ...fieldStyle, cursor: 'pointer', opacity: settings.feedback_release === 'never' ? 0.5 : 1 }}>
-              {DETAIL_OPTIONS.map((d) => (
-                <option key={d.id} value={d.id}>{d.label}</option>
-              ))}
-            </select>
-          </div>
-
-          {/* The two dropdowns combine into something neither of them says on
-              its own, so state the result rather than leave it to be inferred. */}
-          <p style={{ fontSize: 12.5, color: ink, background: 'rgba(63,169,245,0.06)', border: '1px solid rgba(63,169,245,0.25)', borderRadius: 10, padding: '9px 12px', margin: 0 }}>
-            {describeFeedback(settings)}
-          </p>
-          {feedbackWarning && <AlertBox tone="warn">{feedbackWarning}</AlertBox>}
-          {attemptsWarning && <AlertBox tone="warn">{attemptsWarning}</AlertBox>}
-
-          <label className="flex items-start gap-2.5" style={{ cursor: 'pointer' }}>
-            <input type="checkbox" checked={settings.pool_enabled} onChange={set('pool_enabled')} style={{ accentColor: navy, width: 16, height: 16, marginTop: 2 }} />
-            <span>
-              <span style={{ display: 'block', fontSize: 13, fontWeight: 600, color: ink }}>Draw Random Subset</span>
-              <span style={{ display: 'block', fontSize: 11.5, color: faint, marginTop: 2 }}>
-                The questions below become a pool. Every student gets a different paper from it, stable if they refresh.
-              </span>
-            </span>
-          </label>
-
-          {settings.pool_enabled && (
-            <div className="flex flex-wrap items-end gap-3" style={{ paddingLeft: 26 }}>
-              <div style={{ width: 150 }}>
-                <label style={labelStyle}>Questions to Draw</label>
-                <input
-                  className="ak-input"
-                  type="number"
-                  min="1"
-                  max={questions.length || 1}
-                  value={settings.pool_draw_count}
-                  onChange={set('pool_draw_count')}
-                  style={{ ...fieldStyle, ...mono }}
+            <div style={{ marginTop: 16 }}>
+              {assignedClassIds.length > 1 ? (
+                <PerClassToggle
+                  variant="row"
+                  checked={settings.per_class_deadlines}
+                  onChange={(on) =>
+                    setSettings((s) => ({
+                      ...s,
+                      per_class_deadlines: on,
+                      class_deadlines: on ? startPerClass(s.class_deadlines, assignedClassIds, s.closes_at) : s.class_deadlines,
+                    }))
+                  }
+                />
+              ) : (
+                <p style={pHint}>Assign two or more classes to give each class its own deadline.</p>
+              )}
+            </div>
+            {perClassActive && (
+              <div style={{ marginTop: 14 }}>
+                <ClassDeadlines
+                  classes={assignedClassesList}
+                  value={settings.class_deadlines}
+                  onChange={(classId, due) =>
+                    setSettings((s) => ({ ...s, class_deadlines: setClassDeadline(s.class_deadlines, classId, due) }))
+                  }
                 />
               </div>
-              <p style={{ fontSize: 12.5, color: muted, margin: '0 0 10px', flex: 1, minWidth: 200 }}>
-                Pool of {questions.length}. Each paper is marked out of{' '}
-                <strong style={{ ...mono, color: ink }}>{drawTotalPoints({ ...settings, questions: questions.map(toPayload) })}</strong>.
-              </p>
-            </div>
-          )}
-          {poolWarning && <AlertBox tone="warn">{poolWarning}</AlertBox>}
-        </div>
+            )}
+            {deadlinesWarning && <div className="mt-3"><AlertBox tone="warn">{deadlinesWarning}</AlertBox></div>}
+          </EditorSection>
 
-        {/* Class assignments checklist */}
-        <div style={{ borderTop: `1px solid ${line}`, paddingTop: 14 }}>
-          <label style={labelStyle}>Assign to Classes</label>
-          <div className="space-y-1.5 max-h-40 overflow-y-auto border border-slate-100 p-2 rounded-lg">
-            {classes.map((clazz) => {
-              const checked = assignedClassIds.includes(clazz.id)
-              /* Said here rather than only at Publish. Ticking a class with no
-                 Grade Config refuses the quiz at the very last step, which reads
-                 as "I press Publish and nothing happens" -- this is that same
-                 refusal, one screen earlier and next to the thing causing it.
-                 `gradebooksMap` is undefined until the gradebooks arrive: no tag
-                 while it is, or every class is accused as the page settles. */
-              const needsConfig = gradebooksMap && !hasGradeConfig(gradebooksMap[clazz.id])
-              return (
-                <div key={clazz.id} className="flex items-center gap-2 p-1.5 hover:bg-slate-50 rounded text-sm">
-                  <label className="flex min-w-0 flex-1 items-center gap-2 cursor-pointer">
-                    <input type="checkbox" checked={checked} onChange={() => toggleClass(clazz.id)} className="rounded text-indigo-600 focus:ring-indigo-500 h-4 w-4" />
-                    <span className="truncate">{clazz.section} · {clazz.subject}</span>
-                  </label>
-                  {needsConfig && (
-                    <Link
-                      to={`/teacher/classes/${clazz.id}/grading`}
-                      className="shrink-0 underline"
-                      style={{ color: goldDeep, fontSize: 11, fontWeight: 600, whiteSpace: 'nowrap' }}
-                    >
-                      no Grade Config yet →
-                    </Link>
-                  )}
-                </div>
-              )
-            })}
+          <EditorSection id="qe-rules" step={4} title="Attempts & Rules" hint="How many tries, and how the paper behaves.">
+            <div className="flex flex-wrap items-center gap-4">
+              <Stepper
+                label={attemptsLabel}
+                onDec={() => stepAttempts(-1)}
+                onInc={() => stepAttempts(1)}
+                decLabel="Fewer Attempts"
+                incLabel="More Attempts"
+                disabled={settings.attempts_unlimited}
+              />
+              <label className="flex items-center gap-2.5" style={{ fontSize: 14, fontWeight: 600, color: ink, cursor: 'pointer' }}>
+                <input type="checkbox" checked={settings.attempts_unlimited} onChange={set('attempts_unlimited')} style={{ width: 18, height: 18, accentColor: navy }} />
+                Unlimited Until It Closes
+              </label>
+            </div>
+            {attemptsWarning && <div className="mt-3"><AlertBox tone="warn">{attemptsWarning}</AlertBox></div>}
+            <div style={{ marginTop: 18, borderTop: '1px solid #EEF0F4' }}>
+              <SwitchRow label="Shuffle Questions" hint="Each student gets the questions in a different order." on={!!settings.shuffle_questions} onChange={setFlag('shuffle_questions')} />
+              <SwitchRow label="Shuffle Options" hint="Multiple-choice options are reordered per student." on={!!settings.shuffle_options} onChange={setFlag('shuffle_options')} />
+              <SwitchRow label="Prevent Going Back" hint="Once answered, a question cannot be revisited." on={!!settings.prevent_backtracking} onChange={setFlag('prevent_backtracking')} />
+              <SwitchRow label="Draw Random Subset" hint="The questions become a pool. Every student gets a different paper from it, the same one if they refresh." on={!!settings.pool_enabled} onChange={setFlag('pool_enabled')}>
+                {settings.pool_enabled && (
+                  <div className="flex flex-wrap items-end gap-3" style={{ marginTop: 12 }}>
+                    <label style={{ ...pLabel, width: 160 }}>
+                      Questions to Draw
+                      <input
+                        className="ak-input"
+                        type="number"
+                        min="1"
+                        max={questions.length || 1}
+                        value={settings.pool_draw_count}
+                        onChange={set('pool_draw_count')}
+                        style={{ ...pField, ...mono }}
+                      />
+                    </label>
+                    <p style={{ fontSize: 12.5, color: '#4E5D78', margin: '0 0 12px', flex: 1, minWidth: 200 }}>
+                      Pool of {questions.length}. Each paper is marked out of{' '}
+                      <strong style={{ ...mono, color: ink }}>{drawTotalPoints({ ...settings, questions: questions.map(toPayload) })}</strong>.
+                    </p>
+                  </div>
+                )}
+              </SwitchRow>
+            </div>
+            {poolWarning && <div className="mt-3"><AlertBox tone="warn">{poolWarning}</AlertBox></div>}
+            <QuizPasswordCard quiz={quiz} refetch={refetch} classes={classes ?? []} />
+          </EditorSection>
+
+          <EditorSection id="qe-results" step={5} title="Results" hint="When students see their score, and how much of it.">
+            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              {RELEASE_OPTIONS.map((r) => (
+                <OptionTile
+                  key={r.id}
+                  label={RELEASE_TEXT[r.id]?.label ?? r.label}
+                  hint={RELEASE_TEXT[r.id]?.hint ?? r.hint}
+                  on={settings.feedback_release === r.id}
+                  onPick={() => setSettings((s) => ({ ...s, feedback_release: r.id }))}
+                />
+              ))}
+            </div>
+            <div className="grid items-start gap-3.5 sm:grid-cols-2" style={{ marginTop: 16 }}>
+              <label style={pLabel}>
+                They See
+                <select className="ak-input" value={settings.feedback_detail} onChange={set('feedback_detail')} disabled={settings.feedback_release === 'never'} style={{ ...pField, padding: '0 10px', cursor: 'pointer', opacity: settings.feedback_release === 'never' ? 0.5 : 1 }}>
+                  {DETAIL_OPTIONS.map((d) => (
+                    <option key={d.id} value={d.id}>{DETAIL_TEXT[d.id] ?? d.label}</option>
+                  ))}
+                </select>
+              </label>
+              <div>
+                <label style={pLabel}>
+                  Score That Counts
+                  <select className="ak-input" value={settings.scoring_attempt} onChange={set('scoring_attempt')} style={{ ...pField, padding: '0 10px', cursor: 'pointer' }}>
+                    {SCORING_POLICIES.map((sp) => (
+                      <option key={sp.id} value={sp.id}>{SCORING_TEXT[sp.id] ?? sp.label}</option>
+                    ))}
+                  </select>
+                </label>
+                <p style={{ ...pHint, marginTop: 6 }}>{SCORING_POLICIES.find((sp) => sp.id === settings.scoring_attempt)?.hint}</p>
+              </div>
+            </div>
+            {/* The two choices combine into something neither says on its
+                own, so state the result rather than leave it to be inferred. */}
+            <p style={{ fontSize: 12.5, color: ink, background: 'rgba(63,169,245,0.06)', border: '1px solid rgba(63,169,245,0.25)', borderRadius: 10, padding: '9px 12px', margin: '14px 0 0' }}>
+              {describeFeedback(settings)}
+            </p>
+            {feedbackWarning && <div className="mt-3"><AlertBox tone="warn">{feedbackWarning}</AlertBox></div>}
+          </EditorSection>
+
+          <EditorSection
+            id="qe-questions"
+            step={6}
+            title="Questions"
+            hint={`${questions.length} ${questions.length === 1 ? 'Question' : 'Questions'} · ${totalPoints} ${totalPoints === 1 ? 'Point' : 'Points'}`}
+            extra={(
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={() => setIsImportModalOpen(true)} className="transition hover:bg-slate-50" style={sectionButtonStyle}>
+                  <BookOpen className="h-3.5 w-3.5" /> From Bank
+                </button>
+                <button type="button" onClick={handleSaveAllToBank} disabled={bankingAll || !questions.length} className="transition hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed" style={sectionButtonStyle}>
+                  {bankingAll ? 'Saving…' : 'Add to Quiz Bank'}
+                </button>
+                <button type="button" onClick={addQuestion} className="transition hover:brightness-110" style={{ ...sectionButtonStyle, border: 0, background: navy, color: '#FFFFFF' }}>
+                  + Add Question
+                </button>
+              </div>
+            )}
+          >
+            <BloomMix questions={questions} filter={bloomFilter} onFilter={setBloomFilter} />
+            {bloomFilter && (
+              <div className="flex flex-wrap items-center justify-between gap-2.5" style={{ marginTop: 14, fontSize: 13, color: ink }}>
+                <span>Showing <strong>{filterLabel}</strong> questions only</span>
+                <button type="button" onClick={() => setBloomFilter(null)} style={{ ...sectionButtonStyle, minHeight: 34, fontSize: 12.5, borderRadius: 8 }}>Show All Levels</button>
+              </div>
+            )}
+            <div className="flex flex-col gap-2.5" style={{ marginTop: 14 }}>
+              {questions.length === 0 && (
+                <p style={{ ...pHint, fontSize: 13 }}>No questions yet. Add one, or bring some in From Bank.</p>
+              )}
+              {bloomFilter && filteredQuestions.length === 0 && (
+                <p style={{ ...pHint, fontSize: 13 }}>No question at this level yet.</p>
+              )}
+              {shownQuestions.map(({ q, i }) => (
+                <QuestionRow
+                  key={q._key}
+                  n={i + 1}
+                  type={TYPE_LABELS[q.qtype] ?? q.qtype}
+                  level={q.blooms_level}
+                  objective={q.objective}
+                  flagged={!!(q.ai_generated && q.off_objective)}
+                  text={q.text}
+                  points={`${Number(q.points) || 0} ${Number(q.points) === 1 ? 'pt' : 'pts'}`}
+                  open={openQuestions.has(q._key)}
+                  onToggle={() => toggleQuestion(q._key)}
+                >
+                  <QuestionCard
+                    q={q}
+                    index={i}
+                    update={(patch) => setQuestions(questions.map((x, j) => (j === i ? { ...x, ...patch } : x)))}
+                    remove={() => setQuestions(questions.filter((_, j) => j !== i))}
+                    moveUp={() => i > 0 && setQuestions(questions.map((x, j) => (j === i - 1 ? questions[i] : j === i ? questions[i - 1] : x)))}
+                    moveDown={() => i < questions.length - 1 && setQuestions(questions.map((x, j) => (j === i ? questions[i + 1] : j === i + 1 ? questions[i] : x)))}
+                    saveToBank={() => handleSaveToBank(q)}
+                    curriculumRefs={topicCurriculum}
+                  />
+                </QuestionRow>
+              ))}
+              {!bloomFilter && filteredQuestions.length > QUESTION_PREVIEW && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllQuestions((v) => !v)}
+                  style={{ minHeight: 44, borderRadius: 12, border: '1px dashed #C9D0DE', background: 'transparent', fontWeight: 700, fontSize: 13.5, fontFamily: sans, color: navy, cursor: 'pointer' }}
+                >
+                  {showAllQuestions ? 'Show Fewer' : `Show All ${questions.length} Questions`}
+                </button>
+              )}
+            </div>
+          </EditorSection>
+
+          <div className="flex justify-end">
+            <button type="button" onClick={removeDraft} disabled={removingDraft} className="transition hover:brightness-105 disabled:opacity-50" style={btnDanger}>
+              {removingDraft ? 'Deleting…' : 'Delete Draft'}
+            </button>
           </div>
         </div>
-      </div>
 
-      <div className="mt-5 flex items-center justify-between">
-        <h3 style={{ ...serif, fontSize: 18, color: ink, margin: 0 }}>
-          Questions <span style={{ ...mono, fontSize: 13, color: faint, fontWeight: 400 }}>({questions.length} · {totalPoints} pts)</span>
-        </h3>
-      </div>
-
-      {questions.map((q, i) => (
-        <QuestionCard
-          key={q._key}
-          q={q}
-          index={i}
-          update={(patch) => setQuestions(questions.map((x, j) => (j === i ? { ...x, ...patch } : x)))}
-          remove={() => setQuestions(questions.filter((_, j) => j !== i))}
-          moveUp={() => i > 0 && setQuestions(questions.map((x, j) => (j === i - 1 ? questions[i] : j === i ? questions[i - 1] : x)))}
-          moveDown={() => i < questions.length - 1 && setQuestions(questions.map((x, j) => (j === i ? questions[i + 1] : j === i + 1 ? questions[i] : x)))}
-          saveToBank={() => handleSaveToBank(q)}
-          curriculumRefs={topicCurriculum}
-        />
-      ))}
-
-      <div className="mt-4 pb-8">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex gap-2.5">
-          <button onClick={() => {
-            const topic = topicChoices.find((item) => item.id === settings.topic_id)
-            setQuestions([...questions, blankQuestion({
-              topic_id: settings.topic_id || null,
-              topic_label: topic?.label ?? settings.topic_label ?? quiz.topic_label ?? null,
-            })])
-          }} className="transition hover:brightness-105" style={btnGhost}>
-            <Plus className="h-3.5 w-3.5" style={{ color: gold }} strokeWidth={2.25} /> Add Question
-          </button>
-          <button onClick={() => setIsImportModalOpen(true)} className="transition hover:brightness-105" style={btnGhost}>
-            <BookOpen className="h-3.5 w-3.5" /> Import from Bank
-          </button>
-          <button onClick={handleSaveAllToBank} disabled={bankingAll || !questions.length} className="transition hover:brightness-105 disabled:opacity-50" style={btnGhost}>
-            <BookOpen className="h-3.5 w-3.5" /> {bankingAll ? 'Saving…' : 'Add to Quiz Bank'}
-          </button>
-          <button onClick={removeDraft} disabled={removingDraft} className="transition hover:brightness-105 disabled:opacity-50" style={btnDanger}>
-            {removingDraft ? 'Deleting…' : 'Delete draft'}
-          </button>
-        </div>
-        <div className="flex items-center gap-2.5">
-          <button type="button" onClick={() => setPreviewOpen(true)} className="transition hover:brightness-105" style={btnGhost}>
-            Preview
-          </button>
-          <button onClick={save} disabled={saving} className="transition hover:brightness-105 disabled:opacity-50 disabled:cursor-not-allowed" style={{ ...btnGhost, minWidth: 104, justifyContent: 'center' }}>
-            {saving ? 'Saving…' : 'Save draft'}
-          </button>
-          <button onClick={publish} disabled={saving || publishing || !!publishBlocker} className="transition hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed" style={{ ...btnPrimary, minWidth: 176, justifyContent: 'center' }}>
-            {publishing ? 'Publishing…' : 'Publish'}
-            <GoldArrow />
-          </button>
-        </div>
-      </div>
-      {/* Status sits under the buttons, not inside them: when it was in the
-          right-hand cluster, "Unsaved changes" or a publish blocker widened
-          the cluster until it wrapped to its own row, so the same buttons
-          sat in a different place depending on the draft's state. */}
-      {(dirty && !saving) || publishBlocker ? (
-        <div className="mt-2 flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
-          {/* By the Save draft button rather than at the top of the form: this is
-              where a teacher looks when they are deciding whether they are
-              finished, and it is the one place the answer is actionable. */}
-          {dirty && !saving && (
-            <span style={{ ...mono, fontSize: 11.5, color: goldDeep }}>Unsaved changes</span>
-          )}
-          {/* Says why Publish is off, so a disabled button is never silent
-              (T-260: title, questions, points above 0, a class). */}
-          {publishBlocker && (
-            <span role="status" style={{ ...mono, fontSize: 11.5, color: goldDeep }}>{publishBlocker}</span>
-          )}
-        </div>
-      ) : null}
+        {/* The side panel restates, never decides: the checklist is the same
+            checks Publish makes (lib/quizEditorChecks.js). */}
+        <aside aria-label="Quiz summary" className="flex flex-col" style={{ flex: '1 1 320px', minWidth: 0, gap: 18 }}>
+          <StudentView
+            title={settings.title.trim() || 'Untitled Quiz'}
+            context={firstClass ? [firstClass.subject, firstClass.section].filter(Boolean).join(' · ') : ''}
+            due={windowFor(firstClass?.id ?? '')}
+            rules={`${settings.time_limit_minutes ? `${settings.time_limit_minutes} min` : 'No Time Limit'} · ${settings.attempts_unlimited ? 'Unlimited Tries' : attemptsLabel}`}
+            note={studentNote}
+          />
+          <PublishChecklist items={checklist} linkFor={(classId) => `/teacher/classes/${classId}/grading`} />
+          <AtAGlance rows={glance} />
+        </aside>
       </div>
 
       {previewOpen && (
@@ -2872,125 +3350,6 @@ function ImportFromBankModal({ isOpen, onClose, syllabi, onImport }) {
  * it stands as the check that would catch one.
  */
 /**
- * T-259: an optional password a student enters before starting. The secret
- * lives in a document no client can open; this card reads and writes it only
- * through Flask (app/api/quiz_password.py). The quiz document it is passed
- * carries just `password_required`, which is all a student can ever see.
- */
-export function QuizPasswordCard({ quiz, refetch }) {
-  const [open, setOpen] = useState(false)
-  const [state, setState] = useState(null)
-  const [draft, setDraft] = useState('')
-  const [show, setShow] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(null)
-  const [names, setNames] = useState({})
-  const on = state ? state.required : quiz.password_required === true
-  const saved = state?.password ?? ''
-
-  async function load() {
-    setBusy(true)
-    setError(null)
-    try {
-      const data = await api(`/api/quizzes/${quiz.id}/password`)
-      setState(data)
-      setDraft(data.password ?? '')
-      const ids = [...new Set((data.log ?? []).map((r) => r.student_id))]
-      const users = ids.length ? await fetchUsersByIds(ids) : []
-      setNames(Object.fromEntries(users.map((u) => [u.id, `${u.first_name ?? ''} ${u.last_name ?? ''}`.trim() || 'A student'])))
-    } catch {
-      setError('Could not load the quiz password. Check your connection and try again.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function save(body, done) {
-    setBusy(true)
-    setError(null)
-    try {
-      const data = await api(`/api/quizzes/${quiz.id}/password`, { method: 'PUT', body })
-      setState((s) => ({ ...s, ...data }))
-      setDraft(data.password ?? '')
-      refetch()
-      toast.success(done)
-    } catch (err) {
-      setError(err?.status === 400 ? err.message : 'Could not save the quiz password. Check your connection and try again.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  function toggleOpen() {
-    if (!open && !state) load()
-    setOpen((o) => !o)
-  }
-
-  return (
-    <div className="mt-4" style={{ background: '#FFFFFF', border: `1px solid ${line}`, borderRadius: 14, padding: '12px 16px' }}>
-      <div className="flex items-center justify-between gap-3">
-        <span className="flex items-center gap-2" style={{ fontSize: 14, fontWeight: 700, color: ink }}>
-          <Lock className="h-4 w-4" /> Quiz Password
-          <span style={{ ...mono, fontSize: 11, fontWeight: 600, color: on ? green : muted }}>{on ? 'ON' : 'OFF'}</span>
-        </span>
-        <button type="button" onClick={toggleOpen} className="transition hover:opacity-70" style={linkBtn}>
-          {open ? 'Hide' : 'Manage'}
-        </button>
-      </div>
-      {open && (
-        <div className="mt-3 flex flex-col gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              aria-label="Quiz password"
-              type={show ? 'text' : 'password'}
-              autoComplete="off"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder="4 to 64 characters"
-              className="ak-input"
-              style={{ ...fieldStyle, flex: '1 1 200px', width: 'auto' }}
-            />
-            <button type="button" onClick={() => setShow((v) => !v)} aria-label={show ? 'Hide password' : 'Show password'} title={show ? 'Hide password' : 'Show password'} className="transition hover:opacity-70" style={linkBtn}>
-              {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-            </button>
-            <button type="button" disabled={busy} onClick={() => save({ generate: true }, 'New password generated. Students who entered the old one need this one to start.')} className="disabled:opacity-50" style={btnGhost}>
-              Generate
-            </button>
-            <button type="button" disabled={busy || draft.trim().length < 4 || draft.trim() === saved} onClick={() => save({ password: draft }, 'Password saved. Students who entered the old one need this one to start.')} className="disabled:opacity-50 disabled:cursor-not-allowed" style={btnGhost}>
-              Save Password
-            </button>
-          </div>
-          <label className="flex items-center gap-2" style={{ fontSize: 13, color: ink }}>
-            <input type="checkbox" checked={on} disabled={busy || !saved} onChange={(e) => save({ required: e.target.checked }, e.target.checked ? 'Students now need the password to start.' : 'Password turned off. It is kept for when you turn it back on.')} style={{ accentColor: navy }} />
-            Students need this password to start the quiz
-          </label>
-          <p style={{ fontSize: 12, color: muted, margin: 0 }}>
-            Turning it off keeps the password. Changing it never touches attempts or scores; an attempt already started carries on.
-          </p>
-          {error && <p role="alert" style={{ fontSize: 13, color: red, margin: 0 }}>{error}</p>}
-          {state && (
-            <div>
-              <p style={{ ...labelStyle, marginBottom: 4 }}>Password Entries</p>
-              {(state.log ?? []).length === 0 ? (
-                <p style={{ fontSize: 12.5, color: muted, margin: 0 }}>No one has entered it yet.</p>
-              ) : (
-                <ul style={{ listStyle: 'none', margin: 0, padding: 0, maxHeight: 180, overflowY: 'auto' }}>
-                  {state.log.slice(0, 50).map((r, i) => (
-                    <li key={i} style={{ fontSize: 12.5, color: ink, padding: '3px 0' }}>
-                      {names[r.student_id] ?? 'A student'} · <span style={{ color: r.ok ? green : red, fontWeight: 600 }}>{r.ok ? 'right' : 'wrong'}</span> · {r.at ? new Date(r.at).toLocaleString() : ''}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  )
-}
-
-/**
  * Change points or answers on a published quiz (T-261, owner scope "allow +
  * regrade"). The teacher must see who is affected before saving: Save stays
  * off until the impact has been checked for exactly these edits, and saving
@@ -3293,6 +3652,13 @@ export default function QuizBuilderPage() {
   // (owner decision 2026-09-13). A closed quiz is not re-posted: its marks
   // were posted while it was live and the record may have been corrected
   // by hand since. `quiz` may be undefined until the load lands.
+  // The Quizzes list's Results button opens a published quiz on #results:
+  // once the class select has a class, the results block is on the page.
+  useEffect(() => {
+    if (window.location.hash === '#results' && selectedResultsClassId) {
+      document.getElementById('quiz-results')?.scrollIntoView({ block: 'start' })
+    }
+  }, [selectedResultsClassId])
   const autoPost = useAutoPostScores({
     classId: selectedResultsClassId,
     quizzes: quizzesToAutoPost(quiz ? [quiz] : [], selectedResultsClassId),
@@ -3412,10 +3778,16 @@ export default function QuizBuilderPage() {
   async function reopenQuiz(previousStatus) {
     try {
       const stale = quiz.closes_at && Date.now() > new Date(quiz.closes_at).getTime()
+      // A class's own deadline already behind us would keep that class locked
+      // out after Reopen for the same reason; future ones are left alone.
+      const ownDeadlines = quiz.class_deadlines ?? {}
+      const keptDeadlines = withoutPassedDeadlines(ownDeadlines)
+      const staleClassDeadline = Object.keys(keptDeadlines).length !== Object.keys(ownDeadlines).length
       const quizCollection = await quizCollectionForId(quizId)
       await updateDoc(doc(db, quizCollection, quizId), {
         status: previousStatus,
         ...(stale ? { closes_at: null } : null),
+        ...(staleClassDeadline ? { class_deadlines: keptDeadlines } : null),
         updated_at: serverTimestamp(),
       })
       refetch()
@@ -3473,70 +3845,56 @@ export default function QuizBuilderPage() {
     // matches the Quizzes list page this one is opened from. Widened again to
     // 1280px (owner request) -- at 1024 a wide screen left wide empty bands.
     <div className="mx-auto max-w-7xl">
-      <Link to="/teacher/quizzes" className="inline-flex items-center gap-1 transition hover:opacity-70" style={{ fontSize: 13, fontWeight: 600, color: navy, textDecoration: 'none' }}>
-        <ChevronLeft className="h-4 w-4" strokeWidth={2.25} />
-        Back to Quizzes
-      </Link>
-      <div className="mt-2 flex items-start justify-between gap-4">
-        <div>
-          <h1 className="flex items-center gap-2 text-[clamp(24px,3.2vw,30px)]" style={{ ...serif, lineHeight: 1.1, letterSpacing: '-0.01em', margin: '0 0 4px', color: ink }}>
-            {quiz.title}
-            {quiz.generated_by === 'ai_generated' && (
-              <span title="AI-generated" style={{ color: blueText, display: 'inline-flex' }}>
-                <Sparkles className="h-5 w-5" />
-              </span>
+      {/* A draft draws its own header (BuilderForm), since Preview, Save
+          Draft and Publish Quiz work on its unsaved fields. */}
+      {!editable && (
+        <>
+          <EditorHeader
+            title={quiz.title}
+            status={quiz.status === 'closed' ? 'Closed' : 'Published'}
+            note={quiz.generated_by === 'ai_generated' ? 'AI-Generated' : ''}
+            rowClassName="mt-2 flex items-start justify-between gap-4"
+            meta={(
+                <p className="capitalize" style={{ ...mono, fontSize: 13, color: 'rgba(255,255,255,0.75)', margin: '12px 0 0' }}>
+                    {quiz.status} · {questionCount} questions · {totalPoints} pts ·{' '}
+                    {assignment.lead}
+                    {assignment.names && <span className="normal-case"> {assignment.names}</span>}
+                    {Array.isArray(quiz.assigned_to) && (
+                      <span className="normal-case"> · {describeAssignedTo(quiz.assigned_to)} only</span>
+                    )}
+                  </p>
             )}
-          </h1>
-          {/* `capitalize` title-cases every word, which is right for the
-              status and the counts and wrong for a class or subject name a
-              teacher typed -- "bsit-c" is not "Bsit-C". The names opt out. */}
-          <p className="capitalize" style={{ ...mono, fontSize: 13, color: muted, margin: 0 }}>
-            {quiz.status} · {questionCount} questions · {totalPoints} pts ·{' '}
-            {assignment.lead}
-            {assignment.names && <span className="normal-case"> {assignment.names}</span>}
-          </p>
-        </div>
-        {quiz.status === 'published' && (
-          <div className="flex shrink-0 items-center gap-2">
-            <button onClick={backToDraft} className="transition hover:brightness-105" style={btnGhost} title="Only while nobody has started it">
-              Back to Draft
-            </button>
-            <button onClick={closeQuiz} className="transition hover:brightness-105" style={btnGold}>
-              Close Quiz
-            </button>
-          </div>
-        )}
-        {/* The only door to this used to be the toast that appears for a few
-            seconds after Close quiz (T-98, maykel_64440-125) -- come back to
-            a closed quiz later and it was gone. Same handler, same write. */}
-        {quiz.status === 'closed' && (
-          <div className="flex items-center gap-2">
-            <button onClick={() => reopenQuiz('published')} className="transition hover:brightness-105" style={btnGold}>
-              Reopen
-            </button>
-          </div>
-        )}
-      </div>
-
-      <QuizPasswordCard quiz={quiz} refetch={refetch} />
+            actions={quiz.status === 'published' ? (
+              <>
+                <button onClick={backToDraft} className="transition hover:bg-white/10" style={headerButtonStyle} title="Only while nobody has started it">
+                  Back to Draft
+                </button>
+                <button onClick={closeQuiz} className="transition hover:brightness-105" style={headerGoldStyle}>
+                  Close Quiz
+                </button>
+              </>
+            ) : quiz.status === 'closed' ? (
+              /* The only door to this used to be the toast that appears for a few
+                 seconds after Close quiz (T-98, maykel_64440-125) -- come back to
+                 a closed quiz later and it was gone. Same handler, same write. */
+              <button onClick={() => reopenQuiz('published')} className="transition hover:brightness-105" style={headerGoldStyle}>
+                Reopen
+              </button>
+            ) : null}
+          />
+          <QuizPasswordCard quiz={quiz} refetch={refetch} classes={classes ?? []} />
+        </>
+      )}
 
       {editable ? (
         <>
-          {quiz.generated_by === 'ai_generated' && (
-            <div className="mt-4 flex items-center gap-2.5" style={{ background: 'rgba(63,169,245,0.06)', border: '1px solid rgba(63,169,245,0.3)', borderRadius: 11, padding: '12px 14px', fontSize: 13, color: ink }}>
-              <span style={{ display: 'inline-grid', placeItems: 'center', width: 22, height: 22, borderRadius: 7, background: 'rgba(63,169,245,0.2)', color: blueText, flexShrink: 0 }}>
-                <Sparkles className="h-3 w-3" />
-              </span>
-              AI-generated draft — review every question and answer key before publishing.
-            </div>
-          )}
           <BuilderForm key={quiz.id} quiz={quiz} classes={classes ?? []} gradebooksMap={gradebooks} refetch={refetch} syllabi={syllabi ?? []} />
         </>
       ) : (
         <div className="mt-6">
-          {quiz.status === 'published' && <LiveSettings quiz={quiz} refetch={refetch} />}
+          {quiz.status === 'published' && <LiveSettings quiz={quiz} classes={assignedClasses} refetch={refetch} />}
           {assignedClasses.length > 0 ? (
-            <div>
+            <div id="quiz-results" style={{ scrollMarginTop: 16 }}>
               <div className="flex flex-wrap items-start gap-3 mt-6 mb-6" style={{ background: '#FFFFFF', border: `1px solid ${line}`, borderRadius: 16, padding: 22, minWidth: 0 }}>
                 <label style={{ ...labelStyle, marginBottom: 0, whiteSpace: 'nowrap', flexShrink: 0 }}>View Results For Class:</label>
                 <select
@@ -3700,3 +4058,5 @@ export default function QuizBuilderPage() {
     </div>
   )
 }
+
+export { QuizPasswordCard }

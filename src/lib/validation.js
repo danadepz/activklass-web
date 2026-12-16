@@ -736,3 +736,31 @@ export function truncateForDisplay(value, max) {
 export function wholeSeats(value) {
   return String(value ?? '').match(/^\d*/)[0]
 }
+
+/* Quiz password (the bounds PUT /api/quizzes/{id}/password enforces). */
+/** The same bounds the endpoint enforces. */
+export const QUIZ_PASSWORD_LENGTH = { min: 4, max: 64 }
+
+/** What is wrong with a typed password, or null when it would be accepted. */
+export function quizPasswordError(value) {
+  const length = String(value ?? '').trim().length
+  if (length === 0) return 'Type a password or generate one.'
+  if (length < QUIZ_PASSWORD_LENGTH.min || length > QUIZ_PASSWORD_LENGTH.max) {
+    return `A quiz password needs ${QUIZ_PASSWORD_LENGTH.min} to ${QUIZ_PASSWORD_LENGTH.max} characters.`
+  }
+  return null
+}
+
+/* Per-class quiz deadlines (lib/classDeadlines.js edits the map). */
+/** Why the per-class dates cannot be saved as written, or null. */
+export function classDeadlinesProblem({ opensAt, map, classIds }) {
+  if (!opensAt) return null
+  const opens = new Date(opensAt).getTime()
+  for (const id of classIds ?? []) {
+    const due = map?.[id]
+    if (due && new Date(due).getTime() <= opens) {
+      return 'Each class deadline has to be after the quiz opens.'
+    }
+  }
+  return null
+}

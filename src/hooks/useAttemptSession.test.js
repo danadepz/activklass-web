@@ -14,6 +14,7 @@ const apiMock = vi.fn(async () => ({ total_score: 7, status: 'graded' }))
 vi.mock('@/lib/api', () => ({ api: (...args) => apiMock(...args) }))
 const updateDocMock = vi.fn()
 const addDocMock = vi.fn(async () => ({ id: 'attempt-1' }))
+const setDocMock = vi.fn(async () => {})
 const getDocMock = vi.fn(async () => ({ exists: () => true, data: () => ({ started_at: { toMillis: () => 1_000 } }) }))
 const deleteFieldSentinel = { sentinel: 'deleteField' }
 vi.mock('firebase/firestore', () => ({
@@ -25,6 +26,7 @@ vi.mock('firebase/firestore', () => ({
   getDoc: (...args) => getDocMock(...args),
   increment: vi.fn((n) => n),
   serverTimestamp: vi.fn(() => 'server-timestamp'),
+  setDoc: (...args) => setDocMock(...args),
   updateDoc: (...args) => updateDocMock(...args),
 }))
 vi.mock('@/lib/firebase', () => ({ db: {} }))
@@ -48,6 +50,21 @@ describe('startAttempt device binding', () => {
     const [, payload] = addDocMock.mock.calls[0]
     expect(payload.device_kind).toBe('web')
     expect(payload.device_id).toMatch(/^w-[0-9a-f]{24}$/)
+  })
+})
+
+describe('startAttempt with an attempt id from the password unlock', () => {
+  it('writes the attempt at that id, the only one the pass opens', async () => {
+    addDocMock.mockClear()
+    setDocMock.mockClear()
+    const attempt = await startAttempt({
+      quiz: { id: 'quiz-1' }, classId: 'class-1', studentId: 'student-1', attemptNumber: 2,
+      questions: [{ id: 'q1' }], attemptId: 'quiz-1_student-1_ab12',
+    })
+    expect(addDocMock).not.toHaveBeenCalled()
+    expect(setDocMock.mock.calls[0][0]).toBe('quiz_attempts/quiz-1_student-1_ab12')
+    expect(setDocMock.mock.calls[0][1]).toMatchObject({ quiz_id: 'quiz-1', status: 'in_progress', attempt_number: 2 })
+    expect(attempt.id).toBe('quiz-1_student-1_ab12')
   })
 })
 

@@ -90,7 +90,8 @@ describe('scores stay on one line', () => {
 })
 
 /**
- * Attempts, Opens and Closes share one line (T-86, andecobs-112).
+ * Attempts, Opens and Closes share one line (T-86, andecobs-112). Since the
+ * 2026-12-12 redesign Attempts has its own section; see the note below.
  *
  * Derickk photographed the settings block under "Instructions (optional)" and
  * wrote only "Issue: Input box alignment." The picture is the report: the
@@ -115,21 +116,21 @@ describe('scores stay on one line', () => {
  * Allowed Attempts cell.
  */
 describe('the quiz settings row lines up (T-86)', () => {
-  /** The draft row: the grid whose first cell opens with the Attempts label. */
-  const draftRow = src.match(
-    /<div className="([^"]+)">\s*<div>\s*<label style=\{labelStyle\}>Attempts<\/label>/,
-  )
+  /* 2026-12-12 redesign (owner-approved prototype): Attempts left this row
+     for its own Attempts & Rules section, so the draft row is Opens and Closes
+     alone. What T-86 guarded still holds: the row top-aligns, so one taller
+     cell can never push the other's label and box down. */
+  const draftRow = src.match(/<div className="([^"]+)">\s*<label style=\{pLabel\}>\s*Opens/)
 
   const liveSrc = src.slice(src.indexOf('function LiveSettings('), src.indexOf('function PostScoresButton('))
 
-  it('still has the settings row the tester photographed', () => {
-    expect(draftRow, 'no Attempts row in quizzes.$quizId.jsx').not.toBeNull()
-    const row = src.slice(draftRow.index, src.indexOf('Students will read this as', draftRow.index))
-    expect(row).toContain('>Opens<')
-    expect(row).toContain('>Closes<')
+  it('still has the Opens and Closes row', () => {
+    expect(draftRow, 'no Opens row in quizzes.$quizId.jsx').not.toBeNull()
+    const row = src.slice(draftRow.index, src.indexOf('<PerClassToggle', draftRow.index))
+    expect(row).toMatch(/\n\s*Closes\n/)
   })
 
-  it('top-aligns that row, so the three labels and the three boxes share a line', () => {
+  it('top-aligns that row, so the two labels and the two boxes share a line', () => {
     expect(draftRow[1].split(/\s+/)).toContain('items-start')
   })
 
@@ -137,14 +138,13 @@ describe('the quiz settings row lines up (T-86)', () => {
     expect(draftRow[1]).not.toMatch(/\bitems-(end|baseline)\b/)
   })
 
-  it('keeps the Unlimited tick inside the Attempts cell, which is why the row is uneven', () => {
-    // Between the Attempts label and the tick there is no `</div>`: the tick is
-    // still a passenger in that cell, so the cell is taller than Opens and
-    // Closes and the row's alignment rule is what decides the line.
-    const from = src.indexOf('<label style={labelStyle}>Attempts</label>', draftRow.index)
-    const tick = src.slice(from).search(/Unlimited [Uu]ntil [Ii]t [Cc]loses|Unlimited until it closes/)
-    const span = src.slice(from, from + tick)
-    expect(span).not.toContain('</div>')
+  it('puts the Unlimited tick beside the attempts stepper, on one centred line', () => {
+    const at = src.indexOf('<Stepper')
+    expect(at, 'no attempts stepper').toBeGreaterThan(-1)
+    expect(src.slice(src.lastIndexOf('<div className=', at), at)).toContain('className="flex flex-wrap items-center gap-4"')
+    const tick = src.indexOf('Unlimited Until It Closes', at)
+    expect(tick).toBeGreaterThan(at)
+    expect(src.slice(at, tick)).not.toContain('</div>')
   })
 
   it('leaves the live strip bottom-aligned, where its two cells are the same height', () => {

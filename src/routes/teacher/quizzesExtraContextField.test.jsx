@@ -147,7 +147,7 @@ describe('Generate Quiz with AI -- the extra-context field a teacher can type in
     expect(textareas[0]).toContain(TYPED)
 
     // It reads as context for the draft, not as instructions to students.
-    expect(html).toMatch(/Extra context for the AI/)
+    expect(html).toMatch(/Extra Context for the AI/) // title-cased 2026-12-12
     expect(html).toMatch(/not shown to students/)
   })
 
