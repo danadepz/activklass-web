@@ -12,7 +12,7 @@ import { classEducationLevel } from '@/lib/classForm'
 import { CURRICULA, allowedCurricula } from '@/lib/schoolCurriculum'
 import { useSyllabi } from '@/hooks/useSyllabi'
 import { normalizeScope, resolveSyllabusScope } from '@/lib/syllabusScope'
-import { applyClassIdsForDraft, classesForSubject, subjectKey } from '@/lib/subjectMatch'
+import { applyClassIdsForDraft, classesForSubject, subjectKey, subjectLabel } from '@/lib/subjectMatch'
 import GenerateModuleModal from './GenerateModuleModal'
 import SyllabusScopeFields from './SyllabusScopeFields'
 import SyllabusValidationPanel from './SyllabusValidationPanel'
@@ -668,10 +668,10 @@ export function GenerateModal({ classes = [], schoolCurricula = null, onClose, o
         country,
         jurisdiction,
       })
-      // The picked class and every class of the same subject open ticked
-      // under Apply to Classes (owner, 2026-12-16): an English draft is
-      // applied to all the teacher's English sections, never to Math.
-      onDraft(draft, applyClassIdsForDraft(classes, subjectCode, classId), {
+      // The picked class and every class of the same subject and grade open
+      // ticked under Apply to Classes (owner, 2026-12-16): an English 6 draft
+      // is applied to the teacher's English 6 sections, never to Math or Grade 7.
+      onDraft(draft, applyClassIdsForDraft(classes, subjectCode, classId, gradeLevel), {
         curriculum: effectiveCurriculum || undefined,
         curriculum_version: curriculumVersion.trim() || undefined,
         curriculum_family: curriculumFamily.trim() || undefined,
@@ -735,7 +735,7 @@ export function GenerateModal({ classes = [], schoolCurricula = null, onClose, o
         {classes.length > 0 && (
           <div>
             <label className="block text-sm font-medium text-slate-700">
-              For class <span className="font-normal text-slate-400">(optional — fills in the details and applies the draft to this class and your other classes of the same subject)</span>
+              For class <span className="font-normal text-slate-400">(optional — fills in the details and applies the draft to this class and your other classes of the same subject and grade)</span>
             </label>
             <select value={classId} onChange={(e) => pickClass(e.target.value)} className={inputCls}>
               <option value="">— none —</option>
@@ -1543,7 +1543,7 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
           <h3 className="text-lg font-bold text-slate-800 mb-1">Apply to Classes</h3>
           <p className="text-xs text-slate-500 mb-4">
             {subjectKey(scope.subject_code)
-              ? <>Showing {scope.subject_code.trim()} classes only. Tick the sections that will share this syllabus.</>
+              ? <>Showing {subjectLabel(scope.subject_code)} classes only. Tick the sections that will share this syllabus.</>
               : 'Select which class sections will share this syllabus.'}
           </p>
           {draftMode && (
@@ -1553,7 +1553,7 @@ export function SyllabusEditor({ syllabusId, initial, isAiDraft, isNewDraft, cla
           )}
           {applyClasses.length === 0 ? (
             <p className="text-sm text-slate-400">
-              {subjectKey(scope.subject_code) ? `No ${scope.subject_code.trim()} classes found.` : 'No classes found.'}
+              {subjectKey(scope.subject_code) ? `No ${subjectLabel(scope.subject_code)} classes found.` : 'No classes found.'}
             </p>
           ) : (
             <div className="space-y-2">

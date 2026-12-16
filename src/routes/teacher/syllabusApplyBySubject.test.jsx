@@ -50,4 +50,10 @@ describe('Apply to Classes — only the subject of the syllabus', () => {
     expect(html).toContain('Gold-English')
     expect(html).toContain('Gold-Math')
   })
+
+  it('names the subject without the grade it was typed with', () => {
+    const html = editor({ subjectCode: 'English 7' })
+    expect(html).toContain('Showing English classes only')
+    expect(html).not.toContain('English 7 classes only')
+  })
 })
