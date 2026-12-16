@@ -35,7 +35,9 @@ export function initialsOf(profile) {
   return s || 'A'
 }
 
-export default function AccountMenu({ profile, roleLabel = 'School Admin', onProfile, onChangePassword }) {
+export default function AccountMenu({ profile, roleLabel = 'School Admin', onProfile, onChangePassword, tone = 'dark' }) {
+  // 'dark' sits on a navy bar (the default); 'light' on the admin console's white banner.
+  const light = tone === 'light'
   const [open, setOpen] = useState(false)
   const ref = useRef(null)
   const name = `${profile?.first_name ?? ''} ${profile?.last_name ?? ''}`.trim()
@@ -64,11 +66,13 @@ export default function AccountMenu({ profile, roleLabel = 'School Admin', onPro
         aria-expanded={open}
         aria-label={`Account menu for ${name}`}
         onClick={() => setOpen((o) => !o)}
-        className="transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAFAF6]"
+        className={light
+          ? 'transition hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E6FB0]'
+          : 'transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAFAF6]'}
         style={{
           display: 'flex', alignItems: 'center', gap: 10, padding: '4px 8px 4px 4px',
-          background: open ? 'rgba(255,255,255,0.10)' : 'transparent', border: 'none',
-          borderRadius: 8, color: cream, cursor: 'pointer', fontFamily: sans,
+          background: open ? (light ? '#F2F4F7' : 'rgba(255,255,255,0.10)') : 'transparent', border: 'none',
+          borderRadius: 8, color: light ? ink : cream, cursor: 'pointer', fontFamily: sans,
         }}
       >
         <span aria-hidden="true" style={{
@@ -79,7 +83,7 @@ export default function AccountMenu({ profile, roleLabel = 'School Admin', onPro
         </span>
         <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', lineHeight: 1.25, textAlign: 'left' }}>
           <span style={{ fontSize: 13, fontWeight: 600, maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>
-          <span style={{ fontSize: 12, opacity: 0.75 }}>{roleLabel}</span>
+          <span style={{ fontSize: 12, opacity: light ? 1 : 0.75, color: light ? faint : undefined }}>{roleLabel}</span>
         </span>
         <Icon><path d="m6 9 6 6 6-6" /></Icon>
       </button>

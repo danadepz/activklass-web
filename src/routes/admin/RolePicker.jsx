@@ -1,4 +1,4 @@
-import { navy, navyDeep, muted, sansFamily } from '@/theme'
+import { muted, sansFamily } from '@/theme'
 import { CREATABLE_ROLES } from './ui'
 
 const SLIDE = '260ms cubic-bezier(0.4, 0, 0.2, 1)'
@@ -27,8 +27,8 @@ export default function RolePicker({ value, onChange, options = CREATABLE_ROLES,
       style={{
         position: 'relative', display: 'grid', padding: 4,
         gridTemplateColumns: `repeat(${options.length}, 1fr)`,
-        background: 'rgba(14,42,92,0.05)', border: '1.5px solid rgba(14,42,92,0.14)',
-        borderRadius: 12,
+        background: '#F2F4F8', border: '1px solid rgba(14,42,92,0.12)',
+        borderRadius: 12, boxShadow: 'inset 0 1px 2px rgba(14,42,92,0.06)',
       }}
     >
       {/* No gap between the columns, so one column is exactly (100% - padding)/n
@@ -40,7 +40,8 @@ export default function RolePicker({ value, onChange, options = CREATABLE_ROLES,
           width: `calc((100% - 8px) / ${options.length})`,
           transform: `translateX(${Math.max(index, 0) * 100}%)`,
           opacity: index < 0 ? 0 : 1,
-          background: navy, borderRadius: 9, boxShadow: `0 2px 0 ${navyDeep}`,
+          background: 'linear-gradient(180deg, #1F4E99 0%, #0E2A5C 100%)', borderRadius: 9,
+          boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.18), 0 6px 14px -6px rgba(14,42,92,0.55)',
           transition: `transform ${SLIDE}, opacity 160ms linear`,
         }}
       />

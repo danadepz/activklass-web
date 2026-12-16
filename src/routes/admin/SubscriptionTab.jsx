@@ -17,8 +17,8 @@ import {
   fetchSchoolInvites, inviteTeacher, releaseMember, revokeInvite,
 } from '@/lib/institution'
 import { ink, muted, faint, green, red, gold, navy, line, serif, mono, blueText, goldDeep } from '@/theme'
-import { School, GraduationCap, Layers } from '@/components/icons'
-import { card, field, th } from './ui'
+import { School, GraduationCap, Layers, Plus, Send, Check } from '@/components/icons'
+import { card, field, th, btnKey } from './ui'
 import Notice from './Notice'
 import CardHead from './CardHead'
 import Button from '@/components/ui/Button'
@@ -475,8 +475,9 @@ function SeatIncreaseCard({ ownerId, sub, onPaid }) {
             style={{ ...field, width: 110 }}
           />
         </div>
-        <Button disabled={mut.isPending} onClick={submit}>
-          {mut.isPending ? 'Confirming payment…' : 'Add seats'}
+        <Button disabled={mut.isPending} onClick={submit} style={{ ...btnKey, height: 46 }}>
+          {!mut.isPending && <Plus className="w-4 h-4" />}
+          {mut.isPending ? 'Confirming payment…' : 'Add Seats'}
         </Button>
       </div>
       {error && <div style={{ marginTop: 14 }}><PlanChangeNotice error={error} /></div>}
@@ -582,7 +583,8 @@ function TeacherSeatsCard({ onChanged }) {
           aria-label="Teacher email"
           style={{ ...field, flex: '1 1 240px', minWidth: 0 }}
         />
-        <Button type="submit" disabled={busy || !email.trim()}>
+        <Button type="submit" disabled={busy || !email.trim()} style={btnKey}>
+          {!invite.isPending && <Send className="w-4 h-4" />}
           {invite.isPending ? 'Sending…' : 'Send Invitation'}
         </Button>
       </form>
@@ -731,7 +733,7 @@ export default function SubscriptionTab() {
       <SeatCheckoutBanner {...checkout} />
 
       {subscription.status === 'approved_unpaid' && (
-        <PayForYearCard ownerId={ownerId} subscription={subscription} onPaid={showPaid} />
+        <PayForYearCard ownerId={ownerId} subscription={subscription} onPaid={showPaid} payButtonStyle={btnKey} payButtonIcon={<Check className="w-4 h-4" />} />
       )}
 
       <InstallmentStatus ownerId={ownerId} subscription={subscription} installment={data.installment} onPaid={showPaid} />

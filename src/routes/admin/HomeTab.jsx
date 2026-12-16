@@ -19,11 +19,12 @@ export default function HomeTab() {
 
   return (
     <div style={{ display: 'grid', gap: 22 }}>
-      {/* The school's own settings first, side by side; they stack on a narrow
-          screen. Moved here from the Users tab. */}
+      {/* The school's own settings: School & Login Prefix across the full width,
+          then Term End Dates and Curriculum side by side (they stack on a narrow
+          screen). Moved here from the Users tab. */}
+      <LoginPrefixCard settings={settings} pending={schoolPending} error={schoolError}
+                       onRetry={refetchSchool} onSaved={refreshSchool} />
       <div style={{ display: 'grid', gap: 22, gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 480px), 1fr))' }}>
-        <LoginPrefixCard settings={settings} pending={schoolPending} error={schoolError}
-                         onRetry={refetchSchool} onSaved={refreshSchool} />
         {/* The academic calendar the school registered with decides which term
             dates the card asks for; it is on the school document AuthContext
             already loaded, not in the settings endpoint's reply. */}

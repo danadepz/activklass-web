@@ -108,7 +108,7 @@ describe('T-174 — the roster shows role tabs, not a role dropdown', () => {
 
 describe('Users table is paged, 20 to a page, and scrolls inside itself with a pinned header', () => {
   it('keeps the capped, viewport-relative inner scroll container', () => {
-    expect(html).toMatch(/max-height:s*55vh/)
+    expect(html).toMatch(/max-height:s*72vh/)
     expect(html).toMatch(/overflow-y:s*auto/)
   })
 

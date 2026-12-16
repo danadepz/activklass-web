@@ -18,7 +18,7 @@ import { red } from '@/theme'
  * so a popup living here would vanish with it. Without `onPaid` the panel
  * shows the popup on its own.
  */
-export default function InstallmentStatus({ ownerId, subscription, installment, canPay = true, onPaid }) {
+export default function InstallmentStatus({ ownerId, subscription, installment, canPay = true, onPaid, payButtonStyle, payButtonIcon }) {
   const [err, setErr] = useState('')
   const [paid, setPaid] = useState(null)
   const pay = useMutation({
@@ -45,6 +45,8 @@ export default function InstallmentStatus({ ownerId, subscription, installment, 
       <SubscriptionStatusPanel
         view={view}
         busy={pay.isPending}
+        payButtonStyle={payButtonStyle}
+        payButtonIcon={payButtonIcon}
         onPayBalance={canPay ? payBalance : undefined}
       />
       {err ? <p role="alert" style={{ margin: '8px 0 0', fontSize: 13, color: red }}>{err}</p> : null}
