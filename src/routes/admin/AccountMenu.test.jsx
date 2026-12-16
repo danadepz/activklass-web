@@ -113,7 +113,7 @@ describe('wiring', () => {
     expect(pageSrc).toMatch(/position: 'sticky', top: 0, zIndex: 30/)
     const stickyAt = pageSrc.indexOf("position: 'sticky'")
     expect(stickyAt).toBeLessThan(pageSrc.indexOf('<header'))
-    expect(pageSrc).toContain('lg:sticky lg:top-0 lg:z-30 lg:h-screen')
+    expect(pageSrc).toContain('lg:sticky lg:top-[84px] lg:z-20 lg:h-[calc(100vh-84px)]')
   })
 
   it('initials fall back sensibly', () => {

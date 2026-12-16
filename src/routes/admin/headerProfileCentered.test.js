@@ -37,11 +37,17 @@ describe('admin console: sidebar for the sections, banner for the title and acco
     expect(src).toContain("drawerOpen ? 'translate-x-0' : '-translate-x-full'")
   })
 
-  it('the banner names the section and holds the account menu', () => {
+  it('the banner carries the ActivKlass logo, the school name and the account menu', () => {
     const header = src.slice(src.indexOf('<header'), src.indexOf('</header>'))
-    expect(header).toContain('<h1')
-    expect(header).toContain('{title}')
+    expect(header).toContain('/brand-cap.png')
+    expect(header).toContain('{schoolName}')
+    expect(header).toContain('SCHOOL ADMIN')
     expect(header).toContain('<AccountMenu')
-    expect(header).toContain('tone="light"')
+  })
+
+  it('the section title sits above the panels, not in the banner', () => {
+    const main = src.slice(src.indexOf('<main'), src.indexOf('</main>'))
+    expect(main).toContain('<h1')
+    expect(main).toContain('{title}')
   })
 })

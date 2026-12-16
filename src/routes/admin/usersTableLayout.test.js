@@ -58,8 +58,8 @@ describe('Users table: column widths', () => {
 })
 
 describe('Admin page width', () => {
-  it('banner and main share a 1440px column (was 1100)', () => {
-    expect(page.match(/maxWidth: 1440, margin: '0 auto'/g)).toHaveLength(2)
+  it('main content keeps a 1440px column (was 1100)', () => {
+    expect(page.match(/maxWidth: 1440, margin: '0 auto'/g)).toHaveLength(1)
     expect(page).not.toMatch(/maxWidth: 1100/)
   })
 })
