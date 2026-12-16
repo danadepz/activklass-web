@@ -109,11 +109,11 @@ describe('wiring', () => {
     expect(subSrc).not.toContain('passwordRequest')
   })
 
-  it('the title bar and sub navbar are pinned while the page scrolls', () => {
+  it('the banner is pinned while the page scrolls, and the sidebar stays in view', () => {
     expect(pageSrc).toMatch(/position: 'sticky', top: 0, zIndex: 30/)
     const stickyAt = pageSrc.indexOf("position: 'sticky'")
     expect(stickyAt).toBeLessThan(pageSrc.indexOf('<header'))
-    expect(stickyAt).toBeLessThan(pageSrc.indexOf('<nav aria-label="Admin sections"'))
+    expect(pageSrc).toContain('lg:sticky lg:top-0 lg:z-30 lg:h-screen')
   })
 
   it('initials fall back sensibly', () => {
